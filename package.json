@@ -1,0 +1,18 @@
+{
+  "name": "breakpoint",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BREAKPOINT — a first-person rocket-launcher demolition game built with three.js. Open index.html to play.",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --minify --format=iife --target=es2020 --legal-comments=none --outfile=game.js",
+    "watch": "esbuild src/main.js --bundle --format=iife --target=es2020 --sourcemap=inline --outfile=game.js --watch",
+    "serve": "python3 -m http.server 8080"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
