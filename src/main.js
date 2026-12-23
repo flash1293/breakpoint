@@ -6,6 +6,7 @@ import {
   CAR,
   CELL,
   CHAIN_WINDOW,
+  CHUNK_CELLS,
   CHUNK_LEN,
   CORRIDOR,
   ENEMIES,
@@ -125,6 +126,19 @@ const HARD_OBJECTIVES = [
   { title: 'HOLD THE EXTRACTION UPLINK', district: null, checkpointIndex: null },
 ];
 const HARD_BEACON_OBJECTIVE_INDEX = HARD_OBJECTIVES.length - 1;
+const HARD_SECTION_SECTORS_REQUIRED = 3;
+const CORE_TARGET_Z = TARGET.localZ - TARGET.chunk * CHUNK_LEN;
+// World-space Z of the five locked section boundaries: the blast-gate wall
+// between districts 0-3, and the Core compound approach before the uplink.
+// While the current HARD objective is not cleared, the player is clamped just
+// south of this line and an energy barrier blocks the way.
+const HARD_SECTION_LOCK_Z = [
+  -(0 * CHUNK_LEN + 65.7),
+  -(1 * CHUNK_LEN + 65.7),
+  -(2 * CHUNK_LEN + 65.7),
+  -(3 * CHUNK_LEN + 65.7),
+  CORE_TARGET_Z + 14.8,
+];
 
 // Baseline enemy spawner tuning captured once so applyDifficulty() can rescale it.
 const ENEMY_BASE = {
@@ -241,6 +255,9 @@ class Game {
     this._supportNoticeAt = -99;
     this.deployables = new DeployableSystem(this);
     this.visor = new Visor(this);
+    this.hardGatesOpened = new Array(HARD_SECTION_LOCK_Z.length).fill(false);
+    this._gateBumpAt = -99999;
+    this._initHardSectionGates();
 
     this.ownedWeapons = new Set(['rocket']);
     this.weaponPickups = [];
@@ -874,6 +891,7 @@ class Game {
 
     this._resetEnemyLights();
     this.world.updateShadowFocus(PLAYER.spawn.x, PLAYER.spawn.z);
+    if (this._hardGates) for (const gate of this._hardGates) gate.group.visible = false;
     if (this.launcher && this.launcher.setVisible) this.launcher.setVisible(true);
     this._resetMoveTrace();
     this._diagEvents.length = 0;
@@ -2087,8 +2105,275 @@ class Game {
     this.hardObjectives = HARD_OBJECTIVES.map((objective) => ({ ...objective, done: false }));
     this.hardObjectiveIndex = 0;
     this.hardCheckpointsReached = HARD_OBJECTIVES.map(() => false);
+    this.hardGatesOpened = new Array(HARD_SECTION_LOCK_Z.length).fill(false);
     this.checkpoint = null;
     this.checkpointRespawns = 0;
+    this._gateBumpAt = -99999;
+  }
+
+  // =========================================================================
+  // Locked HARD section gates (force full sector clears before advancing)
+  // =========================================================================
+
+  _makeGateEnergyTexture() {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const x = c.getContext('2d');
+    x.clearRect(0, 0, c.width, c.height);
+    // vertical energy columns
+    for (let i = 0; i < 32; i++) {
+      const px = i * 16 + 4;
+      const hi = i % 4 === 0;
+      const g = x.createLinearGradient(px, 0, px + (hi ? 5 : 2), 0);
+      g.addColorStop(0, 'rgba(255,70,30,0)');
+      g.addColorStop(0.5, hi ? 'rgba(255,190,110,0.92)' : 'rgba(255,92,44,0.52)');
+      g.addColorStop(1, 'rgba(255,70,30,0)');
+      x.fillStyle = g;
+      x.fillRect(px, 0, hi ? 5 : 2, c.height);
+    }
+    // horizontal scan bands
+    for (let y = 10; y < c.height; y += 26) {
+      x.fillStyle = y % 52 === 10 ? 'rgba(255,150,80,0.36)' : 'rgba(255,90,50,0.18)';
+      x.fillRect(0, y, c.width, 2);
+    }
+    // hazard chevrons near the base
+    x.save();
+    x.strokeStyle = 'rgba(255,190,100,0.5)';
+    x.lineWidth = 7;
+    for (let px = -40; px < c.width + 40; px += 44) {
+      x.beginPath();
+      x.moveTo(px, c.height);
+      x.lineTo(px + 32, c.height - 34);
+      x.lineTo(px + 64, c.height);
+      x.stroke();
+    }
+    x.restore();
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(6, 1);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  _makeGateSignTexture() {
+    const c = document.createElement('canvas');
+    c.width = 1024;
+    c.height = 180;
+    const x = c.getContext('2d');
+    x.fillStyle = 'rgba(18,6,4,0.9)';
+    x.fillRect(0, 0, c.width, c.height);
+    x.strokeStyle = '#ff7a35';
+    x.lineWidth = 10;
+    x.strokeRect(8, 8, c.width - 16, c.height - 16);
+    x.fillStyle = '#ffb060';
+    x.fillRect(18, 18, 20, c.height - 36);
+    x.fillRect(c.width - 38, 18, 20, c.height - 36);
+    x.font = '900 68px Arial, Helvetica, sans-serif';
+    x.textAlign = 'center';
+    x.textBaseline = 'middle';
+    x.shadowColor = '#ff5a22';
+    x.shadowBlur = 16;
+    x.fillStyle = '#fff1df';
+    x.fillText('SECTION LOCKED', c.width / 2, 66);
+    x.shadowBlur = 6;
+    x.font = '800 30px Arial, Helvetica, sans-serif';
+    x.fillStyle = '#ffb060';
+    x.fillText('CLEAR ALL 3 SECTORS TO UNLOCK', c.width / 2, 132);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  _initHardSectionGates() {
+    this._hardGates = [];
+    if (!this.scene) return;
+    const energyTex = this._makeGateEnergyTexture();
+    const signTex = this._makeGateSignTexture();
+    const width = 2 * (ARENA.wall - 0.2);
+    const height = 21.5;
+    const planeGeo = new THREE.PlaneGeometry(width, height);
+    const signGeo = new THREE.PlaneGeometry(14.0, 2.46);
+    const sideSignGeo = new THREE.PlaneGeometry(11.5, 2.02);
+    const railGeo = new THREE.BoxGeometry(width, 0.2, 0.24);
+    for (let k = 0; k < HARD_SECTION_LOCK_Z.length; k++) {
+      const z = HARD_SECTION_LOCK_Z[k];
+      const group = new THREE.Group();
+      group.name = `hard-section-lock-${k}`;
+      group.visible = false;
+      const mat = new THREE.MeshBasicMaterial({
+        map: energyTex,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      const plane = new THREE.Mesh(planeGeo, mat);
+      plane.position.set(0, height * 0.5, 0);
+      plane.renderOrder = 20;
+      group.add(plane);
+      const railMat = new THREE.MeshBasicMaterial({
+        color: 0xff7a35,
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const topRail = new THREE.Mesh(railGeo, railMat);
+      topRail.position.set(0, height - 0.12, 0.04);
+      group.add(topRail);
+      const bottomRail = new THREE.Mesh(railGeo, railMat);
+      bottomRail.position.set(0, 0.14, 0.04);
+      group.add(bottomRail);
+      const signMat = new THREE.MeshBasicMaterial({
+        map: signTex,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const signMats = [signMat];
+      const sign = new THREE.Mesh(signGeo, signMat);
+      sign.position.set(0, 2.6, 0.16);
+      sign.renderOrder = 21;
+      group.add(sign);
+      // Low warning boards stay readable around central towers and when
+      // standing right up against the energy curtain.
+      for (const sx of [-27, 27]) {
+        const sideMat = signMat.clone();
+        signMats.push(sideMat);
+        const sideSign = new THREE.Mesh(sideSignGeo, sideMat);
+        sideSign.position.set(sx, 3.0, 0.16);
+        sideSign.renderOrder = 21;
+        group.add(sideSign);
+      }
+      group.position.set(0, 0, z);
+      this.scene.add(group);
+      this._hardGates.push({ k, z, group, mat, railMat, signMat, signMats, flash: 0 });
+    }
+  }
+
+  _openHardSectionGate(k) {
+    if (!this.hardGatesOpened) this.hardGatesOpened = new Array(HARD_SECTION_LOCK_Z.length).fill(false);
+    if (this.hardGatesOpened[k]) return;
+    this.hardGatesOpened[k] = true;
+    const gate = this._hardGates && this._hardGates[k];
+    if (gate) {
+      gate.group.visible = false;
+      gate.flash = 0;
+    }
+    if (k < 4) {
+      const chunk = this.world.chunks.get(k);
+      if (chunk && this.world.blocks) {
+        let removed = 0;
+        for (const b of [...this.world.blocks.values()]) {
+          if (b.chunk !== k) continue;
+          const localIz = b.iz - chunk.offset;
+          if ((localIz === -29 || localIz === -28) && Math.abs(b.c) <= 2) {
+            this.world.blocks.delete(b.key);
+            this.world._onBlockRemoved(b.key, b);
+            this.world._removeBlockVisual(b);
+            removed++;
+          }
+        }
+        if (removed > 0) {
+          const center = new THREE.Vector3(0, 1.4, HARD_SECTION_LOCK_Z[k] - 2.0);
+          if (this.fx && this.fx.dustPuff) this.fx.dustPuff(center, 1.55);
+          if (this.fx && this.fx.impactSparks) this.fx.impactSparks(center, '#ffb054', 1.3);
+          if (typeof this.world._enforceIntegrity === 'function') this.world._enforceIntegrity(center);
+          if (this.audio && this.audio.collapse) this.audio.collapse(0.5);
+        }
+      }
+    }
+    if (k < 4) {
+      const obj = HARD_OBJECTIVES[k];
+      const cp = HARD_CHECKPOINTS[k];
+      this.hud.toast({
+        site: 'SECTION GATE UNLOCKED',
+        sub: [{ text: `${obj ? obj.title : 'SECTORS CLEARED'} · ${cp ? cp.name : 'GATE'} OPEN · ADVANCE NORTH`, hot: true }],
+        points: null,
+      });
+    } else {
+      this.hud.toast({
+        site: 'CORE COMPOUND UNLOCKED',
+        sub: [{ text: 'ALL CORE SECTORS CLEARED · ENTER THE EXTRACTION UPLINK', hot: true }],
+        points: null,
+      });
+    }
+    this.screenFlash = Math.max(this.screenFlash, 0.22);
+    if (this.audio && this.audio.checkpointAlarm) this.audio.checkpointAlarm();
+  }
+
+  _updateHardSectionGates(dt = 0) {
+    const gates = this._hardGates;
+    if (!gates || !gates.length) return;
+    if (!this._hardObjectivesEnabled() || this.state !== 'playing') {
+      for (const g of gates) g.group.visible = false;
+      return;
+    }
+    if (!this.hardGatesOpened || this.hardGatesOpened.length !== gates.length) {
+      this.hardGatesOpened = new Array(gates.length).fill(false);
+    }
+    const tex = gates[0].mat.map;
+    if (tex && dt > 0) {
+      tex.offset.y = (tex.offset.y - dt * 0.16) % 1;
+      tex.offset.x = (tex.offset.x + dt * 0.025) % 1;
+    }
+    const idx = this.hardObjectiveIndex;
+    for (let k = 0; k < gates.length; k++) {
+      const g = gates[k];
+      const sectors = this._districtClearedCount(k);
+      const shouldOpen = idx > k || (idx === k && sectors >= HARD_SECTION_SECTORS_REQUIRED);
+      if (shouldOpen) {
+        if (!this.hardGatesOpened[k]) this._openHardSectionGate(k);
+        g.group.visible = false;
+        continue;
+      }
+      // Only the current section's locked boundary is drawn; future gates stay
+      // hidden until their objective becomes active.
+      g.group.visible = k === idx;
+      g.flash = Math.max(0, (g.flash || 0) - dt * 4);
+      const pulse = 0.5 + 0.5 * Math.sin((this.elapsed || 0) * 4.2 + k * 1.7);
+      g.mat.opacity = Math.min(1, 0.32 + pulse * 0.13 + g.flash * 0.35);
+      g.railMat.opacity = Math.min(1, 0.62 + pulse * 0.26 + g.flash * 0.35);
+      const signOpacity = 0.78 + pulse * 0.14;
+      g.signMat.opacity = signOpacity;
+      if (g.signMats) for (let i = 1; i < g.signMats.length; i++) g.signMats[i].opacity = signOpacity;
+    }
+  }
+
+  _enforceHardSectionLock(prevZ) {
+    if (!this._hardObjectivesEnabled() || this.state !== 'playing') return;
+    const idx = this.hardObjectiveIndex;
+    if (idx < 0 || idx >= HARD_SECTION_LOCK_Z.length) return;
+    if (this.hardGatesOpened && this.hardGatesOpened[idx]) return;
+    if (this._districtClearedCount(idx) >= HARD_SECTION_SECTORS_REQUIRED) return;
+    const stopZ = HARD_SECTION_LOCK_Z[idx] + 0.85;
+    const p = this.player;
+    if (p.pos.z < stopZ && prevZ >= stopZ - 2.6) {
+      p.pos.z = stopZ;
+      if (p.vel.z < 0) p.vel.z = 0;
+      this._sectionLockHit = true;
+      const gate = this._hardGates && this._hardGates[idx];
+      if (gate) gate.flash = 1;
+      const now = performance.now();
+      if (now - (this._gateBumpAt || -99999) > 2200) {
+        this._gateBumpAt = now;
+        const obj = HARD_OBJECTIVES[idx];
+        const cleared = this._districtClearedCount(idx);
+        if (this.audio && typeof this.audio.empty === 'function') this.audio.empty();
+        this.hud.toast({
+          site: 'SECTION LOCKED',
+          sub: [{ text: `${obj ? obj.title : 'SECURE THE DISTRICT'} · SECTORS CLEARED ${cleared}/3 · CLEAR ALL SECTORS TO UNLOCK THE GATE`, hot: true }],
+          points: null,
+        });
+      }
+    }
   }
 
   _districtClearedCount(chunk) {
@@ -2131,13 +2416,11 @@ class Game {
     if (index < 0 || index >= this.hardObjectives.length) return;
     const objective = this.hardObjectives[index];
     if (index === HARD_BEACON_OBJECTIVE_INDEX) return; // completed by _finishHold
-    const cleared = this._districtClearedCount(objective.district) > 0;
+    const cleared = this._districtClearedCount(objective.district) >= HARD_SECTION_SECTORS_REQUIRED;
     const cpReached = !!this.hardCheckpointsReached[objective.checkpointIndex];
-    const nextReached = index + 1 < HARD_CHECKPOINTS.length
-      ? !!this.hardCheckpointsReached[index + 1]
-      : this._beaconZoneReached();
-    let complete = (cpReached && cleared) || nextReached;
-    if (index === 4 && this._beaconZoneReached()) complete = true;
+    // No forward-completion shortcuts: the district's gate/checkpoint must be
+    // reached AND all three sectors must be cleared before the objective ends.
+    const complete = cpReached && cleared;
     if (!complete) return;
     // Prefer the furthest checkpoint actually reached: fallback completion past
     // a gate must never respawn the player further back than they have been.
@@ -2218,17 +2501,19 @@ class Game {
         checkpointReached: !!this.hardCheckpointsReached[4] || hold.started,
       };
     }
-    const cleared = Math.min(1, this._districtClearedCount(objective.district));
+    const cleared = Math.min(HARD_SECTION_SECTORS_REQUIRED, this._districtClearedCount(objective.district));
     const reached = !!this.hardCheckpointsReached[objective.checkpointIndex];
     const cpDef = HARD_CHECKPOINTS[objective.checkpointIndex];
     return {
       index,
       count,
       title: objective.title,
-      progressText: `SECTORS CLEARED ${cleared}/1 · GATE ${reached ? 'REACHED' : 'AHEAD'}`,
+      progressText: `SECTORS CLEARED ${cleared}/${HARD_SECTION_SECTORS_REQUIRED} · GATE ${cleared >= HARD_SECTION_SECTORS_REQUIRED ? (reached ? 'REACHED' : 'OPEN') : 'LOCKED'}`,
       checkpointText: savedText,
       checkpointReached: reached,
       gateName: cpDef ? cpDef.name : 'GATE',
+      sectorsCleared: cleared,
+      gateLocked: cleared < HARD_SECTION_SECTORS_REQUIRED,
     };
   }
 
@@ -2283,8 +2568,8 @@ class Game {
       return make(target.x, target.z, 2.6, 'hold', 'REACH THE UPLINK', { target: 'beacon' });
     }
 
-    const cleared = this._districtClearedCount(objective.district) > 0;
-    if (!cleared) {
+    const districtDone = this._districtClearedCount(objective.district) >= HARD_SECTION_SECTORS_REQUIRED;
+    if (!districtDone) {
       // Guide to the nearest uncleared sector centre in this district.
       let best = null;
       let bestDist = Infinity;
@@ -4526,7 +4811,11 @@ class Game {
     }
 
     // ---- player physics / camera base ------------------------------------
+    const prevMoveZ = player.pos.z;
+    this._sectionLockHit = false;
     player.update(dt, input, active);
+    this._updateHardSectionGates(dt);
+    this._enforceHardSectionLock(prevMoveZ);
     if (active) this._recordMoveSample(dt);
 
     // ---- jetpack feedback: exhaust FX, thrust audio, camera punch --------
@@ -4911,7 +5200,7 @@ class Game {
     // Automatic capture: pure forward input (W only) that nevertheless moves
     // backwards/sideways, or stalls with no nearby collider ahead.
     const pureW = (mask & 1) && !(mask & 2) && !(mask & 4) && !(mask & 8);
-    if (pureW && this.state === 'playing') {
+    if (pureW && this.state === 'playing' && !this._sectionLockHit) {
       const fx = -Math.sin(p.yaw);
       const fz = -Math.cos(p.yaw);
       const rx = Math.cos(p.yaw);
@@ -5431,6 +5720,16 @@ class Game {
       hardObjectiveTitle: this._hardObjectivesEnabled() && hardInfo ? hardInfo.title : null,
       hardObjectiveProgress: this._hardObjectivesEnabled() && hardInfo ? hardInfo.progressText : '',
       hardObjectiveCount: this.hardObjectives.length,
+      hardGatesOpened: [...(this.hardGatesOpened || [])],
+      hardSectionLock: this._hardObjectivesEnabled() && this.hardObjectiveIndex < HARD_SECTION_LOCK_Z.length
+        ? {
+            district: this.hardObjectiveIndex,
+            z: +HARD_SECTION_LOCK_Z[this.hardObjectiveIndex].toFixed(2),
+            locked: !(this.hardGatesOpened && this.hardGatesOpened[this.hardObjectiveIndex]),
+            sectorsCleared: this._districtClearedCount(this.hardObjectiveIndex),
+            sectorsRequired: HARD_SECTION_SECTORS_REQUIRED,
+          }
+        : null,
       objectiveWaypoint: waypoint
         ? {
             x: +waypoint.x.toFixed(2),
