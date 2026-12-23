@@ -9308,7 +9308,9 @@ export class EnemySystem {
     const world = this.world;
     const cfg = _airCfg;
     cfg.r = this._airCollisionRadius(e);
-    cfg.clear = 1.0 + Math.min(cfg.r, 2.5) * 0.4;
+    // Suicide divers (Hornets) must be allowed to dive down to the player's
+    // chest height instead of orbiting above the generic hover floor.
+    cfg.clear = e.spec && e.spec.airRam ? 0.55 : 1.0 + Math.min(cfg.r, 2.5) * 0.4;
     cfg.xLim = xLim ?? 64;
     cfg.yMin = yMin ?? 2.8;
     cfg.yMax = yMax ?? 27;
@@ -9549,7 +9551,10 @@ export class EnemySystem {
       dy = dy0 / dist;
       dz = dz0 / dist;
       const probeStep = Math.max(AIR_PROBE_STEP, cfg.r * 0.5);
-      const directClear = this._airClearDist(e.pos.x, e.pos.y, e.pos.z, dx, dy, dz, cfg.look, probeStep) >= cfg.look - 1e-4;
+      // Never look past the actual target: a close target near the ground/wall
+      // shouldn't trigger a detour because the ray continues into terrain.
+      const probeDist = Math.min(cfg.look, Math.max(0.12, dist));
+      const directClear = this._airClearDist(e.pos.x, e.pos.y, e.pos.z, dx, dy, dz, probeDist, probeStep) >= probeDist - 1e-4;
       if (directClear) {
         e.airDetourT = 0;
       } else {
@@ -9786,7 +9791,7 @@ export class EnemySystem {
 
     if (e.ramState === 'windup') {
       e.ramT += dt;
-      this._airMove(e, e.pos.x, e.pos.y, e.pos.z, 0, 9, dt, 64, 1.2, 34);
+      this._airMove(e, e.pos.x, e.pos.y, e.pos.z, 0, 9, dt, 64, 0.85, 34);
       const tdx = px - e.pos.x;
       const tdy = chestY - e.pos.y;
       const tdz = pz - e.pos.z;
@@ -9813,7 +9818,7 @@ export class EnemySystem {
         e.ramT += dt;
         // fast homing dive; shared air avoidance steers around building corners
         const ramSpeed = spec.ramSpeed * (e.buffMove || 1);
-        this._airMove(e, px, chestY, pz, ramSpeed, spec.ramAccel || 24, dt, 64, 1.2, 34, null, null, ramSpeed);
+        this._airMove(e, px, chestY, pz, ramSpeed, spec.ramAccel || 24, dt, 64, 0.85, 34, null, null, ramSpeed);
         if (this._hornetContact(e, playing)) return;
         if ((e.airStuckT || 0) > 1.2) {
           e.ramState = 'stalk';
@@ -9832,7 +9837,7 @@ export class EnemySystem {
       const tdy = chestY - e.pos.y;
       const tdz = pz - e.pos.z;
       const tl = Math.hypot(tdx, tdy, tdz) || 1;
-      this._airMove(e, px, chestY, pz, spec.speed * (e.buffMove || 1), spec.accel || 10, dt, 64, 1.2, 34);
+      this._airMove(e, px, chestY, pz, spec.speed * (e.buffMove || 1), spec.accel || 10, dt, 64, 0.85, 34);
       if (this._hornetContact(e, playing)) return;
       if (playing && e.ramCooldown <= 0 && tl <= (spec.ramTriggerDist || 44)) {
         e.ramState = 'windup';
