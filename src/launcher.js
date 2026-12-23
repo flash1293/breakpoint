@@ -5,6 +5,10 @@ const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
 const _muzzle = new THREE.Vector3();
 
+// ADS blend response (~20/s): crisp enough to feel immediate, smooth enough
+// that the weapon settles into the sight picture instead of snapping.
+const AIM_BLEND_RATE = 20;
+
 // ---------------------------------------------------------------------------
 // Pose per weapon viewmodel
 // ---------------------------------------------------------------------------
@@ -12,7 +16,8 @@ const POSES = {
   rocket: {
     scale: 0.8,
     hipPos: [0.415, -0.315, -0.73],
-    aimPos: [0.185, -0.195, -0.66],
+    // Centered under the reticle with the sight line clear of screen center.
+    aimPos: [0.05, -0.258, -0.66],
     hipRot: [0.02, 0.115, -0.035],
     aimRot: [0.015, 0.06, -0.012],
     recoilZ: 0.095,
@@ -33,7 +38,7 @@ const POSES = {
   nailer: {
     scale: 1.0,
     hipPos: [0.315, -0.29, -0.56],
-    aimPos: [0.13, -0.16, -0.5],
+    aimPos: [0.05, -0.288, -0.5],
     hipRot: [0.015, 0.075, -0.02],
     aimRot: [0.012, 0.035, -0.008],
     recoilZ: 0.042,
@@ -54,7 +59,7 @@ const POSES = {
   grenade: {
     scale: 0.92,
     hipPos: [0.36, -0.305, -0.64],
-    aimPos: [0.16, -0.185, -0.56],
+    aimPos: [0.05, -0.333, -0.56],
     hipRot: [0.02, 0.095, -0.03],
     aimRot: [0.012, 0.045, -0.01],
     recoilZ: 0.11,
@@ -75,7 +80,7 @@ const POSES = {
   seeker: {
     scale: 0.86,
     hipPos: [0.41, -0.315, -0.64],
-    aimPos: [0.18, -0.195, -0.56],
+    aimPos: [0.05, -0.279, -0.56],
     hipRot: [0.02, 0.11, -0.03],
     aimRot: [0.014, 0.05, -0.01],
     recoilZ: 0.085,
@@ -96,7 +101,7 @@ const POSES = {
   laser: {
     scale: 0.95,
     hipPos: [0.34, -0.3, -0.6],
-    aimPos: [0.145, -0.18, -0.54],
+    aimPos: [0.05, -0.233, -0.54],
     hipRot: [0.015, 0.085, -0.022],
     aimRot: [0.01, 0.045, -0.008],
     recoilZ: 0.022,
@@ -337,7 +342,7 @@ export class Launcher {
     this.flash = Math.max(0, this.flash - dt / flashTime);
 
     const aiming = !!opts.aiming;
-    this.aimBlend += ((aiming ? 1 : 0) - this.aimBlend) * (1 - Math.exp(-14 * dt));
+    this.aimBlend += ((aiming ? 1 : 0) - this.aimBlend) * (1 - Math.exp(-AIM_BLEND_RATE * dt));
 
     const targetSwayX = clamp((opts.lookDX || 0) * 0.028, -1, 1);
     const targetSwayY = clamp((opts.lookDY || 0) * 0.028, -1, 1);
@@ -359,7 +364,9 @@ export class Launcher {
     const s = this.state;
     const def = s.def;
     const aim = this.aimBlend;
-    const moveScale = 1 - 0.65 * aim;
+    // ADS steadies the viewmodel: bob/sway/breathing drop to a minimum.
+    const moveScale = 1 - 0.82 * aim;
+    const breathScale = 1 - 0.72 * aim;
 
     const px = lerp(pose.hipPos[0], pose.aimPos[0], aim);
     const py = lerp(pose.hipPos[1], pose.aimPos[1], aim);
@@ -413,8 +420,8 @@ export class Launcher {
     }
 
     // gentle breathing
-    y += Math.sin(this.time * 1.7) * 0.0035 * (1 - 0.5 * aim);
-    outRz += Math.sin(this.time * 1.1) * 0.004;
+    y += Math.sin(this.time * 1.7) * 0.0035 * breathScale;
+    outRz += Math.sin(this.time * 1.1) * 0.004 * breathScale;
 
     model.root.position.set(x, y, z);
     model.root.rotation.set(outRx, outRy, outRz);

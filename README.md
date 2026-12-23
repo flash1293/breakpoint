@@ -14,8 +14,12 @@ Five neon-soaked, streamed districts stand between you and the extraction uplink
 - Extraction Hold finale, tractor-beam extraction, victory stats and personal bests
 - HARD mode with six objectives, checkpoints and respawns
 - EASY mode with a lighter, checkpoint-free run
+- Collectible **Turret**, **Escort Drone** and **Holo Decoy** powerups: select with `6`–`8` and fire to deploy; turrets/drones auto-fire at enemies while decoys draw enemy fire, and enemies attack all deployables
+- **ADS Visor** on right-click: real zoom, clean sight picture, target lock brackets, enemy name/HP/distance and weak-point readout
+- Flying enemies path around buildings instead of clipping through them
 - Keyboard + mouse, pointer-lock fallback, and gamepad support
 - Procedural adaptive soundtrack and fully procedural SFX
+- Illustrated game wiki: https://flash1293.github.io/breakpoint/wiki/ (`wiki/index.html`)
 
 ## Controls
 
@@ -27,10 +31,12 @@ Five neon-soaked, streamed districts stand between you and the extraction uplink
 | `Space` | Jump — press again mid-air for jetpack burst |
 | `C` (airborne) | Ground slam |
 | `LMB` / `F` | Fire |
-| `RMB` | Aim |
+| `RMB` | Aim / visor zoom + target lock |
 | `R` | Reload |
 | `1`–`5` / wheel | Weapons |
-| `Q` | Cycle weapon |
+| `6` `7` `8` | Select Turret / Escort Drone / Holo Decoy (once collected) |
+| `LMB` with deployable selected | Deploy at aim point |
+| `Q` | Cycle weapons + owned deployables |
 | `Esc` | Pause |
 | `M` | Mute |
 | `H` | Capture movement diagnostics report |
@@ -49,6 +55,7 @@ The game runs directly from `index.html` (including `file://`) and is hosted on 
 
 - `index.html` — menu, HUD, overlays and loading screen
 - `game.js` — built playable bundle
-- `src/` — game source (`main`, `world`, `player`, `cars`, `enemies`, `effects`, `audio`, `hud`, …)
+- `src/` — game source (`main`, `world`, `player`, `cars`, `enemies`, `effects`, `deployables`, `visor`, `audio`, `hud`, …)
+- `wiki/` — illustrated wiki covering every weapon, enemy and support deployable
 - `REQUESTS.md` — implementation and verification notes
 - `IDEAS.md` — design notes

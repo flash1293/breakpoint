@@ -13,6 +13,8 @@ import {
   NUM_CHUNKS,
   PLAYER,
   STORAGE_KEY,
+  SUPPORT,
+  SUPPORT_ORDER,
   TARGET,
   WEAPONS,
   WEAPON,
@@ -28,6 +30,8 @@ import { Launcher } from './launcher.js';
 import { RocketSystem } from './rockets.js';
 import { EnemySystem } from './enemies.js';
 import { PickupSystem, PICKUP_TYPES, PICKUP_ORDER } from './pickups.js';
+import { DeployableSystem } from './deployables.js';
+import { Visor } from './visor.js';
 import { HUD } from './hud.js';
 import {
   DIFFICULTY_MODES,
@@ -230,6 +234,13 @@ class Game {
     this._initWeaponPickupAssets();
     this._initEnemyLights();
     this._initExtractionBeam();
+
+    // deployable support powerups + ADS visor overlay
+    this.supportInventory = { turret: 0, drone: 0, decoy: 0 };
+    this.selectedSupport = null;
+    this._supportNoticeAt = -99;
+    this.deployables = new DeployableSystem(this);
+    this.visor = new Visor(this);
 
     this.ownedWeapons = new Set(['rocket']);
     this.weaponPickups = [];
@@ -803,6 +814,11 @@ class Game {
     this.input.fallbackLook = false;
     this._clearWeaponPickups();
     this.ownedWeapons = new Set(['rocket']);
+    this.supportInventory = { turret: 0, drone: 0, decoy: 0 };
+    this.selectedSupport = null;
+    this._supportNoticeAt = -99;
+    if (this.deployables) this.deployables.reset();
+    if (this.visor) this.visor.reset();
     this.overdriveTimer = 0;
     this.suppressSpawnWarnings = false;
     this.hintFlags.clear();
@@ -858,6 +874,7 @@ class Game {
 
     this._resetEnemyLights();
     this.world.updateShadowFocus(PLAYER.spawn.x, PLAYER.spawn.z);
+    if (this.launcher && this.launcher.setVisible) this.launcher.setVisible(true);
     this._resetMoveTrace();
     this._diagEvents.length = 0;
     this._lastMoveDiag = null;
@@ -1346,6 +1363,25 @@ class Game {
         sub: [{ text: `${player.shield} ABSORPTION · ${Math.round(player.shieldTimer)}s` }],
         points: null,
       });
+    } else if (SUPPORT[type]) {
+      const sdef = SUPPORT[type];
+      const inv = this.supportInventory;
+      const max = sdef.maxCarry ?? 3;
+      if ((inv[type] || 0) >= max) {
+        this.score += 150;
+        this.hud.toast({
+          site: `${sdef.name} STOCKPILE FULL`,
+          sub: [{ text: `MAX ${max} CARRIED · +150 PTS` }],
+          points: 150,
+        });
+      } else {
+        inv[type] = (inv[type] || 0) + 1;
+        this.hud.toast({
+          site: `${sdef.name} ACQUIRED`,
+          sub: [{ text: `×${inv[type]} CARRIED · PRESS [${sdef.slot}] TO SELECT · CLICK TO DEPLOY`, hot: true }],
+          points: null,
+        });
+      }
     } else if (type === 'cache') {
       // Rooftop supply cache: big score bonus + resupply + temporary buffs.
       const cacheScore = def.score ?? 500;
@@ -1383,7 +1419,10 @@ class Game {
     if (type === 'shield' && this.fx.shieldRipple) {
       this.fx.shieldRipple(new THREE.Vector3(player.pos.x, player.pos.y, player.pos.z), 2.6);
     }
-    this.screenFlash = Math.max(this.screenFlash, type === 'overdrive' ? 0.28 : type === 'cache' ? 0.34 : 0.16);
+    this.screenFlash = Math.max(
+      this.screenFlash,
+      type === 'overdrive' ? 0.28 : type === 'cache' ? 0.34 : SUPPORT[type] ? 0.22 : 0.16,
+    );
   }
 
   _maybeDrop(pos, chance) {
@@ -2338,6 +2377,10 @@ class Game {
     if (!cp || !this._hardCheckpointRespawnEnabled()) return false;
     this._resetHold();
     this._clearFieldForRespawn();
+    if (this.deployables) this.deployables.reset();
+    this.selectedSupport = null;
+    if (this.visor) this.visor.reset();
+    if (this.launcher && this.launcher.setVisible) this.launcher.setVisible(true);
     if (typeof this.hud.closeDeathScreen === 'function') this.hud.closeDeathScreen();
     this._deathCam = null;
     this._deathScreenShown = false;
@@ -2450,9 +2493,24 @@ class Game {
 
   selectWeapon(id) {
     if (this.state !== 'playing') return false;
+    if (SUPPORT[id]) return this.selectSupport(id);
     if (!this.ownedWeapons.has(id)) {
       this.audio.empty();
       return false;
+    }
+    const wasSupport = !!this.selectedSupport;
+    if (wasSupport) {
+      this.selectedSupport = null;
+      if (this.launcher && this.launcher.setVisible) this.launcher.setVisible(true);
+    } else if (this.launcher && this.launcher.setVisible) {
+      this.launcher.setVisible(true);
+    }
+    // Returning from a support item to the already-equipped weapon doesn't
+    // need a launcher switch animation, but it must still succeed.
+    if (this.launcher.current === id && wasSupport) {
+      this.audio.weaponSwitch();
+      this.hud.update(this);
+      return true;
     }
     if (!this.launcher.select(id)) return false;
     this.audio.weaponSwitch();
@@ -2460,17 +2518,106 @@ class Game {
     return true;
   }
 
+  _supportDenied(text) {
+    const now = performance.now();
+    if (now - (this._supportNoticeAt || 0) < 650) return;
+    this._supportNoticeAt = now;
+    if (this.audio && typeof this.audio.empty === 'function') this.audio.empty();
+    this.hud.toast({
+      site: 'DEPLOY UNAVAILABLE',
+      sub: [{ text: String(text || '').toUpperCase(), hot: true }],
+      points: null,
+    });
+  }
+
+  selectSupport(id) {
+    if (this.state !== 'playing') return false;
+    const def = SUPPORT[id];
+    if (!def) return false;
+    const inv = this.supportInventory[id] || 0;
+    if (inv <= 0) {
+      const now = performance.now();
+      if (now - (this._supportNoticeAt || 0) >= 700) {
+        this._supportNoticeAt = now;
+        if (this.audio && typeof this.audio.empty === 'function') this.audio.empty();
+        this.hud.toast({
+          site: `NO ${def.name}`,
+          sub: [{ text: `FIND ${def.short} POWERUPS ON THE MAP · THEN PRESS [${def.slot}] TO DEPLOY` }],
+          points: null,
+        });
+      }
+      return false;
+    }
+    if (this.selectedSupport === id) {
+      this.hud.update(this);
+      return true;
+    }
+    this.selectedSupport = id;
+    this.player.aiming = false;
+    this.beamT = 0;
+    this.hideLaserBeam();
+    if (this.launcher && this.launcher.setVisible) this.launcher.setVisible(false);
+    this.audio.weaponSwitch();
+    this.hud.update(this);
+    return true;
+  }
+
+  tryDeploySupport() {
+    if (this.state !== 'playing') return false;
+    const id = this.selectedSupport;
+    if (!id) return false;
+    const def = SUPPORT[id];
+    if (!def) return false;
+    if ((this.supportInventory[id] || 0) <= 0) {
+      this.selectedSupport = null;
+      if (this.launcher && this.launcher.setVisible) this.launcher.setVisible(true);
+      this._supportDenied(`NO ${def.name} CHARGES`);
+      return false;
+    }
+    if (!this.deployables || typeof this.deployables.tryPlace !== 'function') return false;
+    const res = this.deployables.tryPlace(id);
+    if (!res || !res.ok) {
+      const reason = res && res.reason ? String(res.reason) : 'BLOCKED';
+      const messages = {
+        COOLDOWN: `${def.short} DEPLOY COOLDOWN`,
+        CAP: `${def.name} ACTIVE LIMIT REACHED`,
+        BLOCKED: 'DEPLOY SPOT BLOCKED',
+        'OUT OF RANGE': 'DEPLOY SPOT TOO FAR',
+        'NO GROUND': 'NO FLAT GROUND AHEAD',
+        'NOT PLAYING': 'CANNOT DEPLOY NOW',
+      };
+      this._supportDenied(messages[reason] || `${def.short} CANNOT DEPLOY · ${reason}`);
+      return false;
+    }
+    this.supportInventory[id] = Math.max(0, (this.supportInventory[id] || 0) - 1);
+    if (this.audio && typeof this.audio.supportDeploy === 'function') this.audio.supportDeploy(id);
+    else this.audio.weaponSwitch();
+    this.screenFlash = Math.max(this.screenFlash, 0.12);
+    this.hud.update(this);
+    if ((this.supportInventory[id] || 0) <= 0) {
+      this.selectedSupport = null;
+      if (this.launcher && this.launcher.setVisible) this.launcher.setVisible(true);
+      this.hud.update(this);
+    }
+    return true;
+  }
+
   cycleWeapon(dir) {
     if (this.state !== 'playing') return false;
-    const owned = WEAPON_ORDER.filter((id) => this.ownedWeapons.has(id));
-    if (owned.length < 2) return false;
-    const idx = owned.indexOf(this.launcher.current);
-    const next = owned[(idx + dir + owned.length) % owned.length];
+    const weapons = WEAPON_ORDER.filter((id) => this.ownedWeapons.has(id));
+    const supports = SUPPORT_ORDER.filter((id) => (this.supportInventory[id] || 0) > 0);
+    const selectable = [...weapons, ...supports];
+    if (selectable.length < 2) return false;
+    const current = this.selectedSupport || this.launcher.current;
+    const idx = selectable.indexOf(current);
+    const next = selectable[(idx + dir + selectable.length) % selectable.length];
+    if (SUPPORT[next]) return this.selectSupport(next);
     return this.selectWeapon(next);
   }
 
   tryReload() {
     if (this.state !== 'playing') return false;
+    if (this.selectedSupport) return false;
     const def = this.launcher.def;
     if (this.launcher.startReload()) {
       this.audio.reload(def.reloadTime);
@@ -2507,8 +2654,9 @@ class Game {
       if (grenade) this.audio.grenadeLaunch();
       else if (seeker) this.audio.seekerLaunch();
       else this.audio.fire();
-      this.player.kick(def.kickPitch + Math.random() * 0.007, (Math.random() - 0.5) * 0.007);
-      this.player.addShake(def.kickShake);
+      const aimK = this.player.aiming ? 0.62 : 1;
+      this.player.kick((def.kickPitch + Math.random() * 0.007) * aimK, (Math.random() - 0.5) * 0.007 * aimK);
+      this.player.addShake(def.kickShake * aimK);
 
       this.camera.updateMatrixWorld(true);
       this.camera.getWorldDirection(_vDir);
@@ -2536,13 +2684,15 @@ class Game {
     this.camera.getWorldDirection(_vDir);
     _vRight.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
     _vUp.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
-    const sx = (Math.random() - 0.5) * 2 * def.spread;
-    const sy = (Math.random() - 0.5) * 2 * def.spread;
+    const aimK = this.player.aiming ? 0.34 : 1;
+    const sx = (Math.random() - 0.5) * 2 * def.spread * aimK;
+    const sy = (Math.random() - 0.5) * 2 * def.spread * aimK;
     _vDir.addScaledVector(_vRight, sx).addScaledVector(_vUp, sy).normalize();
     _vOrigin.copy(this.camera.position);
 
-    this.player.kick(def.kickPitch + Math.random() * 0.0028, (Math.random() - 0.5) * 0.0045);
-    this.player.addShake(def.kickShake + Math.random() * 0.025);
+    const recoilK = this.player.aiming ? 0.55 : 1;
+    this.player.kick((def.kickPitch + Math.random() * 0.0028) * recoilK, (Math.random() - 0.5) * 0.0045 * recoilK);
+    this.player.addShake((def.kickShake + Math.random() * 0.025) * recoilK);
 
     const hit = this._castHitscan(_vOrigin, _vDir, def.range);
     this._onHitscanHit(hit, def);
@@ -2561,13 +2711,15 @@ class Game {
     this.camera.getWorldDirection(_vDir);
     _vRight.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
     _vUp.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
-    const sx = (Math.random() - 0.5) * 2 * def.spread;
-    const sy = (Math.random() - 0.5) * 2 * def.spread;
+    const aimK = this.player.aiming ? 0.42 : 1;
+    const sx = (Math.random() - 0.5) * 2 * def.spread * aimK;
+    const sy = (Math.random() - 0.5) * 2 * def.spread * aimK;
     _vDir.addScaledVector(_vRight, sx).addScaledVector(_vUp, sy).normalize();
     _vOrigin.copy(this.camera.position);
 
-    this.player.kick(def.kickPitch, (Math.random() - 0.5) * 0.0012);
-    this.player.addShake(def.kickShake + Math.random() * 0.008);
+    const recoilK = this.player.aiming ? 0.55 : 1;
+    this.player.kick(def.kickPitch * recoilK, (Math.random() - 0.5) * 0.0012 * recoilK);
+    this.player.addShake((def.kickShake + Math.random() * 0.008) * recoilK);
 
     const hit = this._castHitscan(_vOrigin, _vDir, def.range);
     this._onHitscanHit(hit, def, true);
@@ -4243,6 +4395,7 @@ class Game {
     // Movement diagnostic overlay freezes the simulation while the report is open.
     if (this._diagOpen) {
       if (this.input.wasPressed('Escape') || this.input.wasPressed('KeyH')) this._closeMoveDiag();
+      if (this.visor && typeof this.visor.update === 'function') this.visor.update(dt);
       this._updateControllerHints();
       this.renderer.render(this.scene, this.camera);
       this.input.endFrame();
@@ -4281,6 +4434,7 @@ class Game {
       this.updateMenu(dt);
     }
 
+    if (this.visor && typeof this.visor.update === 'function') this.visor.update(dt);
     this._updateControllerHints();
 
     // sky dome follows the camera so the corridor never leaves it behind
@@ -4333,7 +4487,7 @@ class Game {
           lookDY = ay * 9;
         }
       }
-      player.aiming = !!input.right;
+      player.aiming = !!input.right && !this.selectedSupport;
     } else {
       player.aiming = false;
     }
@@ -4345,22 +4499,30 @@ class Game {
       else if (input.wasPressed('Digit3')) this.selectWeapon('grenade');
       else if (input.wasPressed('Digit4')) this.selectWeapon('seeker');
       else if (input.wasPressed('Digit5')) this.selectWeapon('laser');
+      else if (input.wasPressed('Digit6')) this.selectSupport('turret');
+      else if (input.wasPressed('Digit7')) this.selectSupport('drone');
+      else if (input.wasPressed('Digit8')) this.selectSupport('decoy');
       else if (input.wasPressed('KeyQ')) this.cycleWeapon(1);
       if (input.wheel !== 0) this.cycleWeapon(input.wheel > 0 ? 1 : -1);
 
       if (input.wasPressed('KeyR')) this.tryReload();
 
-      const kind = this.launcher.def.kind;
-      const auto = kind === 'hitscan' || kind === 'laser';
-      let wantsFire = false;
-      if (this.locked) {
-        wantsFire = auto ? input.left : input.leftPressed;
+      if (this.selectedSupport) {
+        const wantsDeploy = input.leftPressed || input.wasPressed('KeyF');
+        if (wantsDeploy) this.tryDeploySupport();
       } else {
-        wantsFire = auto
-          ? input.left || input.isDown('KeyF') || input.wasPressed('KeyF')
-          : input.leftPressed || input.wasPressed('KeyF');
+        const kind = this.launcher.def.kind;
+        const auto = kind === 'hitscan' || kind === 'laser';
+        let wantsFire = false;
+        if (this.locked) {
+          wantsFire = auto ? input.left : input.leftPressed;
+        } else {
+          wantsFire = auto
+            ? input.left || input.isDown('KeyF') || input.wasPressed('KeyF')
+            : input.leftPressed || input.wasPressed('KeyF');
+        }
+        if (wantsFire) this.tryFire();
       }
-      if (wantsFire) this.tryFire();
     }
 
     // ---- player physics / camera base ------------------------------------
@@ -4417,7 +4579,7 @@ class Game {
             : WEAPON.fovHip) +
       this.fovKick +
       (active && player.jetActive ? PLAYER.jetpack.fovDelta : 0);
-    const fovLerp = 1 - Math.exp(-(player.aiming ? 18 : 9) * dt);
+    const fovLerp = 1 - Math.exp(-(player.aiming ? 26 : 10) * dt);
     this.fov += (fovTarget - this.fov) * fovLerp;
     if (Math.abs(this.camera.fov - this.fov) > 0.001) {
       this.camera.fov = this.fov;
@@ -4449,6 +4611,7 @@ class Game {
     }
 
     this.world.update(dt);
+    if (this.deployables) this.deployables.update(dt);
     this._updateLaserBeam(dt);
 
     // extraction hold finale (after world.update so the beacon charge pulse sticks)
@@ -5223,6 +5386,28 @@ class Game {
       this.enemies.pending.filter((p) => p.typeId === typeId).length;
     return {
       state: this.state,
+      aiming: !!this.player.aiming,
+      selectedSupport: this.selectedSupport || null,
+      supportInventory: { ...this.supportInventory },
+      activeDeployables: this.deployables && Array.isArray(this.deployables.list)
+        ? this.deployables.list.map((d) => ({
+            id: d.id,
+            kind: d.kind,
+            alive: !!d.alive,
+            hp: +Number(d.hp || 0).toFixed(1),
+            maxHp: +Number(d.maxHp || 0).toFixed(1),
+            pos: [Number((d.pos.x || 0).toFixed(2)), Number((d.pos.y || 0).toFixed(2)), Number((d.pos.z || 0).toFixed(2))],
+            ttl: +Number(d.ttl ?? d.life ?? 0).toFixed(1),
+          }))
+        : [],
+      deployableCooldowns: this.deployables && typeof this.deployables.getCooldown === 'function'
+        ? {
+            turret: +Number(this.deployables.getCooldown('turret') || 0).toFixed(2),
+            drone: +Number(this.deployables.getCooldown('drone') || 0).toFixed(2),
+            decoy: +Number(this.deployables.getCooldown('decoy') || 0).toFixed(2),
+          }
+        : { turret: 0, drone: 0, decoy: 0 },
+      visorActive: !!(this.visor && this.visor.isActive),
       bootReady: !!this.bootReady,
       loadingPct: this._loadingPct || 0,
       difficulty: this.difficulty,
@@ -5360,13 +5545,31 @@ class Game {
       fire: () => game.tryFire(),
       reload: () => game.tryReload(),
       selectWeapon: (id) => {
+        if (SUPPORT[id]) return game.selectSupport(id);
         if (!WEAPONS[id]) return false;
         game.ownedWeapons.add(id);
         game.hud.setUnlocked(game.ownedWeapons);
-        const ok = game.launcher.select(id);
+        const wasSupport = !!game.selectedSupport;
+        game.selectedSupport = null;
+        if (game.launcher && game.launcher.setVisible) game.launcher.setVisible(true);
+        const ok = game.launcher.current === id && wasSupport ? true : game.launcher.select(id);
         if (ok) game.audio.weaponSwitch();
+        game.hud.update(game);
         return ok;
       },
+      giveSupport: (type = 'turret', count = 1) => {
+        const def = SUPPORT[type];
+        if (!def || !game.supportInventory) return false;
+        const max = def.maxCarry ?? 3;
+        const next = Math.max(0, Math.min(max, (game.supportInventory[type] || 0) + count));
+        game.supportInventory[type] = next;
+        game.hud.update(game);
+        return next;
+      },
+      selectSupport: (type) => game.selectSupport(type),
+      deploySupport: () => game.tryDeploySupport(),
+      deployables: () => game.deployables,
+      visor: () => game.visor,
       unlockAll: () => {
         for (const id of WEAPON_SUPPLY_ORDER) game.ownedWeapons.add(id);
         game.hud.setUnlocked(game.ownedWeapons);

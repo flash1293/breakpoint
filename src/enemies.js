@@ -18,6 +18,14 @@ const NAV_GOAL_MOVE = 3.0; // repath when goal drifts past this distance (m)
 const NAV_WAYPOINT_REACH = 1.1; // advance waypoint inside this radius (m)
 const NAV_SUBSTEP = 0.35; // max movement substep for collision (m)
 
+// 3D air navigation tuning
+const AIR_SUBSTEP = 0.35; // max movement substep for air collision (m)
+const AIR_PROBE_STEP = 0.55; // minimum look-ahead sampling interval (m)
+const AIR_DETOUR_MIN = 0.55; // minimum held local detour (s)
+const AIR_DETOUR_JITTER = 0.35; // per-unit detour hold spread (s)
+// Preferred detour side first (0.6 .. 2.4 rad), then the opposite side as fallback
+const AIR_DETOUR_YAW = [0.6, 1.15, 1.7, 2.4, -0.6, -1.15, -1.7, -2.4];
+
 // Lancer sniper charge telegraph duration (s)
 const LANCER_CHARGE_TIME = 0.52;
 
@@ -131,6 +139,10 @@ const _tetherPts = new Float32Array(3 * (TETHER_BEAM_SEGMENTS + 1));
 
 // Reused steering result from _navSteer to avoid per-frame allocations
 const _navOut = { x: 0, z: 0, clear: false, hasPath: false };
+// Reused scratch state for 3D air avoidance (single-threaded, per-enemy synchronous)
+const _airCfg = { r: 1, clear: 1, look: 3, xLim: 64, yMin: 2.8, yMax: 27, zLo: 0, zHi: 0 };
+const _airProbe = new THREE.Vector3();
+const _airDesired = new THREE.Vector3();
 // Dedicated scratch vectors for weak-point / boss FX math
 const _wpTmp = new THREE.Vector3();
 const _bossTmp = new THREE.Vector3();
@@ -4593,6 +4605,13 @@ export class EnemySystem {
       navGoalX: 0,
       navGoalZ: 0,
       navBlocked: false,
+      aggroTarget: null,
+      airDetourT: 0,
+      airDetourSide: (id & 1) ? 1 : -1,
+      airDetourX: 0,
+      airDetourY: 0,
+      airDetourZ: 0,
+      airStuckT: 0,
       chitterT: this._rr(2.5, 6.5),
       buffedBy: null,
       buffMove: 1,
@@ -4673,6 +4692,10 @@ export class EnemySystem {
       this._initProjectorLinks(enemy);
     }
     this._initBoss(enemy);
+    if (!ground) {
+      const w = this.world;
+      this._airEject(enemy, 64, 1.2, 27, w.zMin + 3, w.zMax - 3);
+    }
     this.enemies.push(enemy);
     return enemy;
   }
@@ -5481,6 +5504,89 @@ export class EnemySystem {
   }
 
   // =========================================================================
+  // Deployable (support powerup) targeting + damage
+  // =========================================================================
+
+  /** Ask DeployableSystem for the preferred live target; null means the player. */
+  _resolveAggroTarget(e) {
+    const dp = this.game && this.game.deployables;
+    if (!dp || typeof dp.pickAggroTarget !== 'function') {
+      e.aggroTarget = null;
+      return null;
+    }
+    const t = dp.pickAggroTarget(e, this.player);
+    if (!t || t === this.player || !t.alive || !t.pos) {
+      e.aggroTarget = null;
+      return null;
+    }
+    e.aggroTarget = t;
+    return t;
+  }
+
+  /** Current live aggro target (null when it died or there is no deployable). */
+  _aggroTarget(e) {
+    const t = e && e.aggroTarget;
+    if (t && t.alive && t.pos) return t;
+    return null;
+  }
+
+  _deployableList() {
+    const dp = this.game && this.game.deployables;
+    return dp && Array.isArray(dp.list) ? dp.list : null;
+  }
+
+  /** First active deployable overlapping a vertical cylinder probe. */
+  _deployableOverlap(x, y, z, radius) {
+    const list = this._deployableList();
+    if (!list) return null;
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      if (!d || !d.alive || !d.pos) continue;
+      const hr = (d.hitRadius || 0.8) + radius;
+      const dx = x - d.pos.x;
+      const dz = z - d.pos.z;
+      if (dx * dx + dz * dz > hr * hr) continue;
+      const h = d.hitHeight || 1.6;
+      if (Math.abs(y - d.pos.y) > h * 0.5 + radius) continue;
+      return d;
+    }
+    return null;
+  }
+
+  /** First active deployable struck by an enemy projectile. */
+  _projectileDeployableHit(p, list = null) {
+    const arr = list || this._deployableList();
+    if (!arr) return null;
+    const pr = p.hitRadius || 0.35;
+    for (let i = 0; i < arr.length; i++) {
+      const d = arr[i];
+      if (!d || !d.alive || !d.pos) continue;
+      const hr = (d.hitRadius || 0.8) + pr;
+      const dx = p.pos.x - d.pos.x;
+      const dz = p.pos.z - d.pos.z;
+      if (dx * dx + dz * dz > hr * hr) continue;
+      const h = d.hitHeight || 1.6;
+      if (Math.abs(p.pos.y - d.pos.y) > h * 0.5 + pr) continue;
+      return d;
+    }
+    return null;
+  }
+
+  _damageDeployable(entity, amount, source, pos) {
+    if (!entity || !entity.alive || !(amount > 0)) return false;
+    if (typeof entity.takeDamage !== 'function') return false;
+    entity.takeDamage(amount, { source: source || null, pos: pos || null });
+    return true;
+  }
+
+  _damageDeployablesArea(pos, radius, amount, source) {
+    const dp = this.game && this.game.deployables;
+    if (!dp || typeof dp.damageArea !== 'function') return 0;
+    if (!pos || !(radius > 0) || !(amount > 0)) return 0;
+    return dp.damageArea(pos, radius, amount, { source: source || null });
+  }
+
+  // =========================================================================
   // Damage
   // =========================================================================
 
@@ -6210,12 +6316,16 @@ export class EnemySystem {
       if (this.game.onEnemyKilled) this.game.onEnemyKilled(enemy);
     }
 
+    const deathRadius = spec.deathRadius ?? (big ? 3.2 : 2.3);
+    const deathBlockDamage = spec.deathBlockDamage ?? (big ? 78 : 50);
+    const deathPlayerDamage = spec.deathPlayerDamage ?? (big ? 8 : 4);
+    this._damageDeployablesArea(pos, deathRadius, deathPlayerDamage, enemy);
     if (this.game.enemyExplode) {
       const explode = () => {
         this.game.enemyExplode(pos, {
-          radius: spec.deathRadius ?? (big ? 3.2 : 2.3),
-          blockDamage: spec.deathBlockDamage ?? (big ? 78 : 50),
-          playerDamage: spec.deathPlayerDamage ?? (big ? 8 : 4),
+          radius: deathRadius,
+          blockDamage: deathBlockDamage,
+          playerDamage: deathPlayerDamage,
           death: true,
           enemyType: enemy.typeId,
           color: spec.color,
@@ -6411,6 +6521,7 @@ export class EnemySystem {
       } else if (wp.effect === 'ammoPod') {
         e.ammoPodBroken = true;
         if (e.ammoPod) e.ammoPod.visible = false;
+        this._damageDeployablesArea(pos, 3.3, 4, e);
         if (this.game && this.game.enemyExplode) {
           this.game.enemyExplode(pos.clone(), {
             radius: 3.3,
@@ -6735,12 +6846,16 @@ export class EnemySystem {
   _fire(enemy) {
     const spec = enemy.spec;
     const player = this.player;
+    const target = this._aggroTarget(enemy);
     const big = enemy.typeId === 'bomber' || enemy.typeId === 'brute';
     const isLancer = enemy.typeId === 'lancer';
     const isGnat = enemy.typeId === 'gnat';
-    const eyeY = player.pos.y + 1.05;
-    const px = player.pos.x;
-    const pz = player.pos.z;
+    const eyeY = target ? target.pos.y : player.pos.y + 1.05;
+    const px = target ? target.pos.x : player.pos.x;
+    const pz = target ? target.pos.z : player.pos.z;
+    const leadVx = target ? 0 : player.vel.x;
+    const leadVy = target ? 0 : player.vel.y;
+    const leadVz = target ? 0 : player.vel.z;
     const dx = px - enemy.pos.x;
     const dy = eyeY - enemy.pos.y;
     const dz = pz - enemy.pos.z;
@@ -6752,9 +6867,9 @@ export class EnemySystem {
     const oz = enemy.pos.z + (dz / dist) * fwd;
 
     const leadTime = (dist / spec.shotSpeed) * (enemy.ground ? (enemy.typeId === 'brute' ? 0.16 : 0.32) : big ? 0.25 : isLancer ? 0.32 : 0.45);
-    let tx = px + player.vel.x * leadTime;
-    let ty = eyeY + player.vel.y * leadTime * 0.4 - 0.1;
-    let tz = pz + player.vel.z * leadTime;
+    let tx = px + leadVx * leadTime;
+    let ty = eyeY + leadVy * leadTime * 0.4 - 0.1;
+    let tz = pz + leadVz * leadTime;
     const spread = dist * (big ? 0.05 : enemy.ground ? 0.05 : isLancer ? 0.02 : isGnat ? 0.09 : 0.07);
     tx += this._rr(-1, 1) * spread;
     ty += this._rr(-0.6, 0.6) * spread;
@@ -6795,6 +6910,7 @@ export class EnemySystem {
       alive: true,
       hitRadius: isGnat ? 0.26 : enemy.typeId === 'brute' ? 0.56 : enemy.typeId === 'trooper' ? 0.32 : enemy.typeId === 'lancer' ? 0.26 : big ? 0.58 : 0.44,
       directDamage: spec.directPlayerDamage,
+      source: enemy,
     });
     enemy.fireFlash = 1;
     if (this.audio.enemyShot) this.audio.enemyShot(big);
@@ -6803,12 +6919,15 @@ export class EnemySystem {
   /** Lobbed mortar shell for THUMPER MORTAR: arcing projectile + ground warning ring. */
   _fireArtillery(enemy, px, py, pz) {
     const spec = enemy.spec;
+    const target = this._aggroTarget(enemy);
     const player = this.player;
     const world = this.world;
     const g = spec.shotGravity || 14;
     const leadT = clamp(Math.hypot(px - enemy.pos.x, pz - enemy.pos.z) / ARTILLERY_MORTAR_SPEED, 0.8, 2.2);
-    let tx = clamp(px + player.vel.x * leadT * 0.55, -63, 63);
-    let tz = clamp(pz + player.vel.z * leadT * 0.55, world.zMin + 3, world.zMax - 3);
+    const leadVx = target ? 0 : player.vel.x;
+    const leadVz = target ? 0 : player.vel.z;
+    let tx = clamp(px + leadVx * leadT * 0.55, -63, 63);
+    let tz = clamp(pz + leadVz * leadT * 0.55, world.zMin + 3, world.zMax - 3);
     const groundY = world.groundHeightAt(tx, tz);
     const ty = Math.max(groundY, py) + 0.05;
     const dist = Math.hypot(tx - enemy.pos.x, tz - enemy.pos.z) || 1;
@@ -6873,6 +6992,7 @@ export class EnemySystem {
       alive: true,
       hitRadius: 0.5,
       directDamage: spec.directPlayerDamage,
+      source: enemy,
     });
     enemy.fireFlash = 1;
     if (this.audio.artilleryFire) this.audio.artilleryFire();
@@ -6882,14 +7002,18 @@ export class EnemySystem {
   /** Shoulder-tube rocket: fast straight-ish projectile with heavy smoke + big blast. */
   _fireRocket(enemy, px, py, pz) {
     const spec = enemy.spec;
+    const target = this._aggroTarget(enemy);
     const player = this.player;
     const dx = px - enemy.pos.x;
     const dz = pz - enemy.pos.z;
     const dist = Math.hypot(dx, dz) || 1;
     const leadTime = (dist / spec.shotSpeed) * 0.45;
-    let tx = px + player.vel.x * leadTime;
-    let ty = py + 1.0 + player.vel.y * leadTime * 0.35;
-    let tz = pz + player.vel.z * leadTime;
+    const leadVx = target ? 0 : player.vel.x;
+    const leadVy = target ? 0 : player.vel.y;
+    const leadVz = target ? 0 : player.vel.z;
+    let tx = px + leadVx * leadTime;
+    let ty = py + 1.0 + leadVy * leadTime * 0.35;
+    let tz = pz + leadVz * leadTime;
     const spread = dist * 0.03;
     tx += this._rr(-1, 1) * spread;
     ty += this._rr(-0.5, 0.5) * spread;
@@ -6945,6 +7069,7 @@ export class EnemySystem {
       alive: true,
       hitRadius: 0.52,
       directDamage: spec.directPlayerDamage,
+      source: enemy,
     });
     enemy.fireFlash = 1;
     if (this.audio.rocketeerLaunch) this.audio.rocketeerLaunch();
@@ -7070,42 +7195,57 @@ export class EnemySystem {
         continue;
       }
 
+      // Resolve the aggro target once per enemy per frame. Deployable targets
+      // are converted to the same player-feet convention (aim centre = y + 1)
+      // so every existing steering/firing routine works unchanged.
+      let tx = px;
+      let ty = py;
+      let tz = pz;
+      const aggro = this._resolveAggroTarget(e);
+      if (aggro) {
+        // Deployable pos is the body centre; convert to the feet convention
+        // (aim centre = y + 1) used by every existing update/fire routine.
+        tx = aggro.pos.x;
+        ty = aggro.pos.y - 1.0;
+        tz = aggro.pos.z;
+      }
+
       if (e.ground) {
-        if (spec.behemoth) this._updateBehemoth(e, dt, playing, px, py, pz);
-        else if (spec.giant) this._updateGiant(e, dt, playing, px, py, pz);
-        else if (spec.minelayer) this._updateMinelayer(e, dt, playing, px, py, pz);
-        else if (spec.rocketeer) this._updateRocketeer(e, dt, playing, px, py, pz);
-        else if (spec.ram) this._updateRammer(e, dt, playing, px, py, pz);
-        else if (spec.critter) this._updateCritter(e, dt, playing, px, py, pz);
-        else if (spec.artillery) this._updateArtillery(e, dt, playing, px, py, pz);
-        else if (spec.bulwark) this._updateBulwark(e, dt, playing, px, py, pz);
-        else if (spec.hatcher) this._updateHatcher(e, dt, playing, px, py, pz);
-        else if (spec.leaper) this._updateLeaper(e, dt, playing, px, py, pz);
-        else this._updateGroundEnemy(e, dt, playing, px, py, pz);
+        if (spec.behemoth) this._updateBehemoth(e, dt, playing, tx, ty, tz);
+        else if (spec.giant) this._updateGiant(e, dt, playing, tx, ty, tz);
+        else if (spec.minelayer) this._updateMinelayer(e, dt, playing, tx, ty, tz);
+        else if (spec.rocketeer) this._updateRocketeer(e, dt, playing, tx, ty, tz);
+        else if (spec.ram) this._updateRammer(e, dt, playing, tx, ty, tz);
+        else if (spec.critter) this._updateCritter(e, dt, playing, tx, ty, tz);
+        else if (spec.artillery) this._updateArtillery(e, dt, playing, tx, ty, tz);
+        else if (spec.bulwark) this._updateBulwark(e, dt, playing, tx, ty, tz);
+        else if (spec.hatcher) this._updateHatcher(e, dt, playing, tx, ty, tz);
+        else if (spec.leaper) this._updateLeaper(e, dt, playing, tx, ty, tz);
+        else this._updateGroundEnemy(e, dt, playing, tx, ty, tz);
       } else if (spec.carrier) {
-        this._updateCarrier(e, dt, playing, px, py, pz);
+        this._updateCarrier(e, dt, playing, tx, ty, tz);
       } else if (spec.projector) {
-        this._updateProjector(e, dt, playing, px, py, pz);
+        this._updateProjector(e, dt, playing, tx, ty, tz);
       } else if (spec.shrieker) {
-        this._updateShrieker(e, dt, playing, px, py, pz);
+        this._updateShrieker(e, dt, playing, tx, ty, tz);
       } else if (spec.overseer) {
-        this._updateOverseer(e, dt, playing, px, py, pz);
+        this._updateOverseer(e, dt, playing, tx, ty, tz);
       } else if (spec.lancer) {
-        this._updateLancer(e, dt, playing, px, py, pz);
+        this._updateLancer(e, dt, playing, tx, ty, tz);
       } else if (spec.airRam) {
-        this._updateHornet(e, dt, playing, px, py, pz);
+        this._updateHornet(e, dt, playing, tx, ty, tz);
       } else if (spec.support) {
-        this._updateWelder(e, dt, playing, px, py, pz);
+        this._updateWelder(e, dt, playing, tx, ty, tz);
       } else if (spec.gnat) {
-        this._updateGnat(e, dt, playing, px, py, pz);
+        this._updateGnat(e, dt, playing, tx, ty, tz);
       } else if (spec.tesla) {
-        this._updateTesla(e, dt, playing, px, py, pz);
+        this._updateTesla(e, dt, playing, tx, ty, tz);
       } else if (spec.splitter) {
-        this._updateSplitter(e, dt, playing, px, py, pz);
+        this._updateSplitter(e, dt, playing, tx, ty, tz);
       } else if (spec.tether) {
-        this._updateTether(e, dt, playing, px, py, pz);
+        this._updateTether(e, dt, playing, tx, ty, tz);
       } else {
-        this._updateAirEnemy(e, dt, playing, px, py, pz);
+        this._updateAirEnemy(e, dt, playing, tx, ty, tz);
       }
     }
 
@@ -7177,6 +7317,7 @@ export class EnemySystem {
           const gyB = world.groundHeightAt(bx, bz);
           const bpos = new THREE.Vector3(bx, gyB + (spec.centerH || 3.7) * 0.72, bz);
           game.bulldozeArea(bpos, spec.bulldozeRadius || 3.2, spec.bulldozeDamage || 160, e);
+          this._damageDeployablesArea(bpos, spec.bulldozeRadius || 3.2, spec.bulldozeDamage || 160, e);
           e.fireFlash = Math.max(e.fireFlash, 0.65);
         }
       }
@@ -7190,18 +7331,24 @@ export class EnemySystem {
           e.giantWindup = false;
           e.giantStompT = 0;
           e.giantStompCd = (spec.stompCooldown || 4.6) * (mods.stompCooldown || 1) * (1 + 0.2 * (e.kneeBroken || 0));
-          if (playing && game.enemyExplode) {
-            game.enemyExplode(e.pos.clone(), {
-              radius: spec.stompRadius || 10.0,
-              blockDamage: spec.stompBlockDamage || 320,
-              playerDamage: 0,
-              death: false,
-              color: spec.color,
-            });
+          if (playing) {
+            const stompR = spec.stompRadius || 10.0;
+            this._damageDeployablesArea(e.pos, stompR, spec.stompDamage || 32, e);
+            if (game.enemyExplode) {
+              game.enemyExplode(e.pos.clone(), {
+                radius: stompR,
+                blockDamage: spec.stompBlockDamage || 320,
+                playerDamage: 0,
+                death: false,
+                color: spec.color,
+              });
+            }
+            const pl = this.player.pos;
             const floorY = world.groundHeightAt(e.pos.x, e.pos.z);
             if (
-              Math.hypot(px - e.pos.x, pz - e.pos.z) <= (spec.stompRadius || 10.0) + 1 &&
-              Math.abs(py - floorY) < 4.5
+              game.hurtPlayer &&
+              Math.hypot(pl.x - e.pos.x, pl.z - e.pos.z) <= stompR + 1 &&
+              Math.abs(pl.y - floorY) < 4.5
             ) {
               game.hurtPlayer(spec.stompDamage || 32, e.pos, spec.stompKnockback || 13, 0.7);
             }
@@ -7338,6 +7485,7 @@ export class EnemySystem {
           const gyB = world.groundHeightAt(bx, bz);
           const bpos = new THREE.Vector3(bx, gyB + (spec.centerH || 4.3) * 0.6, bz);
           game.bulldozeArea(bpos, spec.bulldozeRadius || 4.4, spec.bulldozeDamage || 200, e);
+          this._damageDeployablesArea(bpos, spec.bulldozeRadius || 4.4, spec.bulldozeDamage || 200, e);
           e.fireFlash = Math.max(e.fireFlash, 0.5);
         }
       }
@@ -7351,18 +7499,24 @@ export class EnemySystem {
           e.giantWindup = false;
           e.giantStompT = 0;
           e.giantStompCd = (spec.stompCooldown || 4.0) * (mods.stompCooldown || 1) * (cannonBroken ? 0.72 : 1);
-          if (playing && game.enemyExplode) {
-            game.enemyExplode(e.pos.clone(), {
-              radius: spec.stompRadius || 8.5,
-              blockDamage: spec.stompBlockDamage || 260,
-              playerDamage: 0,
-              death: false,
-              color: spec.color,
-            });
+          if (playing) {
+            const stompR = spec.stompRadius || 8.5;
+            this._damageDeployablesArea(e.pos, stompR, spec.stompDamage || 26, e);
+            if (game.enemyExplode) {
+              game.enemyExplode(e.pos.clone(), {
+                radius: stompR,
+                blockDamage: spec.stompBlockDamage || 260,
+                playerDamage: 0,
+                death: false,
+                color: spec.color,
+              });
+            }
+            const pl = this.player.pos;
             const floorY = world.groundHeightAt(e.pos.x, e.pos.z);
             if (
-              Math.hypot(px - e.pos.x, pz - e.pos.z) <= (spec.stompRadius || 8.5) + 1 &&
-              Math.abs(py - floorY) < 5.5
+              game.hurtPlayer &&
+              Math.hypot(pl.x - e.pos.x, pl.z - e.pos.z) <= stompR + 1 &&
+              Math.abs(pl.y - floorY) < 5.5
             ) {
               game.hurtPlayer(spec.stompDamage || 26, e.pos, spec.stompKnockback || 12, 0.7);
             }
@@ -7535,6 +7689,7 @@ export class EnemySystem {
   _showBehemothAim(e, px, py, pz, k) {
     const spec = e.spec;
     const world = this.world;
+    const target = this._aggroTarget(e);
     const player = this.player;
     if (!e.salvoWarn) {
       const mat = new THREE.MeshBasicMaterial({
@@ -7554,8 +7709,10 @@ export class EnemySystem {
       e.salvoWarnMat = mat;
     }
     const lead = 0.9;
-    const tx = clamp(px + player.vel.x * lead, -63, 63);
-    const tz = clamp(pz + player.vel.z * lead, world.zMin + 3, world.zMax - 3);
+    const leadVx = target ? 0 : player.vel.x;
+    const leadVz = target ? 0 : player.vel.z;
+    const tx = clamp(px + leadVx * lead, -63, 63);
+    const tz = clamp(pz + leadVz * lead, world.zMin + 3, world.zMax - 3);
     const gy = world.groundHeightAt(tx, tz);
     const base = (spec.shotRadius || 7.5) / 1.16;
     e.salvoWarn.visible = true;
@@ -7567,16 +7724,19 @@ export class EnemySystem {
   /** Lob one heavy arcing howitzer shell at the player's predicted position. */
   _fireBehemothShell(e, px, py, pz) {
     const spec = e.spec;
+    const target = this._aggroTarget(e);
     const player = this.player;
     const world = this.world;
     const g = spec.shotGravity || BEHEMOTH_SHELL_GRAVITY;
     const shellSpeed = spec.shellSpeed || BEHEMOTH_SHELL_SPEED;
     const dist = Math.hypot(px - e.pos.x, pz - e.pos.z) || 1;
     const leadT = clamp(dist / shellSpeed, 0.9, 2.5);
+    const leadVx = target ? 0 : player.vel.x;
+    const leadVz = target ? 0 : player.vel.z;
     // each shell drifts slightly so a salvo blankets a kill zone instead of one point
     const spread = 1.6;
-    const tx = clamp(px + player.vel.x * leadT * 0.6 + this._rr(-spread, spread), -63, 63);
-    const tz = clamp(pz + player.vel.z * leadT * 0.6 + this._rr(-spread, spread), world.zMin + 3, world.zMax - 3);
+    const tx = clamp(px + leadVx * leadT * 0.6 + this._rr(-spread, spread), -63, 63);
+    const tz = clamp(pz + leadVz * leadT * 0.6 + this._rr(-spread, spread), world.zMin + 3, world.zMax - 3);
     const groundY = world.groundHeightAt(tx, tz);
     const ty = Math.max(groundY, py) + 0.05;
     const horiz = Math.hypot(tx - e.pos.x, tz - e.pos.z) || 1;
@@ -7644,6 +7804,7 @@ export class EnemySystem {
       alive: true,
       hitRadius: 0.72,
       directDamage: spec.directPlayerDamage ?? 10,
+      source: e,
     });
     e.fireFlash = 1;
     if (this.fx && this.fx.dustPuff) this.fx.dustPuff(group.position, 1.15);
@@ -7737,6 +7898,7 @@ export class EnemySystem {
   _showCarrierAim(e, px, py, pz, k) {
     const spec = e.spec;
     const world = this.world;
+    const target = this._aggroTarget(e);
     const player = this.player;
     if (!e.carrierWarn) {
       const mat = new THREE.MeshBasicMaterial({
@@ -7756,8 +7918,10 @@ export class EnemySystem {
       e.carrierWarnMat = mat;
     }
     const lead = spec.carrierHeavyLead ?? 1.0;
-    const tx = clamp(px + player.vel.x * lead, -63, 63);
-    const tz = clamp(pz + player.vel.z * lead, world.zMin + 3, world.zMax - 3);
+    const leadVx = target ? 0 : player.vel.x;
+    const leadVz = target ? 0 : player.vel.z;
+    const tx = clamp(px + leadVx * lead, -63, 63);
+    const tz = clamp(pz + leadVz * lead, world.zMin + 3, world.zMax - 3);
     const gy = world.groundHeightAt(tx, tz);
     const base = (spec.shotRadius || 5.6) / 1.16;
     e.carrierWarn.visible = true;
@@ -7769,6 +7933,7 @@ export class EnemySystem {
   /** Twin-cannon plasma bolt (alternating left/right muzzle). */
   _fireCarrierBolt(e, px, py, pz, side = 1) {
     const spec = e.spec;
+    const target = this._aggroTarget(e);
     const player = this.player;
     const boltSpeed = spec.carrierBoltSpeed ?? 34;
     const s = spec.scale || 1;
@@ -7787,9 +7952,12 @@ export class EnemySystem {
     const dist = Math.hypot(dx, dy, dz) || 1;
     const leadTime = dist / boltSpeed;
     const spread = dist * (spec.carrierBurstSpread ?? 0.05);
-    const tx = px + player.vel.x * leadTime * 0.55 + this._rr(-1, 1) * spread;
-    const ty = eyeY + player.vel.y * leadTime * 0.3 + this._rr(-0.5, 0.5) * spread;
-    const tz = pz + player.vel.z * leadTime * 0.55 + this._rr(-1, 1) * spread;
+    const leadVx = target ? 0 : player.vel.x;
+    const leadVy = target ? 0 : player.vel.y;
+    const leadVz = target ? 0 : player.vel.z;
+    const tx = px + leadVx * leadTime * 0.55 + this._rr(-1, 1) * spread;
+    const ty = eyeY + leadVy * leadTime * 0.3 + this._rr(-0.5, 0.5) * spread;
+    const tz = pz + leadVz * leadTime * 0.55 + this._rr(-1, 1) * spread;
     let vx = tx - ox;
     let vy = ty - oy;
     let vz = tz - oz;
@@ -7835,6 +8003,7 @@ export class EnemySystem {
       alive: true,
       hitRadius: 0.5,
       directDamage: spec.carrierBoltDirectDamage ?? 3.5,
+      source: e,
     });
     e.fireFlash = 1;
     if (this.audio.carrierGun) this.audio.carrierGun(0.8);
@@ -7844,15 +8013,18 @@ export class EnemySystem {
   /** Slow heavy plasma shell with an arcing flight path + ground warning ring. */
   _fireCarrierHeavy(e, px, py, pz) {
     const spec = e.spec;
+    const target = this._aggroTarget(e);
     const player = this.player;
     const world = this.world;
     const g = spec.carrierHeavyGravity ?? 12;
     const shellSpeed = spec.shotSpeed || 26;
     const dist = Math.hypot(px - e.pos.x, pz - e.pos.z) || 1;
     const leadT = clamp(dist / shellSpeed, 0.9, 2.5);
+    const leadVx = target ? 0 : player.vel.x;
+    const leadVz = target ? 0 : player.vel.z;
     const spread = spec.carrierHeavySpread ?? 1.2;
-    const tx = clamp(px + player.vel.x * leadT * 0.6 + this._rr(-spread, spread), -63, 63);
-    const tz = clamp(pz + player.vel.z * leadT * 0.6 + this._rr(-spread, spread), world.zMin + 3, world.zMax - 3);
+    const tx = clamp(px + leadVx * leadT * 0.6 + this._rr(-spread, spread), -63, 63);
+    const tz = clamp(pz + leadVz * leadT * 0.6 + this._rr(-spread, spread), world.zMin + 3, world.zMax - 3);
     const groundY = world.groundHeightAt(tx, tz);
     const ty = Math.max(groundY, py) + 0.05;
     const horiz = Math.hypot(tx - e.pos.x, tz - e.pos.z) || 1;
@@ -7919,6 +8091,7 @@ export class EnemySystem {
       alive: true,
       hitRadius: 0.68,
       directDamage: spec.directPlayerDamage ?? 8,
+      source: e,
     });
     e.fireFlash = 1;
     if (this.fx && this.fx.dustPuff) this.fx.dustPuff(group.position, 1.1);
@@ -8316,9 +8489,7 @@ export class EnemySystem {
     }
 
     // ---- steer + clamp inside the loaded corridor / world bounds ----
-    _v1.set(moveTargetX - e.pos.x, moveTargetY - e.pos.y, moveTargetZ - e.pos.z);
-    const td = _v1.length();
-    if (td > 0.001) _v1.divideScalar(td);
+    const td = Math.hypot(moveTargetX - e.pos.x, moveTargetY - e.pos.y, moveTargetZ - e.pos.z);
     const speed =
       spec.speed *
       moveSpeedMult *
@@ -8327,12 +8498,8 @@ export class EnemySystem {
       (grounded ? 0.6 : thrusterSlow) *
       (staggered ? 0.25 : 1);
     const slow = Math.min(1, td / 4 + 0.2);
-    _v2.copy(_v1).multiplyScalar(speed * slow);
-    e.vel.lerp(_v2, 1 - Math.exp(-(spec.accel || 4.5) * dt));
-    e.pos.addScaledVector(e.vel, dt);
-    e.pos.x = clamp(e.pos.x, -58, 58);
-    e.pos.z = clamp(e.pos.z, zLo, zHi);
-    e.pos.y = clamp(e.pos.y, grounded ? Math.max(1.6, (e.carrierGroundY ?? 0) + 1.9) : 4.5, 24);
+    const minY = grounded ? Math.max(1.6, (e.carrierGroundY ?? 0) + 1.9) : 4.5;
+    this._airMove(e, moveTargetX, moveTargetY, moveTargetZ, speed * slow, spec.accel || 4.5, dt, 58, minY, 24, zLo, zHi);
     this._turnToward(e, yawTarget, staggered ? turnRate * 0.4 : turnRate, dt);
 
     // ---- animation: bank/roll, hover bob, fans, thrusters, bay doors ----
@@ -8433,9 +8600,12 @@ export class EnemySystem {
     const spec = e.spec;
     const world = this.world;
     const player = this.player;
+    const target = this._aggroTarget(e);
     const lead = spec.mineLead ?? 0.55;
-    const pxLead = px + (player.vel ? player.vel.x * lead : 0);
-    const pzLead = pz + (player.vel ? player.vel.z * lead : 0);
+    const leadVx = target ? 0 : player.vel ? player.vel.x : 0;
+    const leadVz = target ? 0 : player.vel ? player.vel.z : 0;
+    const pxLead = px + leadVx * lead;
+    const pzLead = pz + leadVz * lead;
     const range = world.loadedChunkRange || { minZ: world.zMin, maxZ: world.zMax };
     const zLo = Math.max(world.zMin + 5, range.minZ + 7);
     const zHi = Math.min(world.zMax - 5, range.maxZ - 7);
@@ -8636,11 +8806,14 @@ export class EnemySystem {
       const dist = this.game.camera ? this.game.camera.position.distanceTo(pos) : 0;
       this.audio.mineExplode(dist, 1);
     }
+    const blastRadius = m.blastRadius ?? spec.mineBlastRadius ?? 3.5;
+    const blastPlayerDamage = m.playerDamage ?? spec.minePlayerDamage ?? 18;
+    this._damageDeployablesArea(pos, blastRadius, blastPlayerDamage, null);
     if (this.game && this.game.enemyExplode) {
       this.game.enemyExplode(pos, {
-        radius: m.blastRadius ?? spec.mineBlastRadius ?? 3.5,
+        radius: blastRadius,
         blockDamage: m.blockDamage ?? spec.mineBlockDamage ?? 130,
-        playerDamage: m.playerDamage ?? spec.minePlayerDamage ?? 18,
+        playerDamage: blastPlayerDamage,
         death: false,
         color: spec.color,
       });
@@ -8700,6 +8873,10 @@ export class EnemySystem {
           const vRange = m.spec.mineVerticalRange ?? 2.0;
           if (dx * dx + dz * dz <= m.triggerRadius * m.triggerRadius && Math.abs(dy) < vRange) {
             this._triggerMine(m, 0.06);
+          }
+          if (!m.triggered) {
+            const depEnt = this._deployableOverlap(m.pos.x, m.pos.y + 0.5, m.pos.z, m.triggerRadius);
+            if (depEnt) this._triggerMine(m, 0.06);
           }
         }
         if (!m.triggered && (m.fuse <= 0 || !world.isLoadedAt(m.pos.x, m.pos.z) || Math.hypot(m.pos.x - px, m.pos.z - pz) > 165)) {
@@ -8878,16 +9055,13 @@ export class EnemySystem {
     const tz = clamp(pz + Math.sin(ang) * rad, world.zMin + 4, world.zMax - 4);
     const ty = clamp(py + spec.hover + Math.sin(this.time * 1.2 + e.phase) * 0.8, 5.0, 25);
 
-    _v1.set(tx - e.pos.x, ty - e.pos.y, tz - e.pos.z);
-    const d = _v1.length();
-    if (d > 0.001) _v1.divideScalar(d);
+    const ddx = tx - e.pos.x;
+    const ddy = ty - e.pos.y;
+    const ddz = tz - e.pos.z;
+    const d = Math.hypot(ddx, ddy, ddz);
     const ease = distP > 58 ? 1.3 : 1;
-    _v2.copy(_v1).multiplyScalar(spec.speed * ease * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18));
-    e.vel.lerp(_v2, 1 - Math.exp(-1.9 * dt));
-    e.pos.addScaledVector(e.vel, dt);
-    e.pos.x = clamp(e.pos.x, -64, 64);
-    e.pos.z = clamp(e.pos.z, world.zMin + 3, world.zMax - 3);
-    e.pos.y = clamp(e.pos.y, 5.0, 26);
+    const spd = spec.speed * ease * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18);
+    this._airMove(e, tx, ty, tz, spd, 1.9, dt, 64, 5.0, 26);
 
     const yawTarget = Math.atan2(-(px - e.pos.x), -(pz - e.pos.z));
     this._turnToward(e, yawTarget, 4.2, dt);
@@ -8985,14 +9159,19 @@ export class EnemySystem {
     const spec = e.spec;
     const game = this.game;
     const player = this.player;
+    const target = this._aggroTarget(e);
+    const plPos = player.pos;
+    const tpx = target ? target.pos.x : plPos.x;
+    const tpy = target ? target.pos.y - 1.0 : plPos.y;
+    const tpz = target ? target.pos.z : plPos.z;
     // air orbit/hover; noShoot keeps the shared drone update from firing
-    this._updateAirEnemy(e, dt, playing, px, py, pz);
-    const chestY = py + 1.0;
-    const dx = px - e.pos.x;
+    this._updateAirEnemy(e, dt, playing, tpx, tpy, tpz);
+    const chestY = tpy + 1.0;
+    const dx = tpx - e.pos.x;
     const dy = chestY - e.pos.y;
-    const dz = pz - e.pos.z;
+    const dz = tpz - e.pos.z;
     const dist = Math.hypot(dx, dy, dz);
-    const los = this._tetherLos(e, px, py, pz);
+    const los = this._tetherLos(e, tpx, tpy, tpz);
     const range = spec.tetherRange ?? 22;
     const breakDist = spec.tetherBreakDist ?? 26;
 
@@ -9011,20 +9190,29 @@ export class EnemySystem {
     if (e.tethered && playing) {
       const tick = spec.tetherTick ?? 0.5;
       e.tetherT += dt;
-      if (player) {
+      if (!target && player) {
         player.slowTimer = Math.max(player.slowTimer || 0, 0.25);
         player.slowFactor = spec.tetherSlow ?? 0.72;
       }
       while (e.tetherT >= tick) {
         e.tetherT -= tick;
         const dmg = (spec.tetherDps ?? 4.5) * tick * (e.buffFire || 1);
-        if (game.hurtPlayer) game.hurtPlayer(dmg, e.pos, 0.6, 0.12);
+        if (target) {
+          if (target.alive) this._damageDeployable(target, dmg, e, target.pos);
+          if (!target.alive) {
+            e.tethered = false;
+            e.tetherT = 0;
+            break;
+          }
+        } else if (game.hurtPlayer) {
+          game.hurtPlayer(dmg, e.pos, 0.6, 0.12);
+        }
         if (this.audio.tetherDrain) this.audio.tetherDrain();
         if (game.state !== 'playing') break;
       }
     }
 
-    // pulsing jagged purple tether beam from wraith to player chest
+    // pulsing jagged purple tether beam from wraith to the current target
     const beams = e.tetherBeams;
     if (e.tetherGroup && beams) {
       const active = e.tethered && playing && beams.length > 0;
@@ -9034,9 +9222,9 @@ export class EnemySystem {
         const ax = e.pos.x;
         const ay = e.pos.y + 0.02;
         const az = e.pos.z - 0.2 * (spec.scale || 1);
-        const bx = px;
+        const bx = tpx;
         const by = chestY;
-        const bz = pz;
+        const bz = tpz;
         const ddx = bx - ax;
         const ddy = by - ay;
         const ddz = bz - az;
@@ -9104,6 +9292,298 @@ export class EnemySystem {
     e.root.rotation.y = e.yaw;
   }
 
+  // =========================================================================
+  // 3D air navigation and avoidance
+  // =========================================================================
+
+  /** Air collision hull (m): scaled clearance for large hulls, never smaller than spec radius. */
+  _airCollisionRadius(e) {
+    const spec = e.spec || {};
+    const base = e.radius || spec.radius || 0.5;
+    const scale = e.scale ?? spec.scale ?? 1;
+    return Math.max(base, base * scale * 0.6) + 0.08;
+  }
+
+  _airSetCfg(e, xLim, yMin, yMax, zLo, zHi) {
+    const world = this.world;
+    const cfg = _airCfg;
+    cfg.r = this._airCollisionRadius(e);
+    cfg.clear = 1.0 + Math.min(cfg.r, 2.5) * 0.4;
+    cfg.xLim = xLim ?? 64;
+    cfg.yMin = yMin ?? 2.8;
+    cfg.yMax = yMax ?? 27;
+    cfg.zLo = zLo ?? world.zMin + 3;
+    cfg.zHi = zHi ?? world.zMax - 3;
+    return cfg;
+  }
+
+  _airPointFree(x, y, z) {
+    const cfg = _airCfg;
+    if (
+      !(x >= -cfg.xLim && x <= cfg.xLim) ||
+      !(z >= cfg.zLo && z <= cfg.zHi) ||
+      !(y >= cfg.yMin && y <= cfg.yMax)
+    ) {
+      return false;
+    }
+    const gy = this.world.groundHeightAt(x, z);
+    if (y < gy + cfg.clear) return false;
+    _airProbe.set(x, y, z);
+    return !this.world.sphereHit(_airProbe, cfg.r);
+  }
+
+  _airClearDist(x, y, z, dx, dy, dz, maxDist, step) {
+    let d = 0;
+    let px = x;
+    let py = y;
+    let pz = z;
+    while (d < maxDist) {
+      const s = Math.min(step, maxDist - d);
+      d += s;
+      px += dx * s;
+      py += dy * s;
+      pz += dz * s;
+      if (!this._airPointFree(px, py, pz)) return d - s;
+    }
+    return maxDist;
+  }
+
+  /** Sample side / up / around headings and store a held local detour direction. */
+  _airChooseDetour(e, dirX, dirY, dirZ) {
+    const cfg = _airCfg;
+    const x = e.pos.x;
+    const y = e.pos.y;
+    const z = e.pos.z;
+    const look = cfg.look;
+    const step = Math.max(AIR_PROBE_STEP, cfg.r * 0.5);
+    const side = e.airDetourSide || ((e.id & 1) ? 1 : -1);
+    const hl = Math.hypot(dirX, dirZ);
+    let bx;
+    let bz;
+    if (hl > 0.05) {
+      bx = dirX / hl;
+      bz = dirZ / hl;
+    } else {
+      bx = 0;
+      bz = -1;
+    }
+    let bestScore = -Infinity;
+    let bestX = dirX;
+    let bestY = dirY;
+    let bestZ = dirZ;
+    for (let pass = 0; pass < 2; pass++) {
+      const lift = pass === 0 ? 0 : 0.65;
+      for (let i = 0; i < AIR_DETOUR_YAW.length; i++) {
+        const a = AIR_DETOUR_YAW[i] * side * (pass === 0 ? 1 : 0.85);
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const hx = bx * ca - bz * sa;
+        const hz = bx * sa + bz * ca;
+        let cx = hx * hl;
+        let cy = dirY + lift;
+        let cz = hz * hl;
+        const l = Math.hypot(cx, cy, cz) || 1;
+        cx /= l;
+        cy /= l;
+        cz /= l;
+        const clear = this._airClearDist(x, y, z, cx, cy, cz, look, step);
+        if (clear >= look - 1e-4) {
+          e.airDetourX = cx;
+          e.airDetourY = cy;
+          e.airDetourZ = cz;
+          return;
+        }
+        const score = clear - Math.abs(AIR_DETOUR_YAW[i]) * cfg.r * 0.25 - (pass === 1 ? 0.15 : 0);
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = cx;
+          bestY = cy;
+          bestZ = cz;
+        }
+      }
+    }
+    e.airDetourX = bestX;
+    e.airDetourY = bestY;
+    e.airDetourZ = bestZ;
+  }
+
+  /** Push an air unit out of geometry / terrain / bounds to the nearest free air. */
+  _airEject(e, xLim, yMin, yMax, zLo, zHi) {
+    this._airSetCfg(e, xLim, yMin, yMax, zLo, zHi);
+    return this._airEjectRaw(e);
+  }
+
+  _airEjectRaw(e) {
+    const cfg = _airCfg;
+    const world = this.world;
+    const x = clamp(e.pos.x, -cfg.xLim, cfg.xLim);
+    const z = clamp(e.pos.z, cfg.zLo, cfg.zHi);
+    const gy = world.groundHeightAt(x, z);
+    const minY = Math.max(cfg.yMin, gy + cfg.clear);
+    let y = clamp(e.pos.y, minY, cfg.yMax);
+    const moved = x !== e.pos.x || y !== e.pos.y || z !== e.pos.z;
+    if (this._airPointFree(x, y, z)) {
+      e.pos.set(x, y, z);
+      if (moved) e.vel.set(0, 0, 0);
+      return moved;
+    }
+    // lift straight up first (roofs), then sweep horizontal rings at rising heights
+    for (let ny = y + 0.4; ny <= cfg.yMax; ny += 0.4) {
+      if (this._airPointFree(x, ny, z)) {
+        e.pos.set(x, ny, z);
+        e.vel.set(0, 0, 0);
+        return true;
+      }
+    }
+    const rings = [0.9, 1.8, 2.8, 4.0, 5.4, 7.0, 9.0, 11.5, 14.5, 18.0];
+    const heights = [0, 1.2, 2.6, 4.2, 6.0];
+    for (let hi = 0; hi < heights.length; hi++) {
+      const hy = clamp(y + heights[hi], minY, cfg.yMax);
+      for (let ri = 0; ri < rings.length; ri++) {
+        const rr = rings[ri];
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2;
+          const cx = x + Math.cos(a) * rr;
+          const cz = z + Math.sin(a) * rr;
+          if (cx < -cfg.xLim || cx > cfg.xLim || cz < cfg.zLo || cz > cfg.zHi) continue;
+          const cgy = world.groundHeightAt(cx, cz);
+          const cy = Math.max(hy, cgy + cfg.clear);
+          if (cy > cfg.yMax) continue;
+          if (this._airPointFree(cx, cy, cz)) {
+            e.pos.set(cx, cy, cz);
+            e.vel.set(0, 0, 0);
+            return true;
+          }
+        }
+      }
+    }
+    e.pos.set(x, cfg.yMax, z);
+    e.vel.set(0, 0, 0);
+    return true;
+  }
+
+  _airStepTo(e, nx, ny, nz) {
+    const cfg = _airCfg;
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) return false;
+    nx = nx < -cfg.xLim ? -cfg.xLim : nx > cfg.xLim ? cfg.xLim : nx;
+    nz = nz < cfg.zLo ? cfg.zLo : nz > cfg.zHi ? cfg.zHi : nz;
+    const gy = this.world.groundHeightAt(nx, nz) + cfg.clear;
+    const lo = gy > cfg.yMin ? gy : cfg.yMin;
+    ny = ny < lo ? lo : ny > cfg.yMax ? cfg.yMax : ny;
+    _airProbe.set(nx, ny, nz);
+    if (this.world.sphereHit(_airProbe, cfg.r)) return false;
+    e.pos.set(nx, ny, nz);
+    return true;
+  }
+
+  _airIntegrate(e, dt) {
+    const cfg = _airCfg;
+    const total = e.vel.length() * dt;
+    const steps = Math.max(1, Math.min(16, Math.ceil(total / AIR_SUBSTEP)));
+    const sdt = dt / steps;
+    let blocked = false;
+    for (let s = 0; s < steps; s++) {
+      const ox = e.pos.x;
+      const oy = e.pos.y;
+      const oz = e.pos.z;
+      const nx = ox + e.vel.x * sdt;
+      const ny = oy + e.vel.y * sdt;
+      const nz = oz + e.vel.z * sdt;
+      if (this._airStepTo(e, nx, ny, nz)) continue;
+      if (this._airStepTo(e, nx, oy, nz)) {
+        e.vel.y = 0;
+      } else if (this._airStepTo(e, nx, ny, oz)) {
+        e.vel.z = 0;
+      } else if (this._airStepTo(e, ox, ny, nz)) {
+        e.vel.x = 0;
+      } else if (this._airStepTo(e, nx, oy, oz)) {
+        e.vel.z = 0;
+        e.vel.y = 0;
+      } else if (this._airStepTo(e, ox, oy, nz)) {
+        e.vel.x = 0;
+        e.vel.y = 0;
+      } else if (this._airStepTo(e, ox, ny, oz)) {
+        e.vel.x = 0;
+        e.vel.z = 0;
+      } else {
+        e.vel.multiplyScalar(0.2);
+        blocked = true;
+        break;
+      }
+    }
+    if (!this._airPointFree(e.pos.x, e.pos.y, e.pos.z)) this._airEjectRaw(e);
+    if (blocked) {
+      e.airStuckT = (e.airStuckT || 0) + dt;
+      if (e.airStuckT > 0.55) {
+        e.airStuckT = 0;
+        e.airDetourSide = -(e.airDetourSide || 1);
+        e.airDetourT = 0;
+      }
+    } else {
+      e.airStuckT = Math.max(0, (e.airStuckT || 0) - dt * 1.5);
+    }
+  }
+
+  /** Shared 3D air steering + swept collision. Call in place of inline air integration. */
+  _airMove(e, tx, ty, tz, speed, accel, dt, xLim, yMin, yMax, zLo, zHi, maxSpeed = 0) {
+    const cfg = this._airSetCfg(e, xLim, yMin, yMax, zLo, zHi);
+    if (!Number.isFinite(e.pos.x) || !Number.isFinite(e.pos.y) || !Number.isFinite(e.pos.z)) {
+      e.pos.set(
+        clamp(Number.isFinite(e.pos.x) ? e.pos.x : 0, -cfg.xLim, cfg.xLim),
+        Math.max(cfg.yMin, 6),
+        clamp(Number.isFinite(e.pos.z) ? e.pos.z : 0, cfg.zLo, cfg.zHi),
+      );
+      e.vel.set(0, 0, 0);
+    }
+    if (!this._airPointFree(e.pos.x, e.pos.y, e.pos.z)) this._airEjectRaw(e);
+    cfg.look = Math.max(2.4, cfg.r * 1.35 + Math.min(Math.max(speed, cfg.r * 2), 14) * 0.28);
+    const dx0 = tx - e.pos.x;
+    const dy0 = ty - e.pos.y;
+    const dz0 = tz - e.pos.z;
+    const dist = Math.hypot(dx0, dy0, dz0);
+    let dx = 0;
+    let dy = 0;
+    let dz = 0;
+    if (dist > 0.0001 && speed > 0.001 && Number.isFinite(dist)) {
+      dx = dx0 / dist;
+      dy = dy0 / dist;
+      dz = dz0 / dist;
+      const probeStep = Math.max(AIR_PROBE_STEP, cfg.r * 0.5);
+      const directClear = this._airClearDist(e.pos.x, e.pos.y, e.pos.z, dx, dy, dz, cfg.look, probeStep) >= cfg.look - 1e-4;
+      if (directClear) {
+        e.airDetourT = 0;
+      } else {
+        let hold = false;
+        if ((e.airDetourT || 0) > 0) {
+          e.airDetourT -= dt;
+          const holdLook = cfg.look * 0.8;
+          const detClear =
+            this._airClearDist(e.pos.x, e.pos.y, e.pos.z, e.airDetourX, e.airDetourY, e.airDetourZ, holdLook, probeStep) >=
+            holdLook - 1e-4;
+          if (detClear) hold = true;
+          else e.airDetourT = 0;
+        }
+        if (!hold) {
+          this._airChooseDetour(e, dx, dy, dz);
+          e.airDetourT = AIR_DETOUR_MIN + (((e.id || 0) * 0.137) % AIR_DETOUR_JITTER);
+        }
+        dx = e.airDetourX;
+        dy = e.airDetourY;
+        dz = e.airDetourZ;
+      }
+    } else {
+      e.airDetourT = Math.max(0, (e.airDetourT || 0) - dt);
+    }
+    _airDesired.set(dx * speed, dy * speed, dz * speed);
+    const k = 1 - Math.exp(-(accel || e.spec.accel || 5) * dt);
+    e.vel.lerp(_airDesired, k);
+    if (maxSpeed > 0) {
+      const sp = e.vel.length();
+      if (sp > maxSpeed) e.vel.multiplyScalar(maxSpeed / sp);
+    }
+    this._airIntegrate(e, dt);
+  }
+
   _updateAirEnemy(e, dt, playing, px, py, pz) {
     const spec = e.spec;
     const world = this.world;
@@ -9116,17 +9596,13 @@ export class EnemySystem {
     const tz = clamp(pz + Math.sin(ang) * rad, world.zMin + 4, world.zMax - 4);
     const ty = clamp(py + spec.hover + Math.sin(this.time * 1.4 + e.phase) * 0.9, 3.0, 26);
 
-    _v1.set(tx - e.pos.x, ty - e.pos.y, tz - e.pos.z);
-    const d = _v1.length();
-    if (d > 0.001) _v1.divideScalar(d);
+    const ddx = tx - e.pos.x;
+    const ddy = ty - e.pos.y;
+    const ddz = tz - e.pos.z;
+    const d = Math.hypot(ddx, ddy, ddz);
     const ease = distP > 58 ? 1.35 : 1;
-    _v2.copy(_v1).multiplyScalar(spec.speed * ease * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18));
-    const k = 1 - Math.exp(-1.9 * dt);
-    e.vel.lerp(_v2, k);
-    e.pos.addScaledVector(e.vel, dt);
-    e.pos.x = clamp(e.pos.x, -64, 64);
-    e.pos.z = clamp(e.pos.z, world.zMin + 3, world.zMax - 3);
-    e.pos.y = clamp(e.pos.y, 2.8, 27);
+    const spd = spec.speed * ease * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18);
+    this._airMove(e, tx, ty, tz, spd, 1.9, dt, 64, 2.8, 27);
 
     const yawTarget = Math.atan2(-(px - e.pos.x), -(pz - e.pos.z));
     let dyaw = yawTarget - e.yaw;
@@ -9212,17 +9688,14 @@ export class EnemySystem {
     }
     const chargeK = e.chargeT > 0 ? clamp(1 - e.chargeT / Math.max(0.01, e.chargeTMax || LANCER_CHARGE_TIME), 0, 1) : 0;
 
-    _v1.set(tx - e.pos.x, ty - e.pos.y, tz - e.pos.z);
-    const d = _v1.length();
-    if (d > 0.001) _v1.divideScalar(d);
+    const ddx = tx - e.pos.x;
+    const ddy = ty - e.pos.y;
+    const ddz = tz - e.pos.z;
+    const d = Math.hypot(ddx, ddy, ddz);
     const ease = distP > 58 ? 1.35 : 1;
     const moveScale = e.chargeT > 0 ? 0.22 : 1;
-    _v2.copy(_v1).multiplyScalar(spec.speed * ease * (e.buffMove || 1) * moveScale * Math.min(1, d / 3.5 + 0.18));
-    e.vel.lerp(_v2, 1 - Math.exp(-1.9 * dt));
-    e.pos.addScaledVector(e.vel, dt);
-    e.pos.x = clamp(e.pos.x, -64, 64);
-    e.pos.z = clamp(e.pos.z, world.zMin + 3, world.zMax - 3);
-    e.pos.y = clamp(e.pos.y, 4.0, 27);
+    const spd = spec.speed * ease * (e.buffMove || 1) * moveScale * Math.min(1, d / 3.5 + 0.18);
+    this._airMove(e, tx, ty, tz, spd, 1.9, dt, 64, 4.0, 27);
 
     const yawTarget = Math.atan2(-(px - e.pos.x), -(pz - e.pos.z));
     let dyaw = yawTarget - e.yaw;
@@ -9283,32 +9756,37 @@ export class EnemySystem {
     e.root.rotation.y = e.yaw;
   }
 
-  _updateHornet(e, dt, playing, px, py, pz) {
-    const spec = e.spec;
-    const world = this.world;
-    const chestY = py + 1.0;
-
-    // any contact with the player sets off the dive blast
+  /** Contact check shared by every hornet state: player body or any deployable. */
+  _hornetContact(e, playing) {
     if (playing) {
-      const cdx = e.pos.x - px;
-      const cdy = e.pos.y - chestY;
-      const cdz = e.pos.z - pz;
-      const reach = spec.radius + 0.55;
+      const pl = this.player.pos;
+      const cdx = e.pos.x - pl.x;
+      const cdy = e.pos.y - (pl.y + 1.0);
+      const cdz = e.pos.z - pl.z;
+      const reach = e.spec.radius + 0.55;
       if (cdx * cdx + cdy * cdy + cdz * cdz <= reach * reach) {
         this._hornetDetonate(e, true);
-        return;
+        return true;
       }
     }
+    const ent = this._deployableOverlap(e.pos.x, e.pos.y, e.pos.z, e.spec.radius + 0.75);
+    if (ent) {
+      this._hornetDetonate(e, false, ent);
+      return true;
+    }
+    return false;
+  }
+
+  _updateHornet(e, dt, playing, px, py, pz) {
+    const spec = e.spec;
+    const chestY = py + 1.0;
+
+    // any contact with the target (player or deployable) sets off the dive blast
+    if (this._hornetContact(e, playing)) return;
 
     if (e.ramState === 'windup') {
       e.ramT += dt;
-      e.vel.multiplyScalar(Math.exp(-9 * dt));
-      e.pos.addScaledVector(e.vel, dt * 0.35);
-      const gy = world.groundHeightAt(e.pos.x, e.pos.z);
-      if (e.pos.y < gy + 1.1) e.pos.y = gy + 1.1;
-      e.pos.x = clamp(e.pos.x, -64, 64);
-      e.pos.z = clamp(e.pos.z, world.zMin + 3, world.zMax - 3);
-      e.pos.y = clamp(e.pos.y, 1.0, 34);
+      this._airMove(e, e.pos.x, e.pos.y, e.pos.z, 0, 9, dt, 64, 1.2, 34);
       const tdx = px - e.pos.x;
       const tdy = chestY - e.pos.y;
       const tdz = pz - e.pos.z;
@@ -9333,71 +9811,15 @@ export class EnemySystem {
         e.ramCooldown = 0.8;
       } else {
         e.ramT += dt;
-        // gentle homing toward the player's chest so a late sidestep dodges it
-        const tdx = px - e.pos.x;
-        const tdy = chestY - e.pos.y;
-        const tdz = pz - e.pos.z;
-        const tl = Math.hypot(tdx, tdy, tdz) || 1;
-        let cx = e.chargeDirX;
-        let cy = e.chargeDirY;
-        let cz = e.chargeDirZ;
-        const turn = Math.min(1, 1.0 * dt);
-        cx += (tdx / tl - cx) * turn;
-        cy += (tdy / tl - cy) * turn;
-        cz += (tdz / tl - cz) * turn;
-        const cl = Math.hypot(cx, cy, cz) || 1;
-        cx /= cl;
-        cy /= cl;
-        cz /= cl;
-        e.chargeDirX = cx;
-        e.chargeDirY = cy;
-        e.chargeDirZ = cz;
-
-        const ak = 1 - Math.exp(-(spec.ramAccel || 24) * dt);
+        // fast homing dive; shared air avoidance steers around building corners
         const ramSpeed = spec.ramSpeed * (e.buffMove || 1);
-        e.vel.x += (cx * ramSpeed - e.vel.x) * ak;
-        e.vel.y += (cy * ramSpeed - e.vel.y) * ak;
-        e.vel.z += (cz * ramSpeed - e.vel.z) * ak;
-        const sp = e.vel.length();
-        if (sp > ramSpeed) e.vel.multiplyScalar(ramSpeed / sp);
-
-        const total = e.vel.length() * dt;
-        const steps = Math.max(1, Math.ceil(total / NAV_SUBSTEP));
-        const sdt = dt / steps;
-        for (let s = 0; s < steps; s++) {
-          const nx = e.pos.x + e.vel.x * sdt;
-          const ny = e.pos.y + e.vel.y * sdt;
-          const nz = e.pos.z + e.vel.z * sdt;
-          if (Math.abs(nx) > 64 || nz < world.zMin + 2 || nz > world.zMax - 2 || ny > 36) {
-            e.pos.set(nx, ny, nz);
-            this._hornetDetonate(e, false);
-            return;
-          }
-          const gy = world.groundHeightAt(nx, nz);
-          _v1.set(nx, ny, nz);
-          if (ny <= gy + 0.22) {
-            e.pos.set(nx, gy + 0.12, nz);
-            this._hornetDetonate(e, false);
-            return;
-          }
-          if (world.sphereHit(_v1, spec.radius * 0.72) || world.carHit(_v1, spec.radius * 0.55) || world.barrelHit(_v1, spec.radius * 0.3)) {
-            e.pos.copy(_v1);
-            this._hornetDetonate(e, false);
-            return;
-          }
-          e.pos.set(nx, ny, nz);
-          if (playing) {
-            const cdx = nx - px;
-            const cdy = ny - chestY;
-            const cdz = nz - pz;
-            const reach = spec.radius + 0.55;
-            if (cdx * cdx + cdy * cdy + cdz * cdz <= reach * reach) {
-              this._hornetDetonate(e, true);
-              return;
-            }
-          }
-        }
-        if (e.ramT >= 3.2) {
+        this._airMove(e, px, chestY, pz, ramSpeed, spec.ramAccel || 24, dt, 64, 1.2, 34, null, null, ramSpeed);
+        if (this._hornetContact(e, playing)) return;
+        if ((e.airStuckT || 0) > 1.2) {
+          e.ramState = 'stalk';
+          e.ramT = 0;
+          e.ramCooldown = 0.7;
+        } else if (e.ramT >= 3.2) {
           e.ramState = 'stalk';
           e.ramT = 0;
           e.ramCooldown = 1.1;
@@ -9410,15 +9832,8 @@ export class EnemySystem {
       const tdy = chestY - e.pos.y;
       const tdz = pz - e.pos.z;
       const tl = Math.hypot(tdx, tdy, tdz) || 1;
-      _v1.set(tdx / tl, tdy / tl, tdz / tl);
-      _v2.copy(_v1).multiplyScalar(spec.speed * (e.buffMove || 1));
-      e.vel.lerp(_v2, 1 - Math.exp(-(spec.accel || 10) * dt));
-      e.pos.addScaledVector(e.vel, dt);
-      const gy = world.groundHeightAt(e.pos.x, e.pos.z);
-      if (e.pos.y < gy + 1.2) e.pos.y = gy + 1.2;
-      e.pos.x = clamp(e.pos.x, -64, 64);
-      e.pos.z = clamp(e.pos.z, world.zMin + 3, world.zMax - 3);
-      e.pos.y = clamp(e.pos.y, 1.0, 32);
+      this._airMove(e, px, chestY, pz, spec.speed * (e.buffMove || 1), spec.accel || 10, dt, 64, 1.2, 34);
+      if (this._hornetContact(e, playing)) return;
       if (playing && e.ramCooldown <= 0 && tl <= (spec.ramTriggerDist || 44)) {
         e.ramState = 'windup';
         e.ramT = 0;
@@ -9473,12 +9888,14 @@ export class EnemySystem {
     e.root.rotation.y = e.yaw;
   }
 
-  _hornetDetonate(e, direct) {
+  _hornetDetonate(e, direct, hitEntity = null) {
     if (!e.alive) return;
     e.alive = false;
     e.root.visible = false;
     const spec = e.spec;
     const pos = e.pos.clone();
+    if (hitEntity && hitEntity.alive) this._damageDeployable(hitEntity, spec.ramDamage, e, pos);
+    this._damageDeployablesArea(pos, spec.ramRadius, spec.ramDamage, e);
     if (this.fx && this.fx.debris && typeof this.fx.debris.markAirWreck === 'function') {
       this.fx.debris.markAirWreck(pos, 3, 0.9, { carrier: false });
     }
@@ -9586,15 +10003,12 @@ export class EnemySystem {
       ty = clamp(py + spec.hover + Math.sin(this.time * 1.4 + e.phase) * 0.9, 3.0, 26);
     }
 
-    _v1.set(tx - e.pos.x, ty - e.pos.y, tz - e.pos.z);
-    const d = _v1.length();
-    if (d > 0.001) _v1.divideScalar(d);
-    _v2.copy(_v1).multiplyScalar(spec.speed * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18));
-    e.vel.lerp(_v2, 1 - Math.exp(-1.9 * dt));
-    e.pos.addScaledVector(e.vel, dt);
-    e.pos.x = clamp(e.pos.x, -64, 64);
-    e.pos.z = clamp(e.pos.z, world.zMin + 3, world.zMax - 3);
-    e.pos.y = clamp(e.pos.y, 2.8, 27);
+    const ddx = tx - e.pos.x;
+    const ddy = ty - e.pos.y;
+    const ddz = tz - e.pos.z;
+    const d = Math.hypot(ddx, ddy, ddz);
+    const spd = spec.speed * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18);
+    this._airMove(e, tx, ty, tz, spd, 1.9, dt, 64, 2.8, 27);
 
     const faceX = healing && ally ? ally.pos.x : px;
     const faceZ = healing && ally ? ally.pos.z : pz;
@@ -9930,9 +10344,13 @@ export class EnemySystem {
     const world = this.world;
     const groundY = world.groundHeightAt(e.pos.x, e.pos.z);
     const radius = spec.pulseRadius || 3.8;
-    if (playing && Math.hypot(px - e.pos.x, pz - e.pos.z) <= radius + 0.6 && Math.abs(py - groundY) <= 2.4) {
-      if (this.game.hurtPlayer) this.game.hurtPlayer(spec.pulseDamage || 16, e.pos, spec.pulseKnockback || 7.5, 0.6);
+    if (playing) {
+      const pl = this.player.pos;
+      if (Math.hypot(pl.x - e.pos.x, pl.z - e.pos.z) <= radius + 0.6 && Math.abs(pl.y - groundY) <= 2.4) {
+        if (this.game.hurtPlayer) this.game.hurtPlayer(spec.pulseDamage || 16, e.pos, spec.pulseKnockback || 7.5, 0.6);
+      }
     }
+    this._damageDeployablesArea(e.pos, radius, spec.pulseDamage || 16, e);
     const fxPos = e.pos.clone();
     fxPos.y = groundY + 0.35;
     this.fx.impactSparks(fxPos, '#54e6ff', 1.8);
@@ -9961,53 +10379,15 @@ export class EnemySystem {
     const tx = clamp(px + Math.cos(ang) * rad, -63, 63);
     const tz = clamp(pz + Math.sin(ang) * rad, world.zMin + 4, world.zMax - 4);
     const gyT = world.groundHeightAt(tx, tz);
-    let ty = clamp(py + spec.hover + Math.sin(this.time * 2.7 + e.phase * 2.1) * 0.75, gyT + 1.4, 26);
-    // if currently embedded in geometry (spawn/cover), steer upward to escape
-    _v1.set(e.pos.x, e.pos.y, e.pos.z);
-    if (world.sphereHit(_v1, spec.radius + 0.25)) ty = Math.max(ty, e.pos.y + 3.5);
+    const ty = clamp(py + spec.hover + Math.sin(this.time * 2.7 + e.phase * 2.1) * 0.75, gyT + 1.4, 26);
 
-    _v1.set(tx - e.pos.x, ty - e.pos.y, tz - e.pos.z);
-    const d = _v1.length();
-    if (d > 0.001) _v1.divideScalar(d);
-    _v2.copy(_v1).multiplyScalar(spec.speed * (e.buffMove || 1) * Math.min(1, d / 2.4 + 0.25));
-    e.vel.lerp(_v2, 1 - Math.exp(-(spec.accel || 16) * dt));
-    const sp = e.vel.length();
+    const ddx = tx - e.pos.x;
+    const ddy = ty - e.pos.y;
+    const ddz = tz - e.pos.z;
+    const d = Math.hypot(ddx, ddy, ddz);
     const buffSpeed = e.buffMove || 1;
-    if (sp > spec.speed * 1.25 * buffSpeed) e.vel.multiplyScalar((spec.speed * 1.25 * buffSpeed) / sp);
-
-    // integrate with cheap obstacle avoidance: slide on blocked axes, otherwise climb
-    const nx = clamp(e.pos.x + e.vel.x * dt, -63, 63);
-    let ny = e.pos.y + e.vel.y * dt;
-    const nz = clamp(e.pos.z + e.vel.z * dt, world.zMin + 3, world.zMax - 3);
-    const gyN = world.groundHeightAt(nx, nz);
-    if (ny < gyN + 1.3) ny = gyN + 1.3;
-    ny = clamp(ny, 1.2, 26);
-    const hitR = spec.radius + 0.1;
-    _v1.set(nx, ny, nz);
-    if (!world.sphereHit(_v1, hitR) && !world.carHit(_v1, spec.radius)) {
-      e.pos.set(nx, ny, nz);
-    } else {
-      _v1.set(nx, e.pos.y, e.pos.z);
-      if (!world.sphereHit(_v1, hitR) && !world.carHit(_v1, spec.radius)) {
-        e.pos.x = nx;
-        e.pos.y += (ny - e.pos.y) * 0.5;
-        e.vel.z *= -0.25;
-        e.vel.y = Math.max(e.vel.y, 2.6);
-      } else {
-        _v1.set(e.pos.x, ny, nz);
-        if (!world.sphereHit(_v1, hitR) && !world.carHit(_v1, spec.radius)) {
-          e.pos.z = nz;
-          e.pos.y += (ny - e.pos.y) * 0.5;
-          e.vel.x *= -0.25;
-          e.vel.y = Math.max(e.vel.y, 2.6);
-        } else {
-          e.vel.x *= -0.4;
-          e.vel.z *= -0.4;
-          e.vel.y = Math.max(e.vel.y, 3.2);
-          e.pos.y = Math.min(26, e.pos.y + 2.6 * dt);
-        }
-      }
-    }
+    const spd = spec.speed * buffSpeed * Math.min(1, d / 2.4 + 0.25);
+    this._airMove(e, tx, ty, tz, spd, spec.accel || 16, dt, 63, 1.2, 26, null, null, spec.speed * 1.25 * buffSpeed);
 
     const yawTarget = Math.atan2(-(px - e.pos.x), -(pz - e.pos.z));
     let dyaw = yawTarget - e.yaw;
@@ -10215,6 +10595,7 @@ export class EnemySystem {
   _leaperLaunch(e, px, pz) {
     const spec = e.spec;
     const world = this.world;
+    const target = this._aggroTarget(e);
     const player = this.player;
     const dx = px - e.pos.x;
     const dz = pz - e.pos.z;
@@ -10226,8 +10607,10 @@ export class EnemySystem {
       clamp(dist / (spec.leapSpeed || 10.5), LEAPER_FLIGHT_MIN, LEAPER_FLIGHT_MAX),
       LEAPER_CLEAR_FLIGHT,
     );
-    const tx = clamp(px + player.vel.x * T, -62, 62);
-    const tz = clamp(pz + player.vel.z * T, world.zMin + 4, world.zMax - 4);
+    const leadVx = target ? 0 : player.vel.x;
+    const leadVz = target ? 0 : player.vel.z;
+    const tx = clamp(px + leadVx * T, -62, 62);
+    const tz = clamp(pz + leadVz * T, world.zMin + 4, world.zMax - 4);
     // ballistic arc: vy returns to launch height at T and clears low barricades
     e.vel.set((tx - e.pos.x) / T, 0.5 * LEAPER_GRAVITY * T, (tz - e.pos.z) / T);
     e.pos.y += LEAPER_LAUNCH_LIFT;
@@ -10257,9 +10640,11 @@ export class EnemySystem {
       const gyN = world.groundHeightAt(nx, nz);
       if (ny <= gyN + spec.centerH) {
         e.pos.set(nx, gyN + spec.centerH, nz);
-        const distChest = Math.hypot(px - nx, py + 1.0 - e.pos.y, pz - nz);
-        if (distChest <= spec.meleeRadius + 0.6) {
-          this._leaperDetonate(e, px, py, pz);
+        const pl = this.player.pos;
+        const distChest = Math.hypot(pl.x - nx, pl.y + 1.0 - e.pos.y, pl.z - nz);
+        const nearEnt = this._deployableOverlap(nx, e.pos.y, nz, spec.meleeRadius);
+        if (distChest <= spec.meleeRadius + 0.6 || nearEnt) {
+          this._leaperDetonate(e, px, py, pz, nearEnt);
           return;
         }
         // clean landing away from the player: settle and ready the next leap
@@ -10283,10 +10668,19 @@ export class EnemySystem {
         this._leaperDetonate(e, px, py, pz);
         return;
       }
-      // direct midair strike on the player
-      if (playing && Math.hypot(px - nx, py + 1.0 - ny, pz - nz) <= spec.meleeRadius + 0.6) {
+      // direct midair strike on the player or a deployable
+      if (playing) {
+        const pl = this.player.pos;
+        if (Math.hypot(pl.x - nx, pl.y + 1.0 - ny, pl.z - nz) <= spec.meleeRadius + 0.6) {
+          e.pos.set(nx, ny, nz);
+          this._leaperDetonate(e, px, py, pz);
+          return;
+        }
+      }
+      const midEnt = this._deployableOverlap(nx, ny, nz, spec.radius + 0.5);
+      if (midEnt) {
         e.pos.set(nx, ny, nz);
-        this._leaperDetonate(e, px, py, pz);
+        this._leaperDetonate(e, px, py, pz, midEnt);
         return;
       }
       e.pos.set(nx, ny, nz);
@@ -10301,14 +10695,17 @@ export class EnemySystem {
   }
 
   /** Leaper impact: detonates for melee/blocks, hurts the player only when near. */
-  _leaperDetonate(e, px, py, pz) {
+  _leaperDetonate(e, px, py, pz, hitEntity = null) {
     if (!e.alive) return;
     const spec = e.spec;
     const pos = e.pos.clone();
-    const distChest = Math.hypot(px - pos.x, py + 1.0 - pos.y, pz - pos.z);
+    const pl = this.player.pos;
+    const distChest = Math.hypot(pl.x - pos.x, pl.y + 1.0 - pos.y, pl.z - pos.z);
     const direct = distChest <= spec.meleeRadius + 0.6;
     e.alive = false;
     e.root.visible = false;
+    if (hitEntity && hitEntity.alive) this._damageDeployable(hitEntity, spec.meleeDamage, e, pos);
+    this._damageDeployablesArea(pos, spec.meleeRadius, spec.meleeDamage, e);
     this.fx.debris.enemyBurst(pos, 0.8);
     if (this.audio.rammerImpact) this.audio.rammerImpact(direct ? 0.82 : 0.68);
     if (direct && this.game.state === 'playing' && this.game.hurtPlayer) {
@@ -10416,17 +10813,14 @@ export class EnemySystem {
     const chargeK = e.chargeT > 0 ? clamp(1 - e.chargeT / Math.max(0.01, e.chargeTMax || TESLA_CHARGE_TIME), 0, 1) : 0;
 
     // air movement mirrors the other orbit drones with banking
-    _v1.set(tx - e.pos.x, ty - e.pos.y, tz - e.pos.z);
-    const d = _v1.length();
-    if (d > 0.001) _v1.divideScalar(d);
+    const ddx = tx - e.pos.x;
+    const ddy = ty - e.pos.y;
+    const ddz = tz - e.pos.z;
+    const d = Math.hypot(ddx, ddy, ddz);
     const ease = distP > 58 ? 1.35 : 1;
     const moveScale = charging ? 0.25 : 1;
-    _v2.copy(_v1).multiplyScalar(spec.speed * ease * moveScale * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18));
-    e.vel.lerp(_v2, 1 - Math.exp(-1.9 * dt));
-    e.pos.addScaledVector(e.vel, dt);
-    e.pos.x = clamp(e.pos.x, -64, 64);
-    e.pos.z = clamp(e.pos.z, world.zMin + 3, world.zMax - 3);
-    e.pos.y = clamp(e.pos.y, 2.8, 27);
+    const spd = spec.speed * ease * moveScale * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18);
+    this._airMove(e, tx, ty, tz, spd, 1.9, dt, 64, 2.8, 27);
 
     const yawTarget = Math.atan2(-(px - e.pos.x), -(pz - e.pos.z));
     let dyaw = yawTarget - e.yaw;
@@ -10457,17 +10851,28 @@ export class EnemySystem {
     e.root.rotation.y = e.yaw;
   }
 
-  /** Instant tesla zap: line-check toward the player, hurt/explode at the first hit. */
+  /** Instant tesla zap: line-check toward the target, hurt/explode at the first hit. */
   _teslaZap(e, playing, px, py, pz) {
     if (!playing) return;
     const spec = e.spec;
     const world = this.world;
+    const target = this._aggroTarget(e);
     const ox = e.pos.x;
     const oy = e.pos.y;
     const oz = e.pos.z;
-    const tcx = px;
-    const tcy = py + 1.0;
-    const tcz = pz;
+    let tcx;
+    let tcy;
+    let tcz;
+    if (target) {
+      tcx = target.pos.x;
+      tcy = target.pos.y;
+      tcz = target.pos.z;
+    } else {
+      const pl = this.player.pos;
+      tcx = pl.x;
+      tcy = pl.y + 1.0;
+      tcz = pl.z;
+    }
     const dx = tcx - ox;
     const dy = tcy - oy;
     const dz = tcz - oz;
@@ -10501,19 +10906,24 @@ export class EnemySystem {
       }
     }
 
-    const playerHit = !blocked;
+    const targetHit = !blocked;
     const targetPoint = new THREE.Vector3(hitX, hitY, hitZ);
     e.fireFlash = 1;
     this._spawnTeslaBeam(ox, oy, oz, hitX, hitY, hitZ);
     if (this.fx.impactSparks) this.fx.impactSparks(targetPoint, '#7fe8ff', 1.1);
-    if (playerHit && this.game.hurtPlayer) {
-      this.game.hurtPlayer(spec.zapDamage, e.pos, 4, 0.55);
+    if (targetHit) {
+      if (target) {
+        this._damageDeployable(target, spec.zapDamage, e, targetPoint);
+      } else if (this.game.hurtPlayer) {
+        this.game.hurtPlayer(spec.zapDamage, e.pos, 4, 0.55);
+      }
     }
+    this._damageDeployablesArea(targetPoint, spec.shotRadius ?? 2.2, spec.zapDamage ?? 10, e);
     if (this.game.enemyExplode) {
       this.game.enemyExplode(targetPoint.clone(), {
         radius: spec.shotRadius,
         blockDamage: spec.shotBlockDamage,
-        playerDamage: playerHit ? spec.directPlayerDamage : 0,
+        playerDamage: targetHit && !target ? spec.directPlayerDamage : 0,
         death: false,
         color: spec.color,
       });
@@ -10747,17 +11157,14 @@ export class EnemySystem {
     const chargeK = e.chargeT > 0 ? clamp(1 - e.chargeT / Math.max(0.01, e.chargeTMax || (spec.pulseCharge || 0.8)), 0, 1) : 0;
 
     // air movement mirrors the other orbit drones with banking
-    _v1.set(tx - e.pos.x, ty - e.pos.y, tz - e.pos.z);
-    const d = _v1.length();
-    if (d > 0.001) _v1.divideScalar(d);
+    const ddx = tx - e.pos.x;
+    const ddy = ty - e.pos.y;
+    const ddz = tz - e.pos.z;
+    const d = Math.hypot(ddx, ddy, ddz);
     const ease = distP > 58 ? 1.35 : 1;
     const moveScale = charging ? 0.7 : 1;
-    _v2.copy(_v1).multiplyScalar(spec.speed * ease * moveScale * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18));
-    e.vel.lerp(_v2, 1 - Math.exp(-1.9 * dt));
-    e.pos.addScaledVector(e.vel, dt);
-    e.pos.x = clamp(e.pos.x, -64, 64);
-    e.pos.z = clamp(e.pos.z, world.zMin + 3, world.zMax - 3);
-    e.pos.y = clamp(e.pos.y, 2.8, 27);
+    const spd = spec.speed * ease * moveScale * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18);
+    this._airMove(e, tx, ty, tz, spd, 1.9, dt, 64, 2.8, 27);
 
     const yawTarget = Math.atan2(-(px - e.pos.x), -(pz - e.pos.z));
     let dyaw = yawTarget - e.yaw;
@@ -10814,14 +11221,13 @@ export class EnemySystem {
     const spec = e.spec;
     const radius = spec.pulseRadius || 6.2;
     e.fireFlash = 1;
-    if (
-      playing &&
-      this.game.state === 'playing' &&
-      Math.hypot(px - e.pos.x, pz - e.pos.z) <= radius + 0.8 &&
-      Math.abs(py + 1.0 - e.pos.y) < 6
-    ) {
-      if (this.game.hurtPlayer) this.game.hurtPlayer(spec.pulseDamage || 16, e.pos, spec.pulseKnockback || 8, 0.6);
+    if (playing && this.game.state === 'playing') {
+      const pl = this.player.pos;
+      if (Math.hypot(pl.x - e.pos.x, pl.z - e.pos.z) <= radius + 0.8 && Math.abs(pl.y + 1.0 - e.pos.y) < 6) {
+        if (this.game.hurtPlayer) this.game.hurtPlayer(spec.pulseDamage || 16, e.pos, spec.pulseKnockback || 8, 0.6);
+      }
     }
+    this._damageDeployablesArea(e.pos, radius, spec.pulseDamage || 16, e);
     if (this.fx.impactSparks) {
       _v2.copy(e.pos);
       this.fx.impactSparks(_v2, '#ff4fd8', 1.6);
@@ -10894,17 +11300,14 @@ export class EnemySystem {
     }
     const chargeK = e.chargeT > 0 ? clamp(1 - e.chargeT / Math.max(0.01, e.chargeTMax || OVERSEER_WINDUP_TIME), 0, 1) : 0;
 
-    _v1.set(tx - e.pos.x, ty - e.pos.y, tz - e.pos.z);
-    const d = _v1.length();
-    if (d > 0.001) _v1.divideScalar(d);
+    const ddx = tx - e.pos.x;
+    const ddy = ty - e.pos.y;
+    const ddz = tz - e.pos.z;
+    const d = Math.hypot(ddx, ddy, ddz);
     const ease = distP > 58 ? 1.35 : 1;
     const moveScale = e.chargeT > 0 ? 0.35 : 1;
-    _v2.copy(_v1).multiplyScalar(spec.speed * ease * moveScale * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18));
-    e.vel.lerp(_v2, 1 - Math.exp(-1.9 * dt));
-    e.pos.addScaledVector(e.vel, dt);
-    e.pos.x = clamp(e.pos.x, -64, 64);
-    e.pos.z = clamp(e.pos.z, world.zMin + 3, world.zMax - 3);
-    e.pos.y = clamp(e.pos.y, 2.8, 27);
+    const spd = spec.speed * ease * moveScale * (e.buffMove || 1) * Math.min(1, d / 3.5 + 0.18);
+    this._airMove(e, tx, ty, tz, spd, 1.9, dt, 64, 2.8, 27);
 
     const yawTarget = Math.atan2(-(px - e.pos.x), -(pz - e.pos.z));
     let dyaw = yawTarget - e.yaw;
@@ -11658,10 +12061,16 @@ export class EnemySystem {
     const dirX = dx / dist;
     const dirZ = dz / dist;
     const gyHere = world.groundHeightAt(e.pos.x, e.pos.z);
+    const pl = this.player.pos;
 
-    // contact with the player at any state sets off the ram blast
-    if (playing && Math.abs(py - gyHere) < 1.7 && dist <= spec.radius + 0.48) {
+    // contact with the player or a deployable at any state sets off the ram blast
+    if (playing && Math.abs(pl.y - gyHere) < 1.7 && Math.hypot(pl.x - e.pos.x, pl.z - e.pos.z) <= spec.radius + 0.48) {
       this._rammerDetonate(e, true);
+      return;
+    }
+    const ramEntHere = this._deployableOverlap(e.pos.x, e.pos.y, e.pos.z, spec.radius + 0.48);
+    if (ramEntHere) {
+      this._rammerDetonate(e, false, ramEntHere);
       return;
     }
 
@@ -11734,12 +12143,17 @@ export class EnemySystem {
           }
           e.pos.x = nx;
           e.pos.z = nz;
+          const chargeEnt = this._deployableOverlap(nx, gyN + spec.centerH, nz, spec.radius + 0.48);
+          if (chargeEnt) {
+            this._rammerDetonate(e, false, chargeEnt);
+            return;
+          }
         }
         this._settleGround(e, dt);
         this._turnToward(e, Math.atan2(-e.chargeDirX, -e.chargeDirZ), 9, dt);
 
         const gyAfter = world.groundHeightAt(e.pos.x, e.pos.z);
-        if (Math.abs(py - gyAfter) < 1.7 && Math.hypot(px - e.pos.x, pz - e.pos.z) <= spec.radius + 0.48) {
+        if (Math.abs(pl.y - gyAfter) < 1.7 && Math.hypot(pl.x - e.pos.x, pl.z - e.pos.z) <= spec.radius + 0.48) {
           this._rammerDetonate(e, true);
           return;
         }
@@ -11827,12 +12241,14 @@ export class EnemySystem {
     e.root.rotation.y = e.yaw + (e.stuckT > 0.5 && !charging ? Math.sin(this.time * 7) * 0.06 : 0);
   }
 
-  _rammerDetonate(e, direct) {
+  _rammerDetonate(e, direct, hitEntity = null) {
     if (!e.alive) return;
     e.alive = false;
     e.root.visible = false;
     const spec = e.spec;
     const pos = e.pos.clone();
+    if (hitEntity && hitEntity.alive) this._damageDeployable(hitEntity, spec.ramDamage, e, pos);
+    this._damageDeployablesArea(pos, spec.ramRadius, spec.ramDamage, e);
     this.fx.debris.enemyBurst(pos, 1.15);
     if (this.audio.rammerImpact) this.audio.rammerImpact(direct ? 1 : 0.92);
     this.game.enemyExplode(pos, {
@@ -11855,9 +12271,15 @@ export class EnemySystem {
     const dirX = dx / dist;
     const dirZ = dz / dist;
     const gyHere = world.groundHeightAt(e.pos.x, e.pos.z);
+    const pl = this.player.pos;
 
-    if (playing && Math.abs(py - gyHere) < 1.5 && dist <= spec.radius + 0.55) {
+    if (playing && Math.abs(pl.y - gyHere) < 1.5 && Math.hypot(pl.x - e.pos.x, pl.z - e.pos.z) <= spec.radius + 0.55) {
       this._critterPop(e, true);
+      return;
+    }
+    const critEntHere = this._deployableOverlap(e.pos.x, e.pos.y, e.pos.z, spec.radius + 0.55);
+    if (critEntHere) {
+      this._critterPop(e, false, critEntHere);
       return;
     }
 
@@ -11890,8 +12312,13 @@ export class EnemySystem {
       return;
     }
     const gyAfter = world.groundHeightAt(e.pos.x, e.pos.z);
-    if (playing && Math.abs(py - gyAfter) < 1.5 && Math.hypot(px - e.pos.x, pz - e.pos.z) <= spec.radius + 0.55) {
+    if (playing && Math.abs(pl.y - gyAfter) < 1.5 && Math.hypot(pl.x - e.pos.x, pl.z - e.pos.z) <= spec.radius + 0.55) {
       this._critterPop(e, true);
+      return;
+    }
+    const critEntAfter = this._deployableOverlap(e.pos.x, e.pos.y, e.pos.z, spec.radius + 0.55);
+    if (critEntAfter) {
+      this._critterPop(e, false, critEntAfter);
       return;
     }
 
@@ -11927,12 +12354,14 @@ export class EnemySystem {
     e.root.rotation.y = e.yaw;
   }
 
-  _critterPop(e, direct) {
+  _critterPop(e, direct, hitEntity = null) {
     if (!e.alive) return;
     e.alive = false;
     e.root.visible = false;
     const spec = e.spec;
     const pos = e.pos.clone();
+    if (hitEntity && hitEntity.alive) this._damageDeployable(hitEntity, spec.meleeDamage, e, pos);
+    this._damageDeployablesArea(pos, spec.meleeRadius, spec.meleeDamage, e);
     this.fx.debris.enemyBurst(pos, 0.55);
     if (this.audio.critterPop) this.audio.critterPop(0.8 + this.rand() * 0.45);
     this.game.enemyExplode(pos, {
@@ -11964,6 +12393,7 @@ export class EnemySystem {
     const game = this.game;
     const player = this.player;
     const world = this.world;
+    const depList = this._deployableList();
 
     for (const p of this.projectiles) {
       if (!p.alive) continue;
@@ -12022,6 +12452,28 @@ export class EnemySystem {
         }
 
         if (playing) {
+          if (depList) {
+            const dHit = this._projectileDeployableHit(p, depList);
+            if (dHit) {
+              p.alive = false;
+              p.group.visible = false;
+              const blastRadius = p.spec.shotRadius ?? 2.5;
+              const blastDamage = p.spec.shotPlayerDamage ?? 0;
+              this._damageDeployable(dHit, p.directDamage ?? p.spec.directPlayerDamage ?? 0, p.source || null, p.pos.clone());
+              this._damageDeployablesArea(p.pos, blastRadius, blastDamage, p.source || null);
+              if (this.fx && this.fx.impactSparks) this.fx.impactSparks(p.pos, p.color || '#ffd28a', 1.1);
+              if (game.enemyExplode && game.state === 'playing') {
+                game.enemyExplode(p.pos.clone(), {
+                  radius: blastRadius,
+                  blockDamage: p.spec.shotBlockDamage ?? 0,
+                  playerDamage: blastDamage,
+                  color: p.color,
+                });
+              }
+              exploded = true;
+              break;
+            }
+          }
           const cx = player.pos.x;
           const cy = player.pos.y + 1.0;
           const cz = player.pos.z;
@@ -12075,6 +12527,7 @@ export class EnemySystem {
                 });
               }
             }
+            this._damageDeployablesArea(p.pos, p.spec.shotRadius ?? 2.5, p.spec.shotPlayerDamage ?? 0, p.source || null);
             exploded = true;
             break;
           }
@@ -12110,6 +12563,7 @@ export class EnemySystem {
           p.alive = false;
           p.group.visible = false;
           if (waterHit) this.fx.waterSplash(p.pos.clone(), 1.1);
+          this._damageDeployablesArea(p.pos, p.spec.shotRadius ?? 2.5, p.spec.shotPlayerDamage ?? 0, p.source || null);
           game.enemyExplode(p.pos.clone(), {
             radius: p.spec.shotRadius,
             blockDamage: p.spec.shotBlockDamage,

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mulberry32 } from './textures.js';
-import { CANAL, CELL, CHUNK_CELLS, CHUNK_LEN, NUM_CHUNKS } from './config.js';
+import { CANAL, CELL, CHUNK_CELLS, CHUNK_LEN, NUM_CHUNKS, SUPPORT } from './config.js';
 
 // ---------------------------------------------------------------------------
 // Pickup definitions (shared with HUD / reward logic via PICKUP_TYPES)
@@ -42,6 +42,34 @@ export const PICKUP_TYPES = {
     heal: 0,
     duration: 12,
     shield: 60,
+  },
+  // Deployable support powerups (consumed by main.js when placed).
+  turret: {
+    id: 'turret',
+    label: SUPPORT.turret.name,
+    color: SUPPORT.turret.color,
+    accent: SUPPORT.turret.accent,
+    icon: 'turret',
+    heal: 0,
+    duration: 0,
+  },
+  drone: {
+    id: 'drone',
+    label: SUPPORT.drone.name,
+    color: SUPPORT.drone.color,
+    accent: SUPPORT.drone.accent,
+    icon: 'drone',
+    heal: 0,
+    duration: 0,
+  },
+  decoy: {
+    id: 'decoy',
+    label: SUPPORT.decoy.name,
+    color: SUPPORT.decoy.color,
+    accent: SUPPORT.decoy.accent,
+    icon: 'decoy',
+    heal: 0,
+    duration: 0,
   },
   // Rooftop cache: big reward for reaching an elevated route platform.
   // game.applyPickup('cache') handles the reward in main.js.
@@ -134,6 +162,54 @@ const LOOK = {
     pulseRate: 3.0,
     pulseAmt: 0.26,
   },
+  turret: {
+    hover: 1.02,
+    bobAmp: 0.08,
+    bobRate: 1.5,
+    spin: 0.55,
+    beamOpacity: 0.28,
+    coreOpacity: 0.34,
+    glowScale: 2.7,
+    glowOpacity: 0.92,
+    ringOpacity: 0.9,
+    poolOpacity: 0.48,
+    poolScale: 3.8,
+    moteSize: 0.16,
+    pulseRate: 2.2,
+    pulseAmt: 0.2,
+  },
+  drone: {
+    hover: 1.12,
+    bobAmp: 0.14,
+    bobRate: 2.3,
+    spin: 1.0,
+    beamOpacity: 0.32,
+    coreOpacity: 0.36,
+    glowScale: 2.9,
+    glowOpacity: 0.96,
+    ringOpacity: 0.92,
+    poolOpacity: 0.52,
+    poolScale: 4.0,
+    moteSize: 0.17,
+    pulseRate: 3.4,
+    pulseAmt: 0.28,
+  },
+  decoy: {
+    hover: 1.08,
+    bobAmp: 0.12,
+    bobRate: 2.0,
+    spin: 0.8,
+    beamOpacity: 0.38,
+    coreOpacity: 0.46,
+    glowScale: 3.2,
+    glowOpacity: 1.0,
+    ringOpacity: 0.96,
+    poolOpacity: 0.58,
+    poolScale: 4.2,
+    moteSize: 0.2,
+    pulseRate: 4.2,
+    pulseAmt: 0.34,
+  },
   cache: {
     hover: 1.14,
     bobAmp: 0.13,
@@ -200,6 +276,28 @@ const GEO = {
   cacheCore: new THREE.OctahedronGeometry(0.23, 0),
   cacheAntenna: new THREE.CylinderGeometry(0.022, 0.036, 0.42, 6),
   cacheBeacon: new THREE.SphereGeometry(0.07, 10, 8),
+
+  // Support powerup icon primitives (turret tripod, wasp drone, holo decoy)
+  turretBase: new THREE.CylinderGeometry(0.26, 0.32, 0.12, 10),
+  turretLeg: new THREE.BoxGeometry(0.075, 0.3, 0.075),
+  turretMast: new THREE.CylinderGeometry(0.08, 0.11, 0.22, 8),
+  turretHead: new THREE.BoxGeometry(0.4, 0.24, 0.42),
+  turretTrim: new THREE.BoxGeometry(0.44, 0.06, 0.46),
+  turretBarrel: new THREE.CylinderGeometry(0.05, 0.05, 0.5, 8),
+  turretEye: new THREE.SphereGeometry(0.055, 8, 6),
+
+  droneBody: new THREE.OctahedronGeometry(0.26, 0),
+  droneWing: new THREE.BoxGeometry(0.56, 0.05, 0.14),
+  droneRotor: new THREE.CylinderGeometry(0.14, 0.14, 0.025, 10),
+  droneStinger: new THREE.ConeGeometry(0.07, 0.28, 6),
+  droneEye: new THREE.SphereGeometry(0.05, 8, 6),
+
+  decoyBase: new THREE.CylinderGeometry(0.3, 0.38, 0.14, 10),
+  decoyEmitter: new THREE.ConeGeometry(0.24, 0.3, 8),
+  decoyCore: new THREE.OctahedronGeometry(0.14, 0),
+  decoyTorso: new THREE.BoxGeometry(0.26, 0.34, 0.16),
+  decoyHead: new THREE.SphereGeometry(0.1, 10, 8),
+  decoyRing: new THREE.TorusGeometry(0.36, 0.03, 6, 22),
 };
 GEO.ring.rotateX(-Math.PI / 2);
 GEO.ringOuter.rotateX(-Math.PI / 2);
@@ -222,6 +320,50 @@ export const STATIC_SPOTS = [
   { x: -28, z: -34 },
   { x: 28, z: -36 },
   { x: 0, z: -62 },
+];
+// Dedicated support-powerup candidate spots (chunk-local x, z). Validated at
+// plan time against blocks, cars, barrels, canal, barricades, static pickups
+// and caches; several per district ensure every district (Harbor Row included)
+// gets a turret, drone and decoy on the open street/plaza.
+export const SUPPORT_SPOTS = [
+  { x: -22, z: 42 },
+  { x: 22, z: 42 },
+  { x: -34, z: 40 },
+  { x: 34, z: 40 },
+  { x: -18, z: 56 },
+  { x: 18, z: 56 },
+  { x: -4, z: 60 },
+  { x: 30, z: 60 },
+  { x: -30, z: 60 },
+  { x: -18, z: 30 },
+  { x: 18, z: 30 },
+  { x: -4, z: 31 },
+  { x: 4, z: 31 },
+  { x: -40, z: 52 },
+  { x: 40, z: 52 },
+  { x: -18, z: -18 },
+  { x: 18, z: -18 },
+  { x: 0, z: -18 },
+  { x: -36, z: -20 },
+  { x: 36, z: -20 },
+  { x: -18, z: -48 },
+  { x: 18, z: -48 },
+  { x: 0, z: -48 },
+  { x: -42, z: -46 },
+  { x: 42, z: -46 },
+  { x: -16, z: -58 },
+  { x: 16, z: -58 },
+  { x: -32, z: -60 },
+  { x: 32, z: -60 },
+];
+// Three support pickups per district: 15 total, exactly five of each type,
+// and Harbor Row (chunk 0) carries one of each.
+export const SUPPORT_PATTERN = [
+  ['turret', 'drone', 'decoy'],
+  ['drone', 'decoy', 'turret'],
+  ['decoy', 'turret', 'drone'],
+  ['turret', 'drone', 'decoy'],
+  ['drone', 'decoy', 'turret'],
 ];
 // Elevated rooftop cache routes. Each route is a solid block platform built
 // by world.js (2x2 footprint, `levels` blocks high: 2 → 4.8 m top, 3 → 7.2 m
@@ -495,6 +637,16 @@ export class PickupSystem {
       this.pickups.push(p);
       this.group.add(p.root);
     }
+
+    const supports = this._planSupportSpots(chunkIndex, spots, caches);
+    for (let i = 0; i < supports.length; i++) {
+      const spot = supports[i];
+      if (this._collected.has(spot.key)) continue;
+      const phase = (chunkIndex * 2.3 + i * 2.5 + 0.9) % (Math.PI * 2);
+      const p = this._createPickup(spot.type, spot.x, spot.groundY, spot.z, 'static', chunkIndex, spot.key, phase);
+      this.pickups.push(p);
+      this.group.add(p.root);
+    }
   }
 
   /**
@@ -565,6 +717,75 @@ export class PickupSystem {
     const types = staticTypePattern(chunkIndex, chosen.length);
     for (let i = 0; i < chosen.length; i++) chosen[i].type = types[i];
     return chosen;
+  }
+
+  /**
+   * Dedicated support powerup static spots for a chunk: turret/drone/decoy
+   * pattern, validated to open flat street/plaza clear of blocks, props, canal,
+   * barricades, static pickups, caches and each other.
+   */
+  _planSupportSpots(chunkIndex, staticSpots = null, cacheSpots = null) {
+    const out = [];
+    const types = SUPPORT_PATTERN[chunkIndex % SUPPORT_PATTERN.length];
+    if (!types || !this.world) return out;
+    const statics = staticSpots || this._planStaticSpots(chunkIndex);
+    const caches = cacheSpots || this._planCacheSpots(chunkIndex);
+    const rng = mulberry32((0x9e3779b1 ^ Math.imul(chunkIndex + 11, 0x85ebca6b)) >>> 0);
+    // Prefer south/entry-side street and plaza candidates so each district's
+    // support powerups are found before its canal crossing; shuffle within
+    // each half so districts vary and fall back north when the south is packed.
+    const south = [];
+    const north = [];
+    for (let i = 0; i < SUPPORT_SPOTS.length; i++) {
+      if (SUPPORT_SPOTS[i].z > CANAL.zMax) south.push(i);
+      else north.push(i);
+    }
+    shuffleInPlace(south, rng);
+    shuffleInPlace(north, rng);
+    const order = south.concat(north);
+    const chosen = [];
+    const test = new THREE.Vector3();
+
+    for (const idx of order) {
+      if (chosen.length >= types.length) break;
+      const spot = SUPPORT_SPOTS[idx];
+      const localZ = spot.z;
+      const worldZ = localZ - chunkIndex * CHUNK_LEN;
+
+      if (localZ > CANAL.zMin - 1.0 && localZ < CANAL.zMax + 1.0) continue;
+      if (localZ < -67.2 || localZ > 67.2) continue;
+      if (BLOCKADE_LOCAL_Z.some((z) => Math.abs(localZ - z) < 2.4)) continue;
+      if (statics.some((s) => Math.hypot(s.x - spot.x, s.localZ - localZ) < 5.0)) continue;
+      if (caches.some((c) => Math.hypot(c.x - spot.x, c.z - worldZ) < 4.5)) continue;
+      if (chosen.some((s) => Math.hypot(s.x - spot.x, s.localZ - localZ) < 6.0)) continue;
+
+      if (typeof this.world.inCanal === 'function' && this.world.inCanal(spot.x, worldZ)) continue;
+      const groundY = this.world.groundHeightAt(spot.x, worldZ);
+      if (!Number.isFinite(groundY) || Math.abs(groundY) > 0.35) continue;
+
+      test.set(spot.x, groundY + PICKUP_HOVER, worldZ);
+      if (this.world.sphereHit(test, 0.55)) continue;
+      test.set(spot.x, groundY + 0.35, worldZ);
+      if (this.world.sphereHit(test, 0.5)) continue;
+      test.set(spot.x, groundY + PICKUP_HOVER, worldZ);
+      if (typeof this.world.carHit === 'function' && this.world.carHit(test, 1.15)) continue;
+      if (typeof this.world.barrelHit === 'function' && this.world.barrelHit(test, 0.9)) continue;
+      if (typeof this.world.isLoadedAt === 'function' && !this.world.isLoadedAt(spot.x, worldZ)) continue;
+
+      chosen.push({ idx, x: spot.x, localZ, z: worldZ, groundY });
+    }
+
+    for (let i = 0; i < chosen.length; i++) {
+      const c = chosen[i];
+      out.push({
+        type: types[i],
+        x: c.x,
+        z: c.z,
+        groundY: c.groundY,
+        key: `support:${chunkIndex}:${types[i]}:${c.idx}`,
+      });
+    }
+    return out;
   }
 
   // ---- pickup construction / disposal -------------------------------------
@@ -885,6 +1106,128 @@ export class PickupSystem {
         { mat: crateMat, base: 0.7 },
         { mat: trimMat, base: 1.9 },
         { mat: coreMat, base: 3.0 },
+      ];
+    }
+
+    if (def.icon === 'turret') {
+      // SENTRY TURRET: mini tripod with amber-headed twin-barrel gun.
+      const bodyMat = standard({
+        color: 0x3a444f,
+        roughness: 0.4,
+        metalness: 0.62,
+        emissive: 0x1b2733,
+        emissiveIntensity: 0.9,
+      });
+      const amberMat = standard({
+        color: 0xffc24a,
+        roughness: 0.3,
+        metalness: 0.35,
+        emissive: 0xffb02e,
+        emissiveIntensity: 2.3,
+      });
+      const eyeMat = standard({
+        color: 0xffffff,
+        roughness: 0.2,
+        metalness: 0.1,
+        emissive: 0x8fe7e0,
+        emissiveIntensity: 3.1,
+      });
+      addMesh(GEO.turretBase, bodyMat, 0, -0.34, 0);
+      for (let i = 0; i < 3; i++) {
+        const a = i * ((Math.PI * 2) / 3) + Math.PI / 6;
+        addMesh(GEO.turretLeg, bodyMat, Math.sin(a) * 0.22, -0.26, Math.cos(a) * 0.22, 0.55, a, 0);
+      }
+      addMesh(GEO.turretMast, bodyMat, 0, -0.11, 0);
+      addMesh(GEO.turretHead, bodyMat, 0, 0.09, 0);
+      addMesh(GEO.turretTrim, amberMat, 0, 0.22, 0);
+      addMesh(GEO.turretBarrel, bodyMat, -0.11, 0.07, 0.33, Math.PI / 2, 0, 0);
+      addMesh(GEO.turretBarrel, bodyMat, 0.11, 0.07, 0.33, Math.PI / 2, 0, 0);
+      addMesh(GEO.turretEye, eyeMat, -0.08, 0.13, 0.22);
+      addMesh(GEO.turretEye, eyeMat, 0.08, 0.13, 0.22);
+      return [
+        { mat: bodyMat, base: 0.9 },
+        { mat: amberMat, base: 2.3 },
+        { mat: eyeMat, base: 3.1 },
+      ];
+    }
+
+    if (def.icon === 'drone') {
+      // WASP ESCORT: sleek quad-rotor diamond body with mint rotors.
+      const shellMat = standard({
+        color: 0x223632,
+        roughness: 0.36,
+        metalness: 0.62,
+        emissive: 0x0b2723,
+        emissiveIntensity: 0.9,
+      });
+      const mintMat = standard({
+        color: 0x78ffd0,
+        roughness: 0.3,
+        metalness: 0.35,
+        emissive: 0x4cffc0,
+        emissiveIntensity: 2.2,
+      });
+      const eyeMat = standard({
+        color: 0xffffff,
+        roughness: 0.2,
+        metalness: 0.1,
+        emissive: 0x8fe7e0,
+        emissiveIntensity: 3.1,
+      });
+      const body = addMesh(GEO.droneBody, shellMat, 0, 0.02, 0);
+      body.scale.set(0.95, 0.72, 1.35);
+      addMesh(GEO.droneWing, shellMat, 0, 0.05, 0.11, 0, 0, 0);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addMesh(GEO.droneRotor, mintMat, sx * 0.28, 0.12, sz * 0.18, 0, 0, 0);
+        }
+      }
+      addMesh(GEO.droneStinger, mintMat, 0, 0.02, -0.34, -Math.PI / 2, 0, 0);
+      addMesh(GEO.droneEye, eyeMat, -0.09, 0.08, 0.27);
+      addMesh(GEO.droneEye, eyeMat, 0.09, 0.08, 0.27);
+      return [
+        { mat: shellMat, base: 0.9 },
+        { mat: mintMat, base: 2.2 },
+        { mat: eyeMat, base: 3.1 },
+      ];
+    }
+
+    if (def.icon === 'decoy') {
+      // HOLO DECOY: projector base, magenta hologram bust and holo rings.
+      const baseMat = standard({
+        color: 0x2a1d36,
+        roughness: 0.46,
+        metalness: 0.56,
+        emissive: 0x160b20,
+        emissiveIntensity: 0.9,
+      });
+      const goldMat = standard({
+        color: 0xffe35a,
+        roughness: 0.28,
+        metalness: 0.3,
+        emissive: 0xffd23a,
+        emissiveIntensity: 2.4,
+      });
+      const holoMat = standard({
+        color: 0xff5fd2,
+        roughness: 0.25,
+        metalness: 0.1,
+        emissive: 0xff5fd2,
+        emissiveIntensity: 2.3,
+        transparent: true,
+        opacity: 0.88,
+      });
+      addMesh(GEO.decoyBase, baseMat, 0, -0.34, 0);
+      addMesh(GEO.decoyEmitter, goldMat, 0, -0.21, 0);
+      addMesh(GEO.decoyCore, holoMat, 0, -0.04, 0);
+      addMesh(GEO.decoyTorso, holoMat, 0, 0.14, 0);
+      addMesh(GEO.decoyHead, holoMat, 0, 0.35, 0);
+      addMesh(GEO.decoyRing, holoMat, 0, 0.04, 0, Math.PI / 2, 0, 0);
+      addMesh(GEO.decoyRing, goldMat, 0, -0.13, 0, Math.PI / 2, 0, 0);
+      return [
+        { mat: baseMat, base: 0.9 },
+        { mat: goldMat, base: 2.4 },
+        { mat: holoMat, base: 2.3 },
       ];
     }
 

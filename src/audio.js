@@ -3841,7 +3841,14 @@ export class AudioEngine {
   pickup(type = 'health') {
     if (!this.ready) return;
     const t = this.ctx.currentTime;
-    const base = type === 'health' ? 520 : type === 'ammo' ? 440 : type === 'overdrive' ? 620 : 480;
+    const base =
+      type === 'health' ? 520
+        : type === 'ammo' ? 440
+          : type === 'overdrive' ? 620
+            : type === 'turret' ? 560
+              : type === 'drone' ? 680
+                : type === 'decoy' ? 760
+                  : 480;
     this._osc({ t, type: 'triangle', f0: base, f1: base * 1.5, dur: 0.16, gain: 0.16, attack: 0.008 });
     this._osc({ t: t + 0.09, type: 'sine', f0: base * 1.5, f1: base * 2.0, dur: 0.22, gain: 0.14, attack: 0.008 });
     this._noise({ t: t + 0.02, dur: 0.22, gain: 0.06, type: 'highpass', f0: 4200, f1: 6200, q: 0.6, attack: 0.01 });
@@ -3858,6 +3865,46 @@ export class AudioEngine {
     });
     this._noise({ t: t + 0.05, dur: 0.55, gain: 0.07, type: 'highpass', f0: 3800, f1: 6400, q: 0.6, attack: 0.04 });
     this._click(t + 0.28, 1480, 0.14, 0.04);
+  }
+
+  supportDeploy(kind = 'turret') {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    if (kind === 'drone') {
+      this._osc({ t, type: 'triangle', f0: 260, f1: 720, dur: 0.28, gain: 0.16, attack: 0.02 });
+      this._osc({ t: t + 0.06, type: 'sine', f0: 520, f1: 1080, dur: 0.22, gain: 0.1, attack: 0.02 });
+      this._noise({ t, dur: 0.3, gain: 0.07, type: 'bandpass', f0: 900, f1: 2600, q: 1.1, attack: 0.04 });
+    } else if (kind === 'decoy') {
+      this._osc({ t, type: 'sine', f0: 420, f1: 620, dur: 0.34, gain: 0.12, attack: 0.03 });
+      this._osc({ t: t + 0.04, type: 'triangle', f0: 630, f1: 840, dur: 0.32, gain: 0.09, attack: 0.03 });
+      this._osc({ t: t + 0.08, type: 'sine', f0: 945, f1: 1260, dur: 0.26, gain: 0.06, attack: 0.04 });
+    } else {
+      this._click(t, 420, 0.16, 0.045);
+      this._noise({ t, dur: 0.16, gain: 0.16, type: 'bandpass', f0: 1400, f1: 380, q: 1.2, attack: 0.004 });
+      this._osc({ t, type: 'triangle', f0: 190, f1: 88, dur: 0.24, gain: 0.16, attack: 0.004 });
+    }
+  }
+
+  supportShot(kind = 'turret') {
+    if (!this.ready) return;
+    if (!this._chargeGate('supportShot:' + kind, kind === 'turret' ? 0.065 : 0.08)) return;
+    const t = this.ctx.currentTime;
+    if (kind === 'drone') {
+      this._osc({ t, type: 'square', f0: 1180, f1: 640, dur: 0.065, gain: 0.055, attack: 0.002 });
+      this._osc({ t, type: 'sine', f0: 1620, f1: 900, dur: 0.055, gain: 0.045, attack: 0.002 });
+      this._noise({ t, dur: 0.05, gain: 0.045, type: 'highpass', f0: 3600, f1: 2200, q: 0.7, attack: 0.001 });
+    } else {
+      this._noise({ t, dur: 0.06, gain: 0.1, type: 'bandpass', f0: 2100, f1: 760, q: 0.9, attack: 0.001 });
+      this._osc({ t, type: 'triangle', f0: 360, f1: 150, dur: 0.075, gain: 0.085, attack: 0.002 });
+    }
+  }
+
+  supportDown(kind = 'turret') {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime;
+    this._osc({ t, type: 'sawtooth', f0: 460, f1: 90, dur: 0.26, gain: 0.15, attack: 0.003 });
+    this._noise({ t: t + 0.02, dur: 0.22, gain: 0.13, type: 'bandpass', f0: 1300, f1: 280, q: 0.8, attack: 0.004 });
+    if (kind === 'decoy') this._osc({ t, type: 'sine', f0: 860, f1: 180, dur: 0.3, gain: 0.09, attack: 0.004 });
   }
 
   shieldHit() {

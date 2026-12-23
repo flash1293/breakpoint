@@ -1317,6 +1317,43 @@
       color: var(--faint);
     }
     .wslot.locked b { color: var(--faint); }
+    .support-slots {
+      display: flex;
+      gap: 4px;
+      margin-top: 5px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(143, 231, 224, 0.14);
+    }
+    .wslot.support-slot {
+      border-color: rgba(120, 255, 208, 0.22);
+      color: #a6ead6;
+    }
+    .wslot.support-slot.active {
+      background: #78ffd0;
+      border-color: #78ffd0;
+      color: #03251c;
+    }
+    .wslot.support-slot.active b { color: #064435; }
+    .wslot.support-slot .ws-count {
+      font-style: normal;
+      font-weight: 800;
+      color: inherit;
+      opacity: 0.9;
+    }
+    .wslot.support-slot.locked {
+      opacity: 0.38;
+      border-style: dashed;
+      border-color: rgba(255, 255, 255, 0.16);
+      color: var(--faint);
+    }
+    .hud-ammo.support .pips .pip {
+      width: 24px;
+      height: 16px;
+      clip-path: polygon(18% 0, 100% 0, 100% 78%, 82% 100%, 0 100%, 0 22%);
+      background: linear-gradient(180deg, #d8fff5 0%, #78ffd0 45%, #26b998 100%);
+      filter: drop-shadow(0 0 6px rgba(80, 255, 205, 0.5));
+    }
+    .hud-ammo.support .pips .pip.spent { transform: none; opacity: 0.16; filter: none; }
     .ammo-foot {
       display: flex;
       align-items: center;
@@ -1366,6 +1403,8 @@
     .ch-l { width: 8px; height: 2px; top: -1px; right: var(--gap); }
     .ch-r { width: 8px; height: 2px; top: -1px; left: var(--gap); }
     #crosshair.aiming { --gap: 4px; }
+    #crosshair.support { --ch-color: #78ffd0; }
+    #crosshair.support .ch-line { box-shadow: 0 0 6px rgba(120, 255, 208, 0.5); }
     #crosshair.reloading .ch-line { opacity: 0.25; }
     #crosshair.reloading .ch-dot { opacity: 0.6; }
 
@@ -3089,11 +3128,12 @@
           </div>
           <div class="pips" id="ammo-pips" aria-hidden="true"></div>
           <div class="weapon-slots" id="weapon-slots"></div>
-          <div class="ammo-foot"><span id="ammo-status">READY</span><span>R · RELOAD</span></div>
+          <div class="support-slots" id="support-slots" aria-label="Deployable support powerups"></div>
+          <div class="ammo-foot"><span id="ammo-status">READY</span><span id="ammo-hint">R · RELOAD</span></div>
         </div>
       </footer>
 
-      <div id="fallback-hint">MOUSE CAPTURE UNAVAILABLE · ARROWS LOOK · CLICK / F FIRES · SPACE JUMP · SPACE AGAIN: JETPACK · C IN AIR: SLAM · 1-5 WEAPONS · ESC PAUSES</div>
+      <div id="fallback-hint">MOUSE CAPTURE UNAVAILABLE · ARROWS LOOK · CLICK / F FIRES · RMB AIM VISOR · SPACE JUMP · SPACE AGAIN: JETPACK · C IN AIR: SLAM · 1-5 WEAPONS · 6-8 SUPPORT · ESC PAUSES</div>
       <div id="controller-hint"></div>
     </div>
 
@@ -3211,22 +3251,23 @@
             <div class="spec-body">
               <div class="spec-head">
                 <h2>Field Manual</h2>
-                <span class="spec-code">25 HOSTILES // 5 WEAPONS</span>
+                <span class="spec-code">25 HOSTILES // 5 WEAPONS // 3 DEPLOYABLES</span>
               </div>
               <div class="controls">
                 <div class="ctl"><div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div><span>Move</span></div>
                 <div class="ctl"><div class="keys"><kbd>MOUSE</kbd></div><span>Look</span></div>
                 <div class="ctl"><div class="keys"><kbd>LMB</kbd></div><span>Fire weapon</span></div>
-                <div class="ctl"><div class="keys"><kbd>RMB</kbd></div><span>Zoom sight</span></div>
+                <div class="ctl"><div class="keys"><kbd>RMB</kbd></div><span>Aim visor · zoom + target lock</span></div>
                 <div class="ctl"><div class="keys"><kbd>R</kbd></div><span>Reload</span></div>
                 <div class="ctl"><div class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd><kbd>WHEEL</kbd></div><span>Weapons*</span></div>
+                <div class="ctl"><div class="keys"><kbd>6</kbd><kbd>7</kbd><kbd>8</kbd></div><span>Deploy turret / drone / decoy (find pickups first)</span></div>
                 <div class="ctl"><div class="keys"><kbd>SHIFT</kbd></div><span>Sprint</span></div>
                 <div class="ctl"><div class="keys"><kbd>SPACE</kbd></div><span>Jump · press again in air = jetpack</span></div>
                 <div class="ctl"><div class="keys"><kbd>C</kbd></div><span>Ground slam (in air) · rocket-jump with R-6</span></div>
                 <div class="ctl"><div class="keys"><kbd>M</kbd></div><span>Mute audio</span></div>
                 <div class="ctl"><div class="keys"><kbd>ESC</kbd></div><span>Pause</span></div>
               </div>
-              <div class="spec-tip"><strong>Field tip:</strong> *Weapons unlock as you find their cases. Two rockets or one cluster grenade open a quarantine wall. Wasp missiles home on the nearest target in your cone; Overdrive multiplies damage; Aegis absorbs hits. Tap SPACE, then press SPACE again in mid-air to fire a short jetpack super jump — it recharges slowly. Press C in mid-air for a ground slam; rocket-jump off your own R-6 blast. Blue rooftop caches resupply and boost score; marked hazards (gasometers, transformers, cranes, water towers, fuel depots) kill anything nearby. Falling blocks crush enemies and you alike — keep clear of a collapse.</div>
+              <div class="spec-tip"><strong>Field tip:</strong> *Weapons unlock as you find their cases. Two rockets or one cluster grenade open a quarantine wall. Wasp missiles home on the nearest target in your cone; Overdrive multiplies damage; Aegis absorbs hits. Tap SPACE, then press SPACE again in mid-air to fire a short jetpack super jump — it recharges slowly. Press C in mid-air for a ground slam; rocket-jump off your own R-6 blast. Collect cyan, green and magenta support pickups, select them with 6-8 and click to deploy sentry turrets, escort drones or holo decoys; enemies shoot them too. Blue rooftop caches resupply and boost score; marked hazards (gasometers, transformers, cranes, water towers, fuel depots) kill anything nearby. Falling blocks crush enemies and you alike — keep clear of a collapse.</div>
             </div>
           </div>
         </aside>

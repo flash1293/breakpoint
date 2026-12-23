@@ -1,6 +1,9 @@
 // ---------------------------------------------------------------------------
 // Keyboard + mouse + gamepad state. Pointer-lock aware, with a keyboard-look
-// fallback.
+// fallback. Right mouse (button 2) is aim-down-sights / visor: it is accepted
+// while pointer-locked and in fallback over the canvas or non-interactive
+// #app HUD, never fires the weapon, and is cleared on mouseup, window blur,
+// pointer-lock loss or tab hide so aim cannot stick.
 //
 // Gamepad support lives in src/gamepad.js (`this.gamepad`, a GamepadManager)
 // and is synthesized into the same state the rest of the game already reads:
@@ -111,6 +114,16 @@ export class Input {
       this._syncButtons();
     });
 
+    // Losing pointer lock (Esc, browser chrome, alt-tab) or hiding the tab must
+    // release held mouse buttons; otherwise RMB aim can stay latched.
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement !== this.canvas) this._releaseMouseButtons();
+    });
+    document.addEventListener('pointerlockerror', () => this._releaseMouseButtons());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this._releaseMouseButtons();
+    });
+
     window.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement === this.canvas) {
         this.mouseDX += e.movementX || 0;
@@ -118,34 +131,45 @@ export class Input {
       }
     });
 
-    window.addEventListener('mousedown', (e) => {
-      if (e.target !== this.canvas && document.pointerLockElement !== this.canvas) return;
-      if (e.button === 0) {
-        this._mouseLeft = true;
-        this._mouseLeftPressed = true;
-        this._syncButtons();
-      } else if (e.button === 2) {
-        this._mouseRight = true;
-        this._mouseRightPressed = true;
-        this._syncButtons();
-      }
-    });
-    window.addEventListener('mouseup', (e) => {
-      if (e.button === 0) {
-        this._mouseLeft = false;
-        this._syncButtons();
-      } else if (e.button === 2) {
-        this._mouseRight = false;
-        this._syncButtons();
-      }
-    });
+    window.addEventListener(
+      'mousedown',
+      (e) => {
+        if (!this._isGameTarget(e.target)) return;
+        if (e.button === 0) {
+          if (!this._mouseLeft) this._mouseLeftPressed = true;
+          this._mouseLeft = true;
+          this._syncButtons();
+        } else if (e.button === 2) {
+          // Right button is aim only: suppress selection/drag defaults and
+          // never touch the fire (left) state.
+          e.preventDefault();
+          if (!this._mouseRight) this._mouseRightPressed = true;
+          this._mouseRight = true;
+          this._syncButtons();
+        }
+      },
+      { capture: true },
+    );
+    window.addEventListener(
+      'mouseup',
+      (e) => {
+        if (e.button === 0) {
+          this._mouseLeft = false;
+          this._syncButtons();
+        } else if (e.button === 2) {
+          this._mouseRight = false;
+          this._syncButtons();
+        }
+      },
+      { capture: true },
+    );
     window.addEventListener('contextmenu', (e) => {
       e.preventDefault();
     });
     window.addEventListener(
       'wheel',
       (e) => {
-        if (e.target !== this.canvas && document.pointerLockElement !== this.canvas) return;
+        if (!this._isGameTarget(e.target)) return;
         e.preventDefault();
         if (e.deltaY !== 0) {
           this._mouseWheel += Math.sign(e.deltaY);
@@ -258,6 +282,39 @@ export class Input {
   }
 
   // ---- Internals -----------------------------------------------------------
+
+  /**
+   * Mouse/wheel events count when pointer-locked, aimed at the canvas, or
+   * aimed at non-interactive UI inside #app (fallback mode HUD overlays are
+   * pointer-events:none, but some wrappers can still be the event target).
+   * Buttons, links, form fields, menu overlays and the diagnostics panel keep
+   * their native mouse handling.
+   */
+  _isGameTarget(target) {
+    if (document.pointerLockElement === this.canvas) return true;
+    if (!target) return false;
+    if (target === this.canvas) return true;
+    if (typeof target.closest !== 'function') return false;
+    if (
+      target.closest(
+        'button, a, input, textarea, select, label, summary, [role="button"], [contenteditable="true"], .overlay, .diag-overlay, #loading-screen',
+      )
+    ) {
+      return false;
+    }
+    const app = document.getElementById ? document.getElementById('app') : null;
+    if (app) return app.contains(target);
+    return !!(document.body && document.body.contains(target));
+  }
+
+  _releaseMouseButtons() {
+    this._mouseLeft = false;
+    this._mouseRight = false;
+    this._mouseLeftPressed = false;
+    this._mouseRightPressed = false;
+    this._mouseWheel = 0;
+    this._syncButtons();
+  }
 
   _clearPadSynth() {
     this._padKeys.clear();

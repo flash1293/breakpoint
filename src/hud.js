@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { MAX_CHAIN, PLAYER, WEAPONS, WEAPON_ORDER } from './config.js';
+import { MAX_CHAIN, PLAYER, SUPPORT, SUPPORT_ORDER, WEAPONS, WEAPON_ORDER } from './config.js';
 import { getPreset } from './difficulty.js';
 
 const $ = (id) => document.getElementById(id);
@@ -107,6 +107,7 @@ export class HUD {
     this.ammoMax = $('ammo-max');
     this.ammoPips = $('ammo-pips');
     this.ammoStatus = $('ammo-status');
+    this.ammoHint = $('ammo-hint');
 
     // fx layers
     this.damageEl = $('damage-vignette');
@@ -232,6 +233,32 @@ export class HUD {
         this.slotLabels[id] = label;
       }
     }
+    // Deployable support slots (6-8): consumable powerups selected like a weapon.
+    this.supportSlots = $('support-slots');
+    this.supportSlotEls = {};
+    this.supportCountEls = {};
+    if (this.supportSlots) {
+      for (const id of SUPPORT_ORDER) {
+        const def = SUPPORT[id];
+        const el = document.createElement('span');
+        el.className = 'wslot support-slot locked';
+        el.dataset.support = id;
+        const key = document.createElement('b');
+        key.textContent = String(def.slot);
+        el.appendChild(key);
+        const label = document.createElement('span');
+        label.className = 'wslot-label';
+        label.textContent = def.short;
+        el.appendChild(label);
+        const count = document.createElement('i');
+        count.className = 'ws-count';
+        count.textContent = '×0';
+        el.appendChild(count);
+        this.supportSlots.appendChild(el);
+        this.supportSlotEls[id] = el;
+        this.supportCountEls[id] = count;
+      }
+    }
     this.unlockSig = null;
     this._ensureWeapon(WEAPONS.rocket);
 
@@ -289,7 +316,8 @@ export class HUD {
     if (this.ammoMax) this.ammoMax.textContent = String(def.magSize);
     this.ammoPips.innerHTML = '';
     this.pips = [];
-    this.weaponPanel.classList.remove('ticks', 'shells');
+    this.weaponPanel.classList.remove('ticks', 'shells', 'support');
+    if (this.ammoHint) this.ammoHint.textContent = 'R · RELOAD';
     if (def.display === 'ticks') this.weaponPanel.classList.add('ticks');
     else if (def.display === 'shells') this.weaponPanel.classList.add('shells');
     for (let i = 0; i < def.magSize; i++) {
@@ -300,6 +328,55 @@ export class HUD {
     }
     for (const [id, el] of Object.entries(this.slotEls)) {
       el.classList.toggle('active', id === def.id);
+    }
+    for (const id of SUPPORT_ORDER) {
+      const el = this.supportSlotEls[id];
+      if (el) el.classList.toggle('active', false);
+    }
+  }
+
+  _ensureSupport(def) {
+    const key = `support:${def.id}`;
+    if (this.currentWeaponId === key) return;
+    this.currentWeaponId = key;
+    if (this.weaponName) this.weaponName.textContent = def.name;
+    const max = def.maxCarry ?? 3;
+    if (this.ammoMax) this.ammoMax.textContent = String(max);
+    this.ammoPips.innerHTML = '';
+    this.pips = [];
+    this.weaponPanel.classList.remove('ticks', 'shells');
+    this.weaponPanel.classList.add('support');
+    if (this.ammoHint) this.ammoHint.textContent = 'LMB · DEPLOY';
+    for (let i = 0; i < max; i++) {
+      const pip = document.createElement('span');
+      pip.className = 'pip';
+      this.ammoPips.appendChild(pip);
+      this.pips.push(pip);
+    }
+    for (const [id, el] of Object.entries(this.slotEls)) {
+      el.classList.toggle('active', false);
+    }
+  }
+
+  _updateSupportSlots(game, supportDef) {
+    const inv = game.supportInventory || {};
+    const dep = game.deployables;
+    for (const id of SUPPORT_ORDER) {
+      const el = this.supportSlotEls[id];
+      const def = SUPPORT[id];
+      if (!el || !def) continue;
+      const count = inv[id] || 0;
+      let active = 0;
+      try {
+        active = dep && typeof dep.getActiveCount === 'function' ? dep.getActiveCount(id) : 0;
+      } catch (err) {
+        active = 0;
+      }
+      el.classList.toggle('active', !!supportDef && supportDef.id === id);
+      el.classList.toggle('locked', count <= 0);
+      const countEl = this.supportCountEls[id];
+      if (countEl) countEl.textContent = `×${count}`;
+      el.title = `${def.name} · ${count}/${def.maxCarry ?? 3} carried · ${active}/${def.activeCap ?? 1} active`;
     }
   }
 
@@ -488,25 +565,64 @@ export class HUD {
     // difficulty chip stays in sync even if changed through the debug API
     if (game.difficulty && game.difficulty !== this.difficulty) this.setDifficultyUI(game.difficulty);
 
-    // weapon + crosshair
+    // weapon + support powerups + crosshair
     this.setUnlocked(game.ownedWeapons);
-    const def = launcher.def;
-    this._ensureWeapon(def);
-    this.ammoCount.textContent = String(launcher.ammo);
-    for (let i = 0; i < this.pips.length; i++) {
-      this.pips[i].classList.toggle('spent', i >= launcher.ammo);
+    const supportDef = game.selectedSupport && SUPPORT[game.selectedSupport] ? SUPPORT[game.selectedSupport] : null;
+    this._updateSupportSlots(game, supportDef);
+    if (supportDef) {
+      this._ensureSupport(supportDef);
+      const count = (game.supportInventory && game.supportInventory[supportDef.id]) || 0;
+      const max = supportDef.maxCarry ?? 3;
+      this.ammoCount.textContent = String(count);
+      for (let i = 0; i < this.pips.length; i++) {
+        this.pips[i].classList.toggle('spent', i >= count);
+      }
+      const dep = game.deployables;
+      let cooling = 0;
+      let activeCount = 0;
+      try {
+        cooling = dep && typeof dep.getCooldown === 'function' ? Number(dep.getCooldown(supportDef.id)) || 0 : 0;
+        activeCount = dep && typeof dep.getActiveCount === 'function' ? Number(dep.getActiveCount(supportDef.id)) || 0 : 0;
+      } catch (err) {
+        cooling = 0;
+        activeCount = 0;
+      }
+      const cap = supportDef.activeCap ?? 1;
+      const cd = Number.isFinite(supportDef.deployCooldown) ? supportDef.deployCooldown : 1;
+      this.weaponPanel.classList.toggle('reloading', cooling > 0.01);
+      this.weaponPanel.classList.toggle('empty', count === 0);
+      this.ammoStatus.textContent =
+        cooling > 0.01
+          ? `DEPLOYING ${cooling.toFixed(1)}s`
+          : count === 0
+            ? 'NO CHARGES'
+            : activeCount >= cap
+              ? `ACTIVE ${activeCount}/${cap} · LIMIT`
+              : `CLICK TO DEPLOY · ACTIVE ${activeCount}/${cap}`;
+      this.crosshair.classList.remove('reloading', 'aiming');
+      this.crosshair.classList.add('support');
+      const cdFrac = cooling > 0.01 ? 1 - cooling / Math.max(0.01, cd) : 1;
+      this.reloadRing.style.setProperty('--p', `${(Math.max(0, Math.min(1, cdFrac)) * 360).toFixed(1)}deg`);
+    } else {
+      const def = launcher.def;
+      this._ensureWeapon(def);
+      this.ammoCount.textContent = String(launcher.ammo);
+      for (let i = 0; i < this.pips.length; i++) {
+        this.pips[i].classList.toggle('spent', i >= launcher.ammo);
+      }
+      this.weaponPanel.classList.toggle('reloading', launcher.reloading);
+      this.weaponPanel.classList.toggle('empty', !launcher.reloading && launcher.ammo === 0);
+      const reloadWord = def.reloadLabel || 'LOADING';
+      this.ammoStatus.textContent = launcher.reloading
+        ? `${reloadWord} ${Math.round(launcher.reloadProgress * 100)}%`
+        : launcher.ammo === 0
+          ? 'EMPTY'
+          : 'READY';
+      this.crosshair.classList.toggle('reloading', launcher.reloading);
+      this.crosshair.classList.toggle('aiming', !!player.aiming);
+      this.crosshair.classList.remove('support');
+      this.reloadRing.style.setProperty('--p', `${(launcher.reloadProgress * 360).toFixed(1)}deg`);
     }
-    this.weaponPanel.classList.toggle('reloading', launcher.reloading);
-    this.weaponPanel.classList.toggle('empty', !launcher.reloading && launcher.ammo === 0);
-    const reloadWord = def.reloadLabel || 'LOADING';
-    this.ammoStatus.textContent = launcher.reloading
-      ? `${reloadWord} ${Math.round(launcher.reloadProgress * 100)}%`
-      : launcher.ammo === 0
-        ? 'EMPTY'
-        : 'READY';
-    this.crosshair.classList.toggle('reloading', launcher.reloading);
-    this.crosshair.classList.toggle('aiming', !!player.aiming);
-    this.reloadRing.style.setProperty('--p', `${(launcher.reloadProgress * 360).toFixed(1)}deg`);
 
     // directive (objective / hold / completion) + boss + waypoint
     this._updateDirective(game);
