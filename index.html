@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#07080b" />
+  <meta name="theme-color" content="#050814" />
   <title>BREAKPOINT — Rocket-Powered Demolition</title>
   <meta name="description" content="BREAKPOINT is a first-person rocket-launcher demolition game. Level the yard, chain the barrels, watch the towers fall." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230a0b0f'/%3E%3Cpath d='M12 46 26 14h9c9 0 15 5 15 13 0 6-3 10-8 12l9 11H40l-8-10h-6l-4 10zm16-19h6c4 0 6-2 6-5s-2-4-6-4h-5z' fill='%23ff6b1f'/%3E%3C/svg%3E" />
@@ -12,8 +12,8 @@
        TOKENS + RESET
        ====================================================================== */
     :root {
-      --ink: #07080b;
-      --ink-2: #0d0f14;
+      --ink: #050814;
+      --ink-2: #0a1124;
       --cream: #f3ecdf;
       --cream-dim: rgba(243, 236, 223, 0.72);
       --muted: rgba(243, 236, 223, 0.52);
@@ -60,7 +60,7 @@
       overflow: hidden;
       user-select: none;
       -webkit-user-select: none;
-      background: #07080b;
+      background: #050814;
     }
 
     #game {
@@ -75,6 +75,208 @@
 
     #app[data-state="playing"] #game { cursor: none; }
 
+    /* Boot: hide game UI/menu until preload finishes. */
+    #app[data-state="loading"] #hud,
+    #app[data-state="loading"] .overlay {
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+    #app[data-state="loading"] #low-health-fx,
+    #app[data-state="loading"] #damage-vignette,
+    #app[data-state="loading"] #flash { opacity: 0 !important; }
+
+    /* ======================================================================
+       LOADING SCREEN
+       ====================================================================== */
+    #loading-screen {
+      position: absolute;
+      inset: 0;
+      z-index: 88;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      padding: 24px;
+      background:
+        radial-gradient(ellipse at 50% 34%, rgba(38, 190, 255, 0.12), transparent 48%),
+        radial-gradient(ellipse at 82% 78%, rgba(255, 80, 150, 0.12), transparent 44%),
+        radial-gradient(ellipse at 12% 82%, rgba(255, 107, 31, 0.1), transparent 46%),
+        linear-gradient(180deg, #050916, #04060d 65%, #06040d);
+      color: var(--cream);
+      transition: opacity 0.45s ease, visibility 0s linear 0.45s;
+    }
+    #loading-screen.done {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    #loading-screen::before {
+      content: "";
+      position: absolute;
+      inset: -20%;
+      pointer-events: none;
+      background-image:
+        linear-gradient(rgba(120, 220, 255, 0.055) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(120, 220, 255, 0.045) 1px, transparent 1px);
+      background-size: 64px 64px;
+      transform: perspective(520px) rotateX(58deg) translateY(16%);
+      -webkit-mask-image: radial-gradient(ellipse at 50% 46%, #000 10%, transparent 68%);
+      mask-image: radial-gradient(ellipse at 50% 46%, #000 10%, transparent 68%);
+      animation: loadGridDrift 9s linear infinite;
+    }
+    #loading-screen::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.22) 0 1px, transparent 1px 3px),
+        radial-gradient(ellipse at center, transparent 46%, rgba(0, 0, 0, 0.62) 100%);
+      opacity: 0.7;
+    }
+    @keyframes loadGridDrift {
+      from { background-position: 0 0, 0 0; }
+      to { background-position: 0 64px, 64px 0; }
+    }
+    .load-wrap {
+      position: relative;
+      z-index: 2;
+      width: min(620px, 88vw);
+      text-align: center;
+    }
+    .load-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: clamp(0.54rem, 0.8vw, 0.64rem);
+      font-weight: 800;
+      letter-spacing: 0.28em;
+      text-transform: uppercase;
+      color: var(--cyan);
+      text-shadow: 0 0 16px rgba(80, 225, 255, 0.55);
+    }
+    .load-kicker::before,
+    .load-kicker::after {
+      content: "";
+      width: clamp(20px, 4vw, 44px);
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(143, 231, 224, 0.7));
+    }
+    .load-kicker::after { background: linear-gradient(90deg, rgba(143, 231, 224, 0.7), transparent); }
+    .load-logo {
+      margin-top: 14px;
+      font-family: var(--font-display);
+      font-size: clamp(3rem, min(10vw, 13vh), 6.6rem);
+      font-weight: 900;
+      line-height: 0.82;
+      letter-spacing: -0.055em;
+      text-transform: uppercase;
+      color: var(--cream);
+      text-shadow: 0 0 52px rgba(255, 107, 31, 0.28), 0 10px 40px rgba(0, 0, 0, 0.6);
+    }
+    .load-logo span { color: var(--orange); text-shadow: 0 0 44px rgba(255, 100, 30, 0.4); }
+    .load-logo i { font-style: normal; color: var(--yellow); }
+    .load-sub {
+      margin-top: 12px;
+      font-family: var(--font-mono);
+      font-size: clamp(0.5rem, 0.78vw, 0.6rem);
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .load-bar-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-top: clamp(24px, 4.4vh, 42px);
+    }
+    .load-track {
+      position: relative;
+      flex: 1;
+      height: 10px;
+      background: rgba(8, 12, 22, 0.86);
+      border: 1px solid rgba(143, 231, 224, 0.24);
+      overflow: hidden;
+    }
+    .load-track::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent, rgba(143, 231, 224, 0.18), transparent);
+      animation: loadShimmer 1.7s linear infinite;
+    }
+    @keyframes loadShimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+    #loading-fill {
+      position: relative;
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #1a9fff, #8fe7e0 55%, #ff6b1f 100%);
+      box-shadow: 0 0 18px rgba(110, 230, 255, 0.55);
+      transition: width 0.16s ease-out;
+    }
+    #loading-pct {
+      min-width: 3.6ch;
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 1.08rem;
+      font-weight: 800;
+      color: var(--cream);
+      font-variant-numeric: tabular-nums;
+    }
+    .load-status-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin-top: 12px;
+      text-align: left;
+    }
+    #loading-status {
+      font-family: var(--font-mono);
+      font-size: 0.62rem;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      color: var(--yellow);
+      text-transform: uppercase;
+    }
+    #loading-detail {
+      font-family: var(--font-mono);
+      font-size: 0.52rem;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+      text-transform: uppercase;
+      text-align: right;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 55%;
+    }
+    .load-steps {
+      display: flex;
+      gap: 8px;
+      margin-top: 18px;
+      font-family: var(--font-mono);
+      font-size: 0.46rem;
+      letter-spacing: 0.12em;
+      color: var(--faint);
+      text-transform: uppercase;
+    }
+    .load-step {
+      flex: 1;
+      padding-top: 6px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      text-align: left;
+      transition: color 0.2s ease, border-color 0.2s ease;
+    }
+    .load-step.active { color: var(--cyan); border-top-color: var(--cyan); }
+    .load-step.done { color: var(--green); border-top-color: rgba(185, 239, 107, 0.6); }
+    @media (max-width: 720px) {
+      .load-steps { display: none; }
+      .load-status-row { flex-direction: column; gap: 4px; }
+      #loading-detail { max-width: 100%; text-align: left; }
+    }
+
     /* ======================================================================
        SCREEN EFFECT LAYERS
        ====================================================================== */
@@ -86,8 +288,9 @@
     #vignette {
       z-index: 4;
       background:
-        radial-gradient(ellipse at 50% 46%, transparent 48%, rgba(3, 4, 8, 0.46) 100%),
-        linear-gradient(180deg, rgba(3, 4, 8, 0.2), transparent 14%, transparent 82%, rgba(3, 4, 8, 0.34));
+        radial-gradient(ellipse at 50% 46%, transparent 46%, rgba(2, 4, 12, 0.56) 100%),
+        radial-gradient(ellipse at 76% 16%, rgba(82, 108, 214, 0.1), transparent 52%),
+        linear-gradient(180deg, rgba(3, 6, 18, 0.36), transparent 15%, transparent 80%, rgba(3, 6, 16, 0.44));
     }
     #damage-vignette {
       z-index: 5;
@@ -103,6 +306,95 @@
       background: radial-gradient(circle at 50% 48%, rgba(255, 220, 170, 0.55), rgba(255, 140, 60, 0.14) 38%, transparent 68%);
       mix-blend-mode: screen;
       will-change: opacity;
+    }
+    /* Critical-health overlay: pulsing crimson edge, radial vein streaks and
+       an animated inner throb driven by --low-sev / --low-beat from main.js. */
+    #low-health-fx {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      pointer-events: none;
+      opacity: 0;
+      overflow: hidden;
+      --low-sev: 0;
+      --low-beat: 0;
+      background:
+        radial-gradient(ellipse at center,
+          rgba(90, 0, 0, 0) 32%,
+          rgba(128, 6, 2, calc(0.10 + var(--low-sev) * 0.18)) 56%,
+          rgba(205, 16, 8, calc(0.26 + var(--low-beat) * 0.22 + var(--low-sev) * 0.28)) 85%,
+          rgba(255, 56, 30, calc(0.46 + var(--low-beat) * 0.26 + var(--low-sev) * 0.24)) 100%);
+      will-change: opacity;
+    }
+    #low-health-fx::before {
+      content: "";
+      position: absolute;
+      inset: -8%;
+      background: repeating-conic-gradient(from 0deg at 50% 50%,
+        transparent 0deg 5.4deg,
+        rgba(255, 54, 36, 0.42) 6deg 7deg,
+        transparent 7.8deg 13.5deg);
+      -webkit-mask-image: radial-gradient(ellipse at center, transparent 43%, rgba(0, 0, 0, 0.25) 58%, rgba(0, 0, 0, 0.85) 82%, #000 100%);
+      mask-image: radial-gradient(ellipse at center, transparent 43%, rgba(0, 0, 0, 0.25) 58%, rgba(0, 0, 0, 0.85) 82%, #000 100%);
+      opacity: calc(0.2 + var(--low-beat) * 0.5 + var(--low-sev) * 0.3);
+      filter: blur(0.8px);
+      mix-blend-mode: screen;
+    }
+    #low-health-fx::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      box-shadow: inset 0 0 calc(70px + var(--low-beat) * 130px) calc(6px + var(--low-beat) * 42px) rgba(255, 26, 14, calc(0.18 + var(--low-beat) * 0.48));
+      background: radial-gradient(ellipse at center, transparent 56%, rgba(255, 22, 10, calc(0.10 + var(--low-beat) * 0.24)) 100%);
+    }
+    #low-health-fx .low-warning {
+      position: absolute;
+      top: 13%;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+      font-family: var(--font-mono);
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: #ffd9cf;
+      text-shadow: 0 0 18px rgba(255, 40, 20, 0.85), 0 2px 0 rgba(60, 0, 0, 0.75);
+      white-space: nowrap;
+    }
+    #low-health-fx .low-warning strong {
+      font-size: 0.94rem;
+      font-weight: 800;
+      color: #ff6f56;
+      letter-spacing: 0.3em;
+    }
+    #low-health-fx .low-warning span {
+      font-size: 0.56rem;
+      opacity: 0.85;
+      letter-spacing: 0.18em;
+    }
+    #low-health-fx.critical .low-warning {
+      opacity: 1;
+      animation: lowWarningPulse 0.62s ease-in-out infinite;
+    }
+    @keyframes lowWarningPulse {
+      0%, 100% { opacity: 0.95; filter: brightness(1.15); }
+      50% { opacity: 0.5; filter: brightness(0.85); }
+    }
+    .hud-health.critical {
+      border-color: rgba(255, 72, 48, 0.75);
+      box-shadow: 0 0 22px rgba(255, 36, 20, 0.42), inset 0 0 22px rgba(255, 20, 10, 0.16);
+    }
+    .hud-health.critical .health-num {
+      animation: criticalNum 0.55s steps(2, end) infinite;
+      color: #ff5a44;
+    }
+    @keyframes criticalNum {
+      0%, 100% { opacity: 1; text-shadow: 0 0 14px rgba(255, 50, 30, 0.85); }
+      50% { opacity: 0.55; text-shadow: 0 0 3px rgba(255, 50, 30, 0.2); }
     }
 
     /* ======================================================================
@@ -211,8 +503,18 @@
       transition: opacity 0.24s ease;
     }
     #app[data-state="menu"] #hud,
-    #app[data-state="starting"] #hud {
+    #app[data-state="starting"] #hud,
+    #app[data-state="dying"] #hud,
+    #app[data-state="cleared"] #hud {
       opacity: 0;
+    }
+    #app[data-state="dying"] #hud,
+    #app[data-state="cleared"] #hud { pointer-events: none; }
+    #app[data-state="dying"] #low-health-fx,
+    #app[data-state="dying"] #damage-vignette,
+    #app[data-state="dying"] #flash,
+    #app[data-state="cleared"] #low-health-fx {
+      opacity: 0 !important;
     }
 
     .panel {
@@ -281,17 +583,103 @@
       white-space: nowrap;
     }
 
-    .hud-progress {
+    .hud-center {
       justify-self: center;
-      width: clamp(250px, 31vw, 430px);
-      padding: 9px 15px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      width: clamp(300px, 36vw, 520px);
+      min-width: 0;
     }
-    .progress-top {
+
+    /* ---- current objective directive (single top-centre "what now" panel) ---- */
+    .directive {
+      --dir-color: var(--orange);
+      width: 100%;
+      padding: 10px 16px 12px;
+      border-color: rgba(255, 143, 63, 0.26);
+      box-shadow: 0 12px 44px rgba(0, 0, 0, 0.38);
+      transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+    .directive::before { background: var(--dir-color); transition: background 0.25s ease; }
+    .directive[data-kind="sector"] { --dir-color: var(--cyan); border-color: rgba(143, 231, 224, 0.3); }
+    .directive[data-kind="gate"] { --dir-color: var(--yellow); border-color: rgba(255, 225, 77, 0.32); }
+    .directive[data-kind="hold"] { --dir-color: var(--cyan); border-color: rgba(143, 231, 224, 0.34); }
+    .directive[data-kind="outside"] {
+      --dir-color: var(--red);
+      border-color: rgba(255, 61, 46, 0.62);
+      box-shadow: 0 0 28px rgba(255, 45, 30, 0.26), 0 12px 44px rgba(0, 0, 0, 0.38);
+    }
+    .directive[data-kind="complete"] { --dir-color: var(--green); border-color: rgba(185, 239, 107, 0.36); }
+    .directive-head {
       display: flex;
       align-items: baseline;
       justify-content: space-between;
       gap: 12px;
     }
+    .directive-kicker {
+      font-family: var(--font-mono);
+      font-size: 0.56rem;
+      font-weight: 800;
+      letter-spacing: 0.22em;
+      color: var(--dir-color);
+      text-transform: uppercase;
+      transition: color 0.2s ease;
+    }
+    .objective-step {
+      font-family: var(--font-mono);
+      font-size: 0.56rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      color: var(--cream-dim);
+    }
+    .objective-step[hidden] { display: none; }
+    .directive-action {
+      margin-top: 5px;
+      font-family: var(--font-display);
+      font-size: clamp(0.94rem, 1.48vw, 1.26rem);
+      line-height: 1.06;
+      letter-spacing: 0.045em;
+      color: var(--cream);
+      text-transform: uppercase;
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.65);
+      transition: color 0.2s ease;
+    }
+    .directive[data-kind="complete"] .directive-action { color: var(--green); }
+    .directive[data-kind="outside"] .directive-action {
+      color: #ffb0a0;
+      animation: holdBlink 0.8s ease-in-out infinite;
+    }
+    .directive-sub {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 3px 10px;
+      margin-top: 5px;
+      font-family: var(--font-mono);
+      font-size: 0.53rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .directive-sub[hidden] { display: none; }
+    .objective-title { color: var(--cream-dim); font-weight: 800; }
+    .objective-progress { color: var(--dir-color); font-weight: 700; }
+    .objective-checkpoint {
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px solid var(--line-soft);
+      font-family: var(--font-mono);
+      font-size: 0.49rem;
+      letter-spacing: 0.09em;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .objective-checkpoint[hidden] { display: none; }
+    .objective-checkpoint.reached { color: var(--green); }
+
     .hud-label {
       font-family: var(--font-mono);
       font-size: 0.58rem;
@@ -300,25 +688,33 @@
       color: var(--muted);
       text-transform: uppercase;
     }
+    .directive-progress { margin-top: 8px; }
+    .directive-row[hidden] { display: none; }
+    .progress-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
     .progress-figure { display: flex; align-items: baseline; gap: 8px; }
     .progress-pct {
       font-family: var(--font-display);
-      font-size: 1.55rem;
+      font-size: 1.22rem;
       line-height: 0.9;
       letter-spacing: -0.02em;
       color: var(--cream);
     }
     .progress-count {
       font-family: var(--font-mono);
-      font-size: 0.58rem;
+      font-size: 0.56rem;
       letter-spacing: 0.08em;
       color: var(--muted);
       white-space: nowrap;
     }
     .progress-track {
       position: relative;
-      height: 8px;
-      margin-top: 8px;
+      height: 7px;
+      margin-top: 7px;
       background: rgba(255, 255, 255, 0.09);
       overflow: hidden;
     }
@@ -339,10 +735,80 @@
     }
     @keyframes stripeSlide { to { transform: translateX(14.7px); } }
 
+    /* hold progress row (lives inside the directive while the uplink is active) */
+    .hold-time {
+      font-family: var(--font-mono);
+      font-size: 0.56rem;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .hold-time b {
+      margin-left: 5px;
+      font-size: 0.94rem;
+      font-weight: 800;
+      letter-spacing: 0;
+      color: var(--cream);
+    }
+    .hold-track {
+      position: relative;
+      height: 8px;
+      margin-top: 7px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .hold-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #1fa9ff, #8fe7e0 60%, #ffe14d);
+      box-shadow: 0 0 12px rgba(143, 231, 224, 0.45);
+      transition: width 0.16s linear;
+    }
+    .directive[data-kind="outside"] .hold-fill {
+      background: linear-gradient(90deg, #ff3d2e, #ff8f3f);
+      box-shadow: 0 0 12px rgba(255, 70, 50, 0.5);
+    }
+    .hold-meta {
+      color: var(--muted);
+      white-space: nowrap;
+      font-family: var(--font-mono);
+      font-size: 0.54rem;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+    .hold-meta b { color: var(--cream); font-weight: 800; }
+    .hold-enemies-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin-top: 7px;
+      padding-top: 6px;
+      border-top: 1px solid var(--line-soft);
+      font-family: var(--font-mono);
+      font-size: 0.5rem;
+      font-weight: 700;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .hold-enemies {
+      font-family: var(--font-display);
+      font-size: 1.06rem;
+      line-height: 0.9;
+      color: var(--yellow);
+      letter-spacing: 0;
+      text-shadow: 0 0 12px rgba(255, 225, 77, 0.42);
+    }
+    .hold-enemies-row.clear .hold-enemies { color: var(--green); text-shadow: 0 0 12px rgba(185, 239, 107, 0.35); }
+    .hold-enemies-row.alert .hold-enemies { color: var(--orange-hot); }
+    .hold-enemies-state { margin-left: auto; color: var(--cream); opacity: 0.84; font-size: 0.48rem; white-space: nowrap; }
+    #directive[data-kind="outside"] .hold-enemies-row { border-top-color: rgba(255, 61, 46, 0.25); }
+    @keyframes holdBlink { 50% { opacity: 0.4; } }
+
     .hud-stats {
       justify-self: end;
-      min-width: 212px;
-      padding: 9px 15px 10px;
+      min-width: 196px;
+      padding: 8px 14px 9px;
       text-align: right;
     }
     .hud-stats::before { left: auto; right: 0; }
@@ -355,7 +821,7 @@
     .stat-score {
       font-family: var(--font-mono);
       font-weight: 800;
-      font-size: 1.34rem;
+      font-size: 1.3rem;
       letter-spacing: -0.02em;
       line-height: 1;
       color: var(--cream);
@@ -371,26 +837,221 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
-      margin-top: 5px;
+      gap: 10px;
+      margin-top: 4px;
       font-family: var(--font-mono);
-      font-size: 0.57rem;
+      font-size: 0.56rem;
       letter-spacing: 0.12em;
       color: var(--muted);
+      white-space: nowrap;
     }
     .stat-sub b { color: var(--cream); font-weight: 600; margin-left: 4px; }
-    .chain-chip { color: var(--faint); opacity: 0.55; transition: opacity 0.2s ease, color 0.2s ease; }
-    .chain-chip.on { color: var(--yellow); opacity: 1; font-weight: 700; }
-    .chain-meter {
-      height: 3px;
+    .stat-sub .mode-chip { padding: 1px 5px; font-size: 0.48rem; letter-spacing: 0.14em; }
+    .chain-chip {
+      display: none;
+      align-items: baseline;
+      gap: 4px;
+      color: var(--yellow);
+      font-weight: 800;
+      letter-spacing: 0.1em;
+    }
+    .chain-chip.on { display: inline-flex; animation: chainChipIn 0.2s ease-out both; }
+    @keyframes chainChipIn {
+      from { opacity: 0; transform: translateY(-3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ---- boss health / weak-point / stagger bar (stacked under the directive) ---- */
+    #boss-panel {
+      display: none;
+      width: 100%;
+      padding: 8px 14px 9px;
+      z-index: 12;
+    }
+    #boss-panel.show { display: block; animation: bossIn 0.22s ease both; }
+    @keyframes bossIn {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .boss-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .boss-name {
+      font-family: var(--font-display);
+      font-size: 0.78rem;
+      letter-spacing: 0.12em;
+      color: var(--red);
+      white-space: nowrap;
+    }
+    #boss-panel.staggered .boss-name { color: var(--yellow); }
+    .boss-phase {
+      margin-left: auto;
+      font-family: var(--font-mono);
+      font-size: 0.52rem;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .boss-hp-num {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 800;
+      color: var(--cream);
+      min-width: 36px;
+      text-align: right;
+    }
+    .boss-track {
+      position: relative;
+      height: 9px;
       margin-top: 7px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .boss-fill {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, #ff3d2e, #ff8f3f 62%, #ffd45a);
+      box-shadow: 0 0 12px rgba(255, 110, 50, 0.45);
+      transition: width 0.12s linear;
+    }
+    #boss-panel.staggered .boss-fill {
+      background: linear-gradient(90deg, #ff8f3f, #ffe14d);
+    }
+    .boss-sub {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+      margin-top: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.5rem;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .boss-parts { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .boss-parts .broken { color: var(--red); text-decoration: line-through; }
+    .boss-parts .ok { color: var(--cyan); }
+    .boss-stagger-label { white-space: nowrap; }
+    .boss-stagger-track {
+      height: 4px;
+      margin-top: 5px;
       background: rgba(255, 255, 255, 0.08);
       overflow: hidden;
     }
-    .chain-fill {
+    .boss-stagger-fill {
       width: 0%;
       height: 100%;
-      background: linear-gradient(90deg, var(--orange), var(--yellow));
+      background: linear-gradient(90deg, #5ff0e0, #b6fff5);
+      box-shadow: 0 0 10px rgba(95, 240, 224, 0.5);
+      transition: width 0.1s linear;
+    }
+    #boss-panel.staggered .boss-stagger-fill {
+      background: linear-gradient(90deg, #ffe14d, #fff6b0);
+      box-shadow: 0 0 12px rgba(255, 225, 77, 0.65);
+    }
+
+    /* ---- objective waypoint (projected target marker + off-screen arrow) ---- */
+    #objective-waypoint {
+      --ow-color: var(--cyan);
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      z-index: 13;
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.16s ease;
+      will-change: transform;
+    }
+    #objective-waypoint.show { opacity: 1; visibility: visible; }
+    #objective-waypoint.gate { --ow-color: var(--yellow); }
+    #objective-waypoint.hold { --ow-color: var(--orange); }
+    #objective-waypoint.outside { --ow-color: var(--red); }
+    #objective-waypoint .ow-ring {
+      position: absolute;
+      left: -25px;
+      top: -25px;
+      width: 50px;
+      height: 50px;
+      border: 1px solid var(--ow-color);
+      border-radius: 50%;
+      opacity: 0.6;
+      animation: owPulse 1.7s ease-out infinite;
+    }
+    #objective-waypoint .ow-pin {
+      position: absolute;
+      left: -10px;
+      top: -10px;
+      width: 20px;
+      height: 20px;
+      border: 2px solid var(--ow-color);
+      background: rgba(7, 10, 14, 0.62);
+      transform: rotate(45deg);
+      box-shadow: 0 0 12px var(--ow-color), inset 0 0 7px rgba(0, 0, 0, 0.45);
+    }
+    #objective-waypoint .ow-pin::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 6px;
+      height: 6px;
+      transform: translate(-50%, -50%);
+      background: var(--ow-color);
+      box-shadow: 0 0 8px var(--ow-color);
+    }
+    #objective-waypoint .ow-arrow {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      border-left: 7px solid transparent;
+      border-right: 7px solid transparent;
+      border-bottom: 13px solid var(--ow-color);
+      filter: drop-shadow(0 0 6px var(--ow-color));
+      transform-origin: 50% 50%;
+      display: none;
+    }
+    #objective-waypoint.edge .ow-arrow { display: block; }
+    #objective-waypoint.edge .ow-ring { opacity: 0.34; }
+    #objective-waypoint .ow-tag {
+      position: absolute;
+      left: 0;
+      top: 19px;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 9px 4px 9px;
+      background: rgba(8, 10, 14, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      border-left: 2px solid var(--ow-color);
+      -webkit-backdrop-filter: blur(7px);
+      backdrop-filter: blur(7px);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.38);
+      font-family: var(--font-mono);
+      font-size: 0.55rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      color: var(--cream);
+    }
+    #objective-waypoint .ow-tag b { color: var(--ow-color); font-weight: 800; }
+    #objective-waypoint .ow-tag span { color: var(--cream); font-weight: 700; }
+    #objective-waypoint.outside .ow-tag { border-left-color: var(--red); }
+    #objective-waypoint.inside .ow-ring { animation-duration: 1.1s; }
+    @keyframes owPulse {
+      0% { transform: scale(0.55); opacity: 0.78; }
+      75% { transform: scale(1.22); opacity: 0.08; }
+      100% { transform: scale(1.34); opacity: 0; }
     }
 
     .hud-bottom {
@@ -422,7 +1083,30 @@
       animation: regenPulse 0.9s ease-in-out infinite;
     }
     .hud-health.regen .health-fill { background: linear-gradient(90deg, #6fdc8c, #b9ef6b); }
+    .hud-health.shielded .health-tag { color: var(--cyan); }
+    .hud-health.shielded .health-fill { box-shadow: inset 0 0 0 2px rgba(53, 230, 255, 0.55); }
     @keyframes regenPulse { 50% { opacity: 0.45; } }
+    .powerup-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-top: 7px;
+      min-height: 0;
+    }
+    .pchip {
+      display: none;
+      font-family: var(--font-mono);
+      font-size: 0.47rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      padding: 3px 6px;
+      border: 1px solid currentColor;
+      background: rgba(0, 0, 0, 0.32);
+      white-space: nowrap;
+    }
+    .pchip.show { display: inline-block; }
+    .pchip.overdrive { color: #ff62d4; animation: regenPulse 0.7s ease-in-out infinite; }
+    .pchip.shield { color: #62e9ff; }
     .meter-head {
       display: flex;
       align-items: baseline;
@@ -466,6 +1150,85 @@
       80% { transform: translateX(-2px); }
       100% { transform: translateX(0); }
     }
+
+    /* compact jetpack fuel meter, bottom-centre */
+    .hud-jet {
+      position: absolute;
+      left: 50%;
+      bottom: 0;
+      transform: translateX(-50%);
+      width: clamp(138px, 13.5vw, 186px);
+      padding: 7px 12px 9px;
+    }
+    .hud-jet::before { background: var(--cyan); }
+    .hud-jet.active::before { background: var(--yellow); }
+    .jet-status {
+      font-family: var(--font-mono);
+      font-size: 0.46rem;
+      font-weight: 700;
+      letter-spacing: 0.09em;
+      color: var(--cyan);
+      white-space: nowrap;
+      margin-left: auto;
+    }
+    .jet-num {
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: 0.9rem;
+      line-height: 1;
+      min-width: 2.4ch;
+      text-align: right;
+      color: var(--cream);
+      transition: color 0.2s ease;
+    }
+    .jet-track {
+      position: relative;
+      height: 7px;
+      margin-top: 6px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .jet-fill {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, #24c8ff, #8df7ff 55%, #ffffff);
+      box-shadow: 0 0 12px rgba(90, 230, 255, 0.65);
+      transition: width 0.1s linear, background 0.22s ease, box-shadow 0.22s ease, opacity 0.22s ease;
+    }
+    .jet-track::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgba(0, 0, 0, 0.55) calc(25% - 1px) 25%);
+    }
+    .hud-jet.active {
+      border-color: rgba(255, 190, 90, 0.75);
+      box-shadow: 0 0 22px rgba(255, 140, 40, 0.4), inset 0 0 18px rgba(255, 140, 40, 0.16);
+    }
+    .hud-jet.active .jet-fill {
+      background: linear-gradient(90deg, #ff9a36, #ffe14d 55%, #ffffff);
+      box-shadow: 0 0 18px rgba(255, 170, 60, 0.95);
+    }
+    .hud-jet.active .jet-status { color: var(--yellow); animation: regenPulse 0.26s ease-in-out infinite; }
+    .hud-jet.active .jet-num { color: #fff3c4; }
+    .hud-jet.recharging .jet-fill {
+      background: linear-gradient(90deg, #9a621c, #ffb24a);
+      box-shadow: none;
+      opacity: 0.8;
+    }
+    .hud-jet.recharging .jet-status, .hud-jet.cooling .jet-status { color: #ffb24a; }
+    .hud-jet.empty .jet-fill {
+      background: rgba(255, 255, 255, 0.12);
+      box-shadow: none;
+      opacity: 0.7;
+    }
+    .hud-jet.empty .jet-status, .hud-jet.empty .jet-num { color: var(--red); }
+    .hud-jet.cooling .jet-fill {
+      background: linear-gradient(90deg, #b0521c, #ff8f3f);
+      box-shadow: none;
+      opacity: 0.85;
+    }
+    .hud-jet.cooling .jet-status { color: var(--orange-hot); }
 
     .hud-ammo {
       min-width: 318px;
@@ -547,6 +1310,13 @@
       font-weight: 800;
     }
     .wslot.active b { color: #4a1f08; }
+    .wslot.locked {
+      opacity: 0.42;
+      border-style: dashed;
+      border-color: rgba(255, 255, 255, 0.18);
+      color: var(--faint);
+    }
+    .wslot.locked b { color: var(--faint); }
     .ammo-foot {
       display: flex;
       align-items: center;
@@ -664,17 +1434,69 @@
     #toasts {
       position: absolute;
       right: var(--hud-x);
-      top: 23%;
+      top: calc(var(--hud-y) + 92px);
       display: flex;
       flex-direction: column;
       align-items: flex-end;
-      gap: 8px;
-      max-width: 360px;
+      gap: 7px;
+      max-width: 330px;
+      z-index: 14;
     }
+    .incoming-alert {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      max-width: 100%;
+      padding: 6px 11px;
+      background: linear-gradient(180deg, rgba(40, 10, 8, 0.9), rgba(16, 6, 5, 0.84));
+      border: 1px solid rgba(255, 61, 46, 0.55);
+      border-left: 3px solid var(--red);
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+      box-shadow: 0 0 18px rgba(255, 45, 30, 0.22);
+      font-family: var(--font-mono);
+      font-size: 0.55rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--cream);
+      animation: incomingIn 0.2s ease-out both;
+    }
+    .incoming-alert.show { display: inline-flex; }
+    .incoming-alert.pulse { animation: incomingBump 0.24s ease-out both; }
+    .incoming-alert .incoming-icon {
+      color: var(--red);
+      font-size: 0.74rem;
+      line-height: 1;
+      animation: incomingPulse 0.7s ease-in-out infinite;
+    }
+    .incoming-alert .incoming-title {
+      color: #ffb7a8;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+    }
+    .incoming-alert .incoming-count { color: var(--yellow); font-weight: 800; }
+    .incoming-alert .incoming-latest {
+      color: var(--muted);
+      letter-spacing: 0.07em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 196px;
+    }
+    @keyframes incomingIn {
+      from { opacity: 0; transform: translateX(16px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes incomingBump {
+      0% { transform: translateX(9px); filter: brightness(1.45); }
+      100% { transform: translateX(0); filter: brightness(1); }
+    }
+    @keyframes incomingPulse { 50% { opacity: 0.35; } }
     .toast {
       position: relative;
-      min-width: 232px;
-      padding: 9px 14px 9px 15px;
+      min-width: 214px;
+      max-width: 330px;
+      padding: 8px 13px 8px 14px;
       background: linear-gradient(180deg, rgba(15, 17, 23, 0.86), rgba(8, 9, 13, 0.76));
       border: 1px solid var(--line);
       border-left: 3px solid var(--orange);
@@ -682,20 +1504,20 @@
       backdrop-filter: blur(8px);
       animation: toastIn 0.24s cubic-bezier(0.2, 0.9, 0.25, 1) both;
     }
-    .toast.out { animation: toastOut 0.28s ease-in both; }
-    .toast-top { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; }
+    .toast.out { animation: toastOut 0.24s ease-in both; }
+    .toast-top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
     .toast-site {
       font-family: var(--font-body);
       font-weight: 800;
-      font-size: 0.74rem;
-      letter-spacing: 0.14em;
+      font-size: 0.7rem;
+      letter-spacing: 0.13em;
       color: var(--cream);
       text-transform: uppercase;
     }
     .toast-pts {
       font-family: var(--font-mono);
       font-weight: 800;
-      font-size: 1rem;
+      font-size: 0.94rem;
       letter-spacing: -0.01em;
       color: var(--orange-hot);
       white-space: nowrap;
@@ -703,8 +1525,8 @@
     .toast-sub {
       margin-top: 3px;
       font-family: var(--font-mono);
-      font-size: 0.55rem;
-      letter-spacing: 0.13em;
+      font-size: 0.53rem;
+      letter-spacing: 0.12em;
       color: var(--muted);
       text-transform: uppercase;
     }
@@ -718,10 +1540,10 @@
       to { opacity: 0; transform: translateX(22px); }
     }
 
-    #fallback-hint {
+    #fallback-hint, #controller-hint {
       position: absolute;
       left: 50%;
-      bottom: 16px;
+      bottom: calc(var(--hud-y) + 112px);
       transform: translateX(-50%);
       padding: 7px 13px;
       background: rgba(8, 9, 13, 0.84);
@@ -736,7 +1558,363 @@
       transition: opacity 0.2s ease;
       z-index: 14;
     }
-    #fallback-hint.show { opacity: 1; visibility: visible; }
+    #controller-hint {
+      border-color: rgba(255, 225, 77, 0.42);
+      color: var(--cream);
+    }
+    #fallback-hint.show, #controller-hint.show { opacity: 1; visibility: visible; }
+
+    /* ======================================================================
+       DEATH / KILL SCREEN (covers HUD, sits under pause / victory / defeat)
+       ====================================================================== */
+    #death-screen {
+      --death-ratio: 1;
+      position: absolute;
+      inset: 0;
+      z-index: 25;
+      pointer-events: none;
+      display: grid;
+      place-items: center;
+      padding: clamp(20px, 5vw, 56px);
+      overflow: hidden;
+      text-align: center;
+      opacity: 0;
+      visibility: hidden;
+      background:
+        radial-gradient(ellipse at 50% 42%, rgba(96, 8, 6, 0.34) 0%, rgba(38, 3, 4, 0.72) 44%, rgba(8, 1, 2, 0.93) 78%, rgba(2, 0, 1, 0.98) 100%),
+        linear-gradient(180deg, rgba(40, 4, 6, 0.55), rgba(4, 1, 2, 0.9));
+      -webkit-backdrop-filter: blur(2.5px) saturate(0.55) brightness(0.82);
+      backdrop-filter: blur(2.5px) saturate(0.55) brightness(0.82);
+      transition: opacity 0.42s ease, visibility 0s linear 0.42s;
+    }
+    #death-screen.show,
+    #death-screen.active {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 0.4s ease, visibility 0s linear 0s;
+    }
+    /* scanlines + edge burn */
+    #death-screen::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background:
+        repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.3) 0 1px, transparent 1px 3px),
+        radial-gradient(ellipse at center, transparent 36%, rgba(0, 0, 0, 0.58) 100%);
+      mix-blend-mode: multiply;
+      opacity: 0.72;
+    }
+    /* film grain */
+    #death-screen::after {
+      content: "";
+      position: absolute;
+      inset: -50%;
+      pointer-events: none;
+      opacity: 0.13;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+      background-size: 160px 160px;
+      mix-blend-mode: overlay;
+      animation: deathGrain 0.42s steps(4) infinite;
+    }
+    @keyframes deathGrain {
+      0% { transform: translate3d(0, 0, 0); }
+      25% { transform: translate3d(-2%, 1%, 0); }
+      50% { transform: translate3d(1%, -2%, 0); }
+      75% { transform: translate3d(-1%, -1%, 0); }
+      100% { transform: translate3d(2%, 2%, 0); }
+    }
+    #death-screen .death-flash {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(circle at 50% 46%, rgba(255, 70, 42, 0.55), rgba(170, 16, 8, 0.25) 40%, transparent 72%);
+    }
+    #death-screen.show .death-flash { animation: deathFlash 0.7s ease-out both; }
+    @keyframes deathFlash {
+      0% { opacity: 1; }
+      35% { opacity: 0.5; }
+      100% { opacity: 0; }
+    }
+    /* sweeping monitor scan + ECG trace + redeploy glow */
+    #death-screen .death-scan {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.65;
+      background: linear-gradient(180deg, transparent 0%, rgba(255, 95, 65, 0.05) 43%, rgba(255, 130, 90, 0.16) 50%, rgba(255, 95, 65, 0.05) 57%, transparent 100%);
+      background-size: 100% 260px;
+      background-repeat: no-repeat;
+      mix-blend-mode: screen;
+      animation: deathScan 5.2s linear infinite;
+    }
+    @keyframes deathScan {
+      0% { background-position: 0 -260px; }
+      100% { background-position: 0 112%; }
+    }
+    #death-screen.redeploying { box-shadow: inset 0 0 210px rgba(80, 225, 255, 0.24); }
+    #death-screen.redeploying .death-scan {
+      opacity: 1;
+      background: linear-gradient(180deg, transparent 0%, rgba(90, 230, 255, 0.1) 40%, rgba(190, 252, 255, 0.42) 50%, rgba(90, 230, 255, 0.1) 60%, transparent 100%);
+      background-size: 100% 300px;
+      animation: deathScan 0.72s linear infinite;
+    }
+    #death-screen.redeploying .death-ring-fill {
+      stroke: var(--cyan);
+      filter: drop-shadow(0 0 12px rgba(143, 231, 224, 0.9));
+    }
+    #death-screen.redeploying .death-bar-fill {
+      background: linear-gradient(90deg, #1fa9ff, #8fe7e0 65%, #ffffff);
+    }
+    #death-screen.redeploying .death-count-label,
+    #death-screen.redeploying .death-respawn-label { color: var(--cyan); }
+    #death-screen.redeploying .death-core {
+      animation: deathCoreIn 0.4s cubic-bezier(0.16, 0.9, 0.24, 1) 0.1s both, deathRedeploy 0.75s ease-in-out infinite;
+    }
+    @keyframes deathRedeploy {
+      0%, 100% { transform: translateY(0); filter: brightness(1); }
+      50% { transform: translateY(-4px); filter: brightness(1.16); }
+    }
+    .death-ecg {
+      width: min(520px, 84vw);
+      height: 34px;
+      margin-top: clamp(4px, 0.8vh, 10px);
+      opacity: 0.9;
+    }
+    .death-ecg svg { width: 100%; height: 100%; overflow: visible; }
+    .death-ecg-base { fill: none; stroke: rgba(255, 96, 68, 0.18); stroke-width: 1.2; }
+    .death-ecg-line {
+      fill: none;
+      stroke: #ff6b4a;
+      stroke-width: 2.1;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-dasharray: 96 640;
+      filter: drop-shadow(0 0 7px rgba(255, 70, 40, 0.85));
+      animation: ecgSweep 2.2s linear infinite;
+    }
+    #death-screen.failed .death-ecg-line { stroke: #ff3d2e; }
+    #death-screen.redeploying .death-ecg-line { stroke: var(--cyan); filter: drop-shadow(0 0 8px rgba(143, 231, 224, 0.85)); }
+    @keyframes ecgSweep {
+      from { stroke-dashoffset: 760; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    .death-core {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: min(560px, 100%);
+    }
+    #death-screen.show .death-core {
+      animation: deathCoreIn 0.4s cubic-bezier(0.16, 0.9, 0.24, 1) 0.1s both;
+    }
+    @keyframes deathCoreIn {
+      0% { opacity: 0; transform: scale(1.07) translateY(-10px); filter: blur(5px); }
+      60% { opacity: 1; filter: blur(0); }
+      100% { opacity: 1; transform: scale(1) translateY(0); filter: blur(0); }
+    }
+    .death-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: clamp(0.56rem, 0.8vw, 0.66rem);
+      font-weight: 800;
+      letter-spacing: 0.34em;
+      text-transform: uppercase;
+      color: #ff8c74;
+      text-shadow: 0 0 18px rgba(255, 60, 36, 0.55);
+    }
+    .death-kicker::before,
+    .death-kicker::after {
+      content: "";
+      width: clamp(22px, 5vw, 54px);
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(255, 90, 60, 0.7));
+    }
+    .death-kicker::after { background: linear-gradient(90deg, rgba(255, 90, 60, 0.7), transparent); }
+    .death-title {
+      margin: clamp(8px, 1.6vh, 16px) 0 0;
+      font-family: var(--font-display);
+      font-size: clamp(4rem, min(13vw, 17vh), 9.4rem);
+      font-weight: 900;
+      line-height: 0.82;
+      letter-spacing: -0.045em;
+      text-transform: uppercase;
+      color: #f7e8e2;
+      text-shadow:
+        0 0 46px rgba(255, 46, 26, 0.45),
+        0 6px 0 rgba(80, 6, 2, 0.55),
+        0 18px 60px rgba(0, 0, 0, 0.75);
+    }
+    #death-screen.show .death-title {
+      animation: deathTitleIn 0.42s cubic-bezier(0.16, 0.9, 0.24, 1) both;
+    }
+    @keyframes deathTitleIn {
+      0% { opacity: 0; transform: scale(1.18); }
+      55% { opacity: 1; }
+      100% { opacity: 1; transform: scale(1); }
+    }
+    #death-screen.failed .death-title {
+      color: #ffd9d1;
+      text-shadow:
+        0 0 52px rgba(255, 40, 24, 0.6),
+        0 6px 0 rgba(80, 6, 2, 0.6),
+        0 18px 60px rgba(0, 0, 0, 0.78);
+    }
+    .death-cause-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-top: clamp(8px, 1.4vh, 14px);
+    }
+    .death-cause {
+      font-family: var(--font-mono);
+      font-size: 0.62rem;
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      color: rgba(243, 236, 223, 0.62);
+      text-transform: uppercase;
+    }
+    .death-cause::before,
+    .death-cause::after {
+      content: "◆";
+      margin: 0 8px;
+      font-size: 0.44rem;
+      color: rgba(255, 90, 60, 0.75);
+      vertical-align: middle;
+    }
+    .death-timer {
+      position: relative;
+      width: clamp(132px, 15.5vh, 172px);
+      height: clamp(132px, 15.5vh, 172px);
+      margin-top: clamp(8px, 1.4vh, 16px);
+      display: grid;
+      place-items: center;
+    }
+    .death-ring {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+      overflow: visible;
+    }
+    .death-ring circle { fill: none; stroke-width: 5; }
+    .death-ring-bg { stroke: rgba(255, 255, 255, 0.1); }
+    .death-ring-fill {
+      stroke: var(--orange);
+      stroke-linecap: round;
+      stroke-dasharray: 326.73;
+      stroke-dashoffset: 0;
+      filter: drop-shadow(0 0 8px rgba(255, 70, 40, 0.75));
+      transition: stroke 0.2s ease;
+    }
+    #death-screen.failed .death-ring-fill { stroke: var(--red); }
+    .death-count-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+    }
+    .death-count-label {
+      font-family: var(--font-mono);
+      font-size: 0.48rem;
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      color: rgba(243, 236, 223, 0.55);
+      text-transform: uppercase;
+    }
+    .death-count {
+      display: inline-block;
+      min-width: 2.4ch;
+      text-align: center;
+      font-family: var(--font-display);
+      font-size: clamp(2.9rem, 6.4vh, 3.9rem);
+      line-height: 0.9;
+      letter-spacing: -0.02em;
+      color: #fff2ea;
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 0 26px rgba(255, 70, 40, 0.45);
+    }
+    .death-count.tick { animation: deathCountTick 0.26s ease-out; }
+    @keyframes deathCountTick {
+      0% { transform: scale(1.14); }
+      100% { transform: scale(1); }
+    }
+    #death-screen.urgent .death-count {
+      color: #ff6b52;
+      text-shadow: 0 0 30px rgba(255, 46, 26, 0.85);
+    }
+    #death-screen.urgent .death-count-label { color: #ff9c86; animation: deathLabelPulse 0.48s ease-in-out infinite; }
+    #death-screen.urgent .death-ring-fill { stroke: var(--red); }
+    #death-screen.urgent .death-timer { animation: deathUrgent 0.48s ease-in-out infinite; }
+    #death-screen.critical .death-timer { animation-duration: 0.3s; }
+    @keyframes deathUrgent {
+      0%, 100% { transform: scale(1); filter: brightness(1); }
+      50% { transform: scale(1.045); filter: brightness(1.22); }
+    }
+    @keyframes deathLabelPulse { 50% { opacity: 0.45; } }
+    .death-respawn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      margin-top: clamp(10px, 1.8vh, 18px);
+    }
+    .death-respawn-label {
+      font-family: var(--font-mono);
+      font-size: 0.62rem;
+      font-weight: 800;
+      letter-spacing: 0.26em;
+      text-transform: uppercase;
+      color: var(--orange-hot);
+    }
+    #death-screen.failed .death-respawn-label { color: var(--red); }
+    .death-checkpoint {
+      font-family: var(--font-display);
+      font-size: clamp(0.92rem, 1.7vw, 1.24rem);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--cream);
+      text-shadow: 0 2px 18px rgba(0, 0, 0, 0.7);
+    }
+    #death-screen.failed .death-checkpoint {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.2em;
+      color: rgba(243, 236, 223, 0.62);
+    }
+    .death-bar {
+      width: min(320px, 74vw);
+      height: 3px;
+      margin-top: clamp(12px, 2vh, 18px);
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+    }
+    .death-bar-fill {
+      width: 100%;
+      height: 100%;
+      transform-origin: left center;
+      transform: scaleX(var(--death-ratio, 1));
+      background: linear-gradient(90deg, #ff6b1f, #ffd45a);
+      box-shadow: 0 0 12px rgba(255, 130, 50, 0.6);
+    }
+    #death-screen.failed .death-bar-fill { background: linear-gradient(90deg, #b3231a, #ff3d2e); }
+    #death-screen.urgent .death-bar-fill { background: linear-gradient(90deg, #ff3d2e, #ff8f3f); }
+    .death-foot {
+      margin-top: clamp(12px, 2vh, 18px);
+      font-family: var(--font-mono);
+      font-size: 0.5rem;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: rgba(243, 236, 223, 0.42);
+    }
 
     /* ======================================================================
        OVERLAYS — shared
@@ -763,7 +1941,7 @@
       justify-content: center;
       padding: var(--edge);
       background:
-        radial-gradient(circle at 50% 38%, rgba(20, 23, 33, 0.52), rgba(5, 6, 9, 0.84) 72%);
+        radial-gradient(circle at 50% 38%, rgba(16, 24, 48, 0.55), rgba(3, 5, 12, 0.86) 72%);
       -webkit-backdrop-filter: blur(6px) saturate(0.9);
       backdrop-filter: blur(6px) saturate(0.9);
     }
@@ -776,13 +1954,16 @@
       align-items: center;
       padding: var(--edge);
       background:
-        linear-gradient(90deg, rgba(6, 8, 12, 0.95) 0%, rgba(6, 8, 12, 0.86) 27%, rgba(6, 8, 12, 0.56) 46%, rgba(6, 8, 12, 0.12) 70%, rgba(6, 8, 12, 0.06) 100%),
-        linear-gradient(0deg, rgba(6, 8, 12, 0.78) 0%, transparent 30%),
-        linear-gradient(180deg, rgba(6, 8, 12, 0.3) 0%, transparent 16%);
+        radial-gradient(ellipse at 76% 20%, rgba(84, 112, 220, 0.18), transparent 46%),
+        radial-gradient(ellipse at 18% 82%, rgba(255, 118, 52, 0.12), transparent 52%),
+        linear-gradient(90deg, rgba(4, 7, 18, 0.95) 0%, rgba(4, 7, 18, 0.86) 27%, rgba(4, 7, 18, 0.56) 46%, rgba(4, 7, 18, 0.12) 70%, rgba(4, 7, 18, 0.05) 100%),
+        linear-gradient(0deg, rgba(3, 6, 16, 0.82) 0%, transparent 30%),
+        linear-gradient(180deg, rgba(5, 9, 24, 0.36) 0%, transparent 18%);
     }
     .overlay-menu::before {
       content: "07";
-      position: absolute;
+      /* Fixed so the decorative slab never adds scroll overflow to the menu. */
+      position: fixed;
       right: -1.5vw;
       bottom: -6vw;
       z-index: 0;
@@ -790,7 +1971,7 @@
       font-size: clamp(14rem, 34vw, 35rem);
       line-height: 0.78;
       letter-spacing: -0.08em;
-      color: rgba(243, 236, 223, 0.04);
+      color: rgba(166, 194, 255, 0.05);
       pointer-events: none;
       user-select: none;
     }
@@ -915,6 +2096,153 @@
     }
     .best-value b { color: var(--yellow); font-weight: 700; }
 
+    /* ---- difficulty mode chip (HUD + result cards) ---- */
+    .mode-chip {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 7px;
+      border: 1px solid rgba(255, 143, 63, 0.45);
+      background: rgba(255, 107, 31, 0.1);
+      color: var(--orange-hot);
+      font-family: var(--font-mono);
+      font-size: 0.5rem;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      line-height: 1.5;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .mode-chip[data-mode="hard"] {
+      border-color: rgba(255, 225, 77, 0.5);
+      background: rgba(255, 225, 77, 0.1);
+      color: var(--yellow);
+    }
+
+    /* ---- difficulty selector (menu) ---- */
+    .difficulty-picker {
+      max-width: 630px;
+      margin-bottom: clamp(16px, 2.6vh, 30px);
+    }
+    .difficulty-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 14px;
+      margin-bottom: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.56rem;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+    }
+    .difficulty-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--orange-hot);
+    }
+    .difficulty-label::before {
+      content: "";
+      width: 22px;
+      height: 2px;
+      background: var(--orange);
+    }
+    .difficulty-hint {
+      font-weight: 600;
+      letter-spacing: 0.13em;
+      color: var(--faint);
+    }
+    .difficulty-seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border: 1px solid var(--line);
+      background: rgba(12, 14, 19, 0.66);
+      -webkit-backdrop-filter: blur(10px);
+      backdrop-filter: blur(10px);
+      clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+    }
+    .diff-opt {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+      padding: 10px 16px 11px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.18s ease, color 0.18s ease;
+    }
+    .diff-opt + .diff-opt { border-left: 1px solid var(--line); }
+    .diff-opt::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      background: transparent;
+      transition: background 0.18s ease;
+    }
+    .diff-opt:hover { background: rgba(255, 255, 255, 0.05); color: var(--cream); }
+    .diff-opt.active {
+      background: linear-gradient(180deg, rgba(255, 107, 31, 0.16), rgba(255, 107, 31, 0.04));
+      color: var(--cream);
+    }
+    .diff-opt.active::after { background: var(--orange); }
+    .diff-opt[data-difficulty="hard"].active {
+      background: linear-gradient(180deg, rgba(255, 225, 77, 0.14), rgba(255, 225, 77, 0.03));
+    }
+    .diff-opt[data-difficulty="hard"].active::after { background: var(--yellow); }
+    .diff-opt-name {
+      font-family: var(--font-display);
+      font-size: 0.92rem;
+      letter-spacing: 0.08em;
+      line-height: 1.1;
+      text-transform: uppercase;
+      color: inherit;
+    }
+    .diff-opt.active .diff-opt-name { color: var(--orange-hot); }
+    .diff-opt[data-difficulty="hard"].active .diff-opt-name { color: var(--yellow); }
+    .diff-opt-note {
+      font-family: var(--font-mono);
+      font-size: 0.5rem;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .difficulty-tagline {
+      margin: 8px 0 0;
+      font-family: var(--font-mono);
+      font-size: 0.56rem;
+      line-height: 1.55;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+
+    /* ---- gamepad menu focus ---- */
+    .pad-focus { outline: 2px solid var(--yellow); outline-offset: 4px; }
+    .btn.pad-focus {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--yellow), 0 0 30px rgba(255, 225, 77, 0.5);
+      filter: drop-shadow(0 0 8px rgba(255, 225, 77, 0.75));
+      transform: translateY(-2px);
+    }
+    .btn-primary.pad-focus { background: var(--yellow); color: #170c05; }
+    .difficulty-seg .diff-opt.pad-focus {
+      outline: 2px solid var(--yellow);
+      outline-offset: -3px;
+      box-shadow: inset 0 0 0 2px var(--yellow);
+      background: rgba(255, 225, 77, 0.12);
+      color: var(--cream);
+    }
+
     .menu-foot {
       display: flex;
       flex-wrap: wrap;
@@ -929,6 +2257,11 @@
       text-transform: uppercase;
     }
     .menu-foot .key-hint { color: var(--muted); }
+    .menu-foot .pad-hint {
+      flex-basis: 100%;
+      color: var(--yellow);
+      letter-spacing: 0.12em;
+    }
 
     .menu-side {
       justify-self: end;
@@ -937,12 +2270,12 @@
     }
     .spec-card {
       position: relative;
-      background: linear-gradient(165deg, rgba(21, 23, 31, 0.84), rgba(9, 10, 15, 0.72));
+      background: linear-gradient(165deg, rgba(14, 20, 38, 0.88), rgba(6, 9, 20, 0.78));
       border: 1px solid var(--line);
       -webkit-backdrop-filter: blur(16px) saturate(1.05);
       backdrop-filter: blur(16px) saturate(1.05);
       clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 18px 100%, 0 calc(100% - 18px));
-      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.42);
+      box-shadow: 0 28px 70px rgba(0, 0, 0, 0.5), 0 0 40px rgba(70, 104, 220, 0.08);
     }
     .hazard-bar {
       height: 6px;
@@ -1010,10 +2343,10 @@
       width: min(840px, 100%);
       margin: auto;
       padding: clamp(24px, 3.4vw, 46px);
-      background: linear-gradient(165deg, rgba(24, 26, 34, 0.94), rgba(10, 11, 15, 0.93));
-      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: linear-gradient(165deg, rgba(16, 22, 42, 0.94), rgba(6, 9, 20, 0.93));
+      border: 1px solid rgba(170, 194, 255, 0.18);
       clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px));
-      box-shadow: 0 34px 100px rgba(0, 0, 0, 0.6);
+      box-shadow: 0 34px 100px rgba(0, 0, 0, 0.65), 0 0 60px rgba(70, 104, 220, 0.08);
     }
     .overlay.active .card {
       animation: cardIn 0.32s cubic-bezier(0.2, 0.85, 0.25, 1) both;
@@ -1032,6 +2365,10 @@
       background: repeating-linear-gradient(-45deg, var(--orange) 0 9px, #15161b 9px 18px);
     }
     .card-kicker {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 10px;
       margin-bottom: 12px;
       font-family: var(--font-mono);
       font-size: 0.62rem;
@@ -1040,6 +2377,7 @@
       color: var(--orange-hot);
       text-transform: uppercase;
     }
+    .card-kicker .mode-chip { letter-spacing: 0.14em; }
     .card-title {
       margin: 0 0 12px;
       font-family: var(--font-display);
@@ -1195,6 +2533,116 @@
       letter-spacing: 0.13em;
     }
 
+    /* ---- victory debrief (cinematic win screen) ---- */
+    #overlay-victory {
+      background:
+        radial-gradient(ellipse at 50% 12%, rgba(255, 176, 64, 0.2), transparent 56%),
+        radial-gradient(ellipse at 76% 20%, rgba(84, 112, 220, 0.16), transparent 50%),
+        radial-gradient(circle at 50% 44%, rgba(26, 36, 64, 0.62), rgba(3, 5, 12, 0.9) 74%);
+    }
+    .victory-card {
+      width: min(880px, 100%);
+      border-color: rgba(255, 196, 96, 0.4);
+      box-shadow: 0 34px 100px rgba(0, 0, 0, 0.65), 0 0 90px rgba(255, 140, 40, 0.16);
+      overflow: hidden;
+    }
+    .victory-card::before {
+      width: 100%;
+      background: linear-gradient(90deg, var(--orange), var(--yellow) 45%, var(--cream) 70%, var(--orange));
+      opacity: 0.9;
+    }
+    .victory-card::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 46%;
+      pointer-events: none;
+      background: linear-gradient(105deg, transparent 10%, rgba(255, 232, 176, 0.16) 42%, rgba(255, 255, 255, 0.28) 50%, rgba(255, 232, 176, 0.16) 58%, transparent 90%);
+      transform: translateX(-140%) skewX(-12deg);
+      mix-blend-mode: screen;
+      opacity: 0;
+      z-index: 1;
+    }
+    #overlay-victory.active .victory-card::after {
+      animation: victoryShine 2.6s cubic-bezier(0.2, 0.7, 0.3, 1) 0.35s 1 both;
+    }
+    @keyframes victoryShine {
+      0% { transform: translateX(-140%) skewX(-12deg); opacity: 0; }
+      18% { opacity: 0.9; }
+      70% { opacity: 0.5; }
+      100% { transform: translateX(340%) skewX(-12deg); opacity: 0; }
+    }
+    .victory-card > * { position: relative; z-index: 2; }
+    .victory-card .card-kicker { color: var(--yellow); }
+    .victory-card .victory-title {
+      font-size: clamp(3rem, 7.2vw, 5.8rem);
+      letter-spacing: -0.05em;
+      color: var(--cream);
+      text-shadow: 0 0 60px rgba(255, 170, 60, 0.28), 0 12px 50px rgba(0, 0, 0, 0.55);
+    }
+    .victory-card .victory-title .accent { color: var(--yellow); }
+    .victory-tagline {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0 0 10px;
+      font-family: var(--font-mono);
+      font-size: 0.62rem;
+      font-weight: 800;
+      letter-spacing: 0.28em;
+      color: var(--orange-hot);
+      text-transform: uppercase;
+    }
+    .victory-tagline::before,
+    .victory-tagline::after {
+      content: "";
+      width: 26px;
+      height: 1px;
+      background: rgba(255, 170, 64, 0.6);
+    }
+    .victory-card .rank-badge {
+      border-color: rgba(255, 225, 77, 0.55);
+      background: radial-gradient(circle at 50% 42%, rgba(255, 200, 70, 0.22), rgba(255, 107, 31, 0.03) 72%);
+    }
+    #overlay-victory.active .rank-badge {
+      animation: rankPop 0.5s cubic-bezier(0.2, 0.9, 0.25, 1) 0.16s both;
+    }
+    @keyframes rankPop {
+      0% { opacity: 0; transform: scale(0.82) rotate(-3deg); }
+      100% { opacity: 1; transform: scale(1) rotate(0deg); }
+    }
+    .victory-card .result-stats { grid-template-columns: 1.35fr 0.9fr 0.95fr 1.05fr; }
+    .victory-card .result-stat { padding: 12px 16px 12px; }
+    .victory-card .result-stat:first-child { padding-left: 0; }
+    .victory-card .result-stat:nth-child(n + 5) { border-top: 1px solid var(--line-soft); }
+    .victory-card .result-stat:nth-child(5) { border-left: none; padding-left: 0; }
+    .victory-card .result-stat strong { margin-top: 5px; }
+    .victory-best {
+      display: block;
+      margin-top: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.48rem;
+      letter-spacing: 0.13em;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .victory-best b { color: var(--cream-dim); font-weight: 700; margin-left: 4px; }
+    .victory-best[hidden] { display: none; }
+    .victory-card .newbest { margin-top: 6px; }
+    #victory-difficulty {
+      margin-top: 6px;
+      padding: 3px 8px;
+      font-size: 0.56rem;
+      letter-spacing: 0.16em;
+    }
+    #victory-difficulty.empty {
+      border-color: var(--line);
+      background: transparent;
+      color: var(--muted);
+    }
+
     .defeat-card { width: min(720px, 100%); }
     .defeat-card::before {
       background: repeating-linear-gradient(-45deg, var(--red) 0 9px, #15161b 9px 18px);
@@ -1212,6 +2660,10 @@
       .spec-tip { font-size: 0.72rem; }
     }
 
+    @media (max-width: 860px) {
+      .hud-jet { display: none; }
+    }
+
     @media (max-width: 940px) {
       .overlay-menu { align-items: flex-start; }
       .menu-wrap { grid-template-columns: 1fr; gap: 24px; padding-top: 6px; }
@@ -1221,29 +2673,38 @@
       .hud-brand .brand-copy small { display: none; }
       .hud-top { grid-template-columns: 1fr 1fr; }
       .hud-brand { display: none; }
-      .hud-progress { grid-column: 1; grid-row: 1; justify-self: start; width: min(52vw, 380px); }
+      .hud-center { grid-column: 1; grid-row: 1; justify-self: start; width: min(54vw, 400px); }
       .hud-stats { grid-column: 2; grid-row: 1; }
     }
 
     @media (max-width: 760px) {
       .overlay-menu::before { display: none; }
       .hud-top { gap: 8px; }
-      .hud-progress { width: min(56vw, 340px); padding: 8px 11px 10px; }
+      .hud-center { width: min(58vw, 340px); gap: 7px; }
+      .directive { padding: 8px 11px 10px; }
+      .directive-action { font-size: 0.94rem; }
+      .directive-kicker { font-size: 0.5rem; letter-spacing: 0.18em; }
       .progress-count { display: none; }
       .hud-stats { min-width: 0; padding: 8px 11px 9px; }
       .hud-health { width: 46vw; }
       .hud-ammo { min-width: 0; padding: 9px 11px 10px; }
       .pip { width: 12px; height: 24px; }
       .brand-copy { display: none; }
-      #toasts { top: 21%; max-width: 74vw; }
+      #toasts { top: calc(var(--hud-y) + 84px); max-width: 74vw; }
       .toast { min-width: 190px; padding: 8px 11px; }
+      #boss-panel { padding: 7px 10px 8px; }
       .result-top { flex-direction: column; }
       .rank-badge { flex-direction: row; width: 100%; gap: 10px; padding: 8px 12px; }
       .rank-letter { margin: 0; font-size: 2.2rem; }
       .rank-badge .rank-label { text-align: left; }
       .result-stats { grid-template-columns: 1fr 1fr; }
-      .result-stat:nth-child(3) { border-left: none; padding-left: 0; }
+      .result-stat:nth-child(odd) { border-left: none; padding-left: 0; }
       .result-stat:nth-child(n + 3) { border-top: 1px solid var(--line-soft); }
+      .victory-card .result-stat:nth-child(n + 5) { border-top: 1px solid var(--line-soft); }
+      .victory-card .result-stat:nth-child(5) { border-left: none; padding-left: 0; }
+      .victory-card .card-title { font-size: clamp(2.4rem, 13vw, 4rem); }
+      .victory-card .result-top { flex-direction: column-reverse; }
+      .victory-card .rank-badge { align-self: flex-start; }
       .stat-row { grid-template-columns: 1fr; }
       .stat-cell { border-left: none; padding-left: 0 !important; border-top: 1px solid var(--line-soft); }
       .stat-cell:first-child { border-top: none; }
@@ -1255,10 +2716,54 @@
       .spec-card .controls { grid-template-columns: 1fr; }
       .menu-cta { align-items: flex-start; flex-direction: column; }
       .btn-hero { width: 100%; }
+      .difficulty-hint { display: none; }
+      .diff-opt { padding: 9px 12px 10px; }
+      .diff-opt-note { font-size: 0.46rem; letter-spacing: 0.1em; }
       .hud-ammo .ammo-foot span:last-child { display: none; }
       .hud-ammo::before, .hud-stats::before { display: none; }
       .card { padding: 22px 18px; }
       #fallback-hint { white-space: normal; text-align: center; width: 86vw; }
+    }
+
+    @media (max-height: 940px) and (min-width: 941px) {
+      .overlay-menu { padding-top: 20px; padding-bottom: 20px; }
+      .eyebrow { margin-bottom: 10px; font-size: 0.6rem; }
+      .title { font-size: clamp(3.2rem, min(8.2vw, 12.6vh), 7.6rem); margin-bottom: 12px; }
+      .lede { margin-bottom: 12px; font-size: 0.9rem; line-height: 1.46; }
+      .mission { margin-bottom: 12px; }
+      .mission-item { padding: 6px 0; gap: 4px 12px; }
+      .mission-num { font-size: 0.58rem; padding-top: 2px; }
+      .mission-copy strong { font-size: 0.68rem; letter-spacing: 0.14em; }
+      .mission-copy p { margin-top: 2px; font-size: 0.75rem; line-height: 1.38; }
+      .difficulty-picker { margin-bottom: 12px; }
+      .difficulty-head { margin-bottom: 5px; font-size: 0.52rem; }
+      .diff-opt { padding: 7px 14px 8px; gap: 2px; }
+      .diff-opt-name { font-size: 0.84rem; }
+      .diff-opt-note { font-size: 0.47rem; }
+      .difficulty-tagline { margin-top: 5px; font-size: 0.52rem; line-height: 1.4; }
+      .menu-cta { gap: 10px 18px; }
+      .btn-hero { padding: 0.78rem 1.4rem 0.72rem 1.25rem; min-width: min(300px, 100%); gap: 0.32rem; }
+      .btn-hero .btn-sub { font-size: 0.52rem; }
+      .best-run { gap: 3px; }
+      .menu-foot { margin-top: 10px; gap: 5px 18px; font-size: 0.5rem; }
+      .menu-side { max-width: 322px; }
+      .spec-body { padding: 13px 16px 13px; }
+      .spec-head { margin-bottom: 4px; }
+      .spec-head h2 { font-size: 0.9rem; }
+      .ctl { min-height: 28px; padding: 3px 0; }
+      .ctl > span { font-size: 0.6rem; }
+      .spec-tip { margin-top: 8px; padding: 7px 0 0 10px; font-size: 0.68rem; line-height: 1.4; }
+      kbd { height: 21px; min-width: 23px; font-size: 0.57rem; }
+    }
+
+    @media (max-height: 900px) and (min-width: 941px) {
+      .eyebrow { margin-bottom: 14px; }
+      .title { margin-bottom: 14px; }
+      .lede { margin-bottom: 16px; }
+      .mission { margin-bottom: 16px; }
+      .mission-item { padding: 7px 0; }
+      .difficulty-picker { margin-bottom: 16px; }
+      .menu-foot { margin-top: 16px; }
     }
 
     @media (max-height: 780px) and (min-width: 941px) {
@@ -1266,6 +2771,7 @@
       .mission-copy p { font-size: 0.77rem; }
       .lede { margin-bottom: 12px; }
       .mission { margin-bottom: 14px; }
+      .difficulty-picker { margin-bottom: 14px; }
       .menu-foot { margin-top: 14px; }
       .spec-tip { margin-top: 10px; padding-top: 8px; }
       .ctl { min-height: 30px; padding: 3px 0; }
@@ -1274,17 +2780,165 @@
 
     @media (prefers-reduced-motion: reduce) {
       .progress-fill::after { animation: none; }
-      .card, .toast, .btn, .overlay { animation: none !important; transition-duration: 0.01s !important; }
+      .directive[data-kind="outside"] .directive-action { animation: none; }
+      #death-screen::after,
+      #death-screen .death-flash,
+      #death-screen .death-core,
+      #death-screen .death-title,
+      #death-screen .death-timer,
+      #death-screen .death-count-label,
+      .victory-card::after,
+      .victory-card .rank-badge,
+      .incoming-alert .incoming-icon { animation: none !important; }
+      .card, .toast, .btn, .overlay, .incoming-alert { animation: none !important; transition-duration: 0.01s !important; }
+    }
+
+    /* ======================================================================
+       MOVEMENT DIAGNOSTICS OVERLAY (H in-game)
+       ====================================================================== */
+    .diag-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 180;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(3, 6, 14, 0.88);
+      backdrop-filter: blur(7px);
+    }
+    .diag-overlay.show { display: flex; }
+    .diag-card {
+      width: min(920px, 95vw);
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 18px 20px 16px;
+      background: linear-gradient(180deg, #0d1424, #080d18);
+      border: 1px solid rgba(110, 230, 255, 0.36);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 107, 31, 0.16) inset;
+      color: var(--cream);
+    }
+    .diag-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .diag-kicker {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.2em;
+      color: var(--cyan, #8fe7e0);
+      margin-bottom: 4px;
+    }
+    .diag-title {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 900;
+      letter-spacing: 0.02em;
+    }
+    .diag-summary {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      line-height: 1.5;
+      color: #b9cddd;
+      background: rgba(5, 9, 18, 0.8);
+      border-left: 2px solid var(--orange, #ff6b1f);
+      padding: 8px 10px;
+      overflow-wrap: anywhere;
+    }
+    #diag-text {
+      width: 100%;
+      flex: 1 1 auto;
+      height: 46vh;
+      min-height: 200px;
+      resize: none;
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      line-height: 1.45;
+      color: #cfe9f5;
+      background: #040810;
+      border: 1px solid rgba(110, 230, 255, 0.22);
+      outline: none;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      user-select: text;
+    }
+    .diag-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .diag-btn {
+      appearance: none;
+      border: 1px solid rgba(143, 231, 224, 0.3);
+      background: rgba(20, 32, 48, 0.78);
+      color: var(--cream);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      padding: 9px 13px;
+      cursor: pointer;
+    }
+    .diag-btn:hover { border-color: rgba(143, 231, 224, 0.75); }
+    .diag-btn.primary {
+      background: var(--orange, #ff6b1f);
+      border-color: var(--orange, #ff6b1f);
+      color: #0b0d12;
+    }
+    .diag-note {
+      margin-left: auto;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      letter-spacing: 0.06em;
+      color: #7f96a8;
+    }
+    @media (max-width: 720px) {
+      .diag-card { padding: 14px; }
+      .diag-note { margin-left: 0; flex-basis: 100%; }
+      #diag-text { height: 40vh; }
     }
   </style>
 </head>
 <body>
-  <div id="app" data-state="menu">
+  <div id="app" data-state="loading">
     <canvas id="game" aria-label="BREAKPOINT game viewport" tabindex="-1"></canvas>
+
+    <!-- boot / preload screen -->
+    <div id="loading-screen" role="status" aria-live="polite" aria-label="Loading BREAKPOINT">
+      <div class="load-wrap">
+        <div class="load-kicker">Night Extraction Protocol // Boot Sequence</div>
+        <div class="load-logo">BREAK<span>POINT</span><i>.</i></div>
+        <div class="load-sub">Preloading city grid · neon · combat systems</div>
+        <div class="load-bar-row">
+          <div class="load-track"><div id="loading-fill"></div></div>
+          <span id="loading-pct">0%</span>
+        </div>
+        <div class="load-status-row">
+          <span id="loading-status">INITIALIZING RENDER PIPELINE</span>
+          <span id="loading-detail">Establishing boot sequence…</span>
+        </div>
+        <div class="load-steps" aria-hidden="true">
+          <span class="load-step" data-step="0">01 Render</span>
+          <span class="load-step" data-step="1">02 Districts</span>
+          <span class="load-step" data-step="2">03 Neon/Shaders</span>
+          <span class="load-step" data-step="3">04 Combat</span>
+          <span class="load-step" data-step="4">05 Ready</span>
+        </div>
+      </div>
+    </div>
 
     <!-- immersive screen effects -->
     <div id="vignette"></div>
     <div id="damage-vignette"></div>
+    <div id="low-health-fx" aria-hidden="true">
+      <div class="low-warning"><strong>VITALS CRITICAL</strong><span>BREAK CONTACT TO REGENERATE</span></div>
+    </div>
     <div id="flash"></div>
 
     <!-- ====================================================================
@@ -1300,17 +2954,63 @@
           </div>
         </div>
 
-        <div class="hud-progress panel">
-          <div class="progress-top">
-            <span class="hud-label">Route to extraction</span>
-            <div class="progress-figure">
-              <span class="progress-pct" id="progress-pct">0%</span>
-              <span class="progress-count" id="progress-count">0m TO EXTRACTION</span>
+        <!-- single source of truth for "what do I do now" -->
+        <div class="hud-center">
+          <section class="panel directive" id="directive" data-kind="route" aria-live="polite" aria-label="Current objective">
+            <div class="directive-head">
+              <span class="directive-kicker" id="directive-kicker">EXTRACTION</span>
+              <span class="objective-step" id="objective-step" hidden>1/6</span>
             </div>
-          </div>
-          <div class="progress-track" role="progressbar" aria-label="Route progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
-            <div class="progress-fill" id="progress-fill"></div>
-          </div>
+            <div class="directive-action" id="directive-action">REACH THE EXTRACTION BEACON</div>
+            <div class="directive-sub" id="directive-sub" hidden>
+              <span class="objective-title" id="objective-title">SECURE HARBOR ROW</span>
+              <span class="objective-progress" id="objective-progress">SECTOR 0/1 · GATE AHEAD</span>
+            </div>
+            <div class="objective-checkpoint" id="objective-checkpoint" hidden>NO CHECKPOINT</div>
+            <div class="directive-progress">
+              <div class="directive-row" id="directive-route-row">
+                <div class="progress-top">
+                  <span class="progress-pct" id="progress-pct">0%</span>
+                  <span class="progress-count" id="progress-count">0m TO EXTRACTION</span>
+                </div>
+                <div class="progress-track" role="progressbar" aria-label="Route progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
+                  <div class="progress-fill" id="progress-fill"></div>
+                </div>
+              </div>
+              <div class="directive-row" id="directive-hold-row" hidden>
+                <div class="progress-top">
+                  <span class="hold-time">HOLD <b id="hold-time">00:00</b></span>
+                  <span class="hold-meta"><span id="hold-wave">WAVE 0/5</span> · <b id="hold-pct">0%</b></span>
+                </div>
+                <div class="hold-enemies-row" id="hold-enemies-row">
+                  <span class="hold-enemies-label">HOSTILES LEFT TO KILL</span>
+                  <b class="hold-enemies" id="hold-enemies">0</b>
+                  <span class="hold-enemies-state" id="hold-enemies-state">AREA CLEAR</span>
+                </div>
+                <div class="hold-track" role="progressbar" aria-label="Extraction uplink hold" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="hold-bar">
+                  <div class="hold-fill" id="hold-fill"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel" id="boss-panel" aria-live="polite" aria-label="Boss status">
+            <div class="boss-head">
+              <span class="boss-name" id="boss-name">BOSS</span>
+              <span class="boss-phase" id="boss-phase">PHASE 1/3</span>
+              <span class="boss-hp-num" id="boss-hp-num">100%</span>
+            </div>
+            <div class="boss-track" role="progressbar" aria-label="Boss health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="boss-bar">
+              <div class="boss-fill" id="boss-fill"></div>
+            </div>
+            <div class="boss-sub">
+              <span class="boss-parts" id="boss-parts">WEAK POINTS</span>
+              <span class="boss-stagger-label" id="boss-stagger-label">STAGGER 0%</span>
+            </div>
+            <div class="boss-stagger-track" role="progressbar" aria-label="Boss stagger" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="boss-stagger-bar">
+              <div class="boss-stagger-fill" id="boss-stagger-fill"></div>
+            </div>
+          </section>
         </div>
 
         <div class="hud-stats panel">
@@ -1319,14 +3019,21 @@
             <span class="stat-score" id="stat-score">0</span>
           </div>
           <div class="stat-sub">
+            <span class="mode-chip" id="hud-mode-chip" data-mode="easy">EASY</span>
+            <span class="chain-chip" id="chain-chip">CHAIN ×2</span>
             <span>TIME <b id="stat-time">00:00</b></span>
-            <span class="chain-chip" id="chain-chip">CHAIN ×1</span>
           </div>
-          <div class="chain-meter"><div class="chain-fill" id="chain-fill"></div></div>
         </div>
       </header>
 
-      <!-- crosshair -->
+      <!-- objective waypoint: projected target pin + edge arrow when off-screen -->
+      <div id="objective-waypoint" aria-hidden="true">
+        <div class="ow-ring"></div>
+        <div class="ow-arrow" id="ow-arrow"></div>
+        <div class="ow-pin"></div>
+        <div class="ow-tag"><b id="ow-label">CLEAR SECTOR</b><span id="ow-dist">0m</span></div>
+      </div>
+
       <div id="crosshair">
         <div class="ch-ring" id="ch-reload-ring"></div>
         <span class="ch-line ch-t"></span>
@@ -1338,8 +3045,15 @@
         <div class="ch-label">RELOADING</div>
       </div>
 
-      <!-- score / event toasts -->
-      <div id="toasts"></div>
+      <!-- score / event toasts + coalesced incoming-warning chip -->
+      <div id="toasts">
+        <div class="incoming-alert" id="incoming-alert" aria-live="off">
+          <span class="incoming-icon" aria-hidden="true">⚠</span>
+          <span class="incoming-title">INCOMING</span>
+          <span class="incoming-count" id="incoming-count"></span>
+          <span class="incoming-latest" id="incoming-latest"></span>
+        </div>
+      </div>
 
       <footer class="hud-bottom">
         <div class="hud-health panel" id="health-panel">
@@ -1350,6 +3064,21 @@
           </div>
           <div class="health-track" role="progressbar" aria-label="Health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="health-bar">
             <div class="health-fill" id="health-fill"></div>
+          </div>
+          <div class="powerup-row" id="powerup-row">
+            <span class="pchip overdrive" id="pu-overdrive"></span>
+            <span class="pchip shield" id="pu-shield"></span>
+          </div>
+        </div>
+
+        <div class="hud-jet panel" id="jetpack-panel" role="group" aria-label="Jetpack fuel">
+          <div class="meter-head">
+            <span class="hud-label">Jetpack</span>
+            <span class="jet-status" id="jetpack-status">READY</span>
+            <span class="jet-num" id="jetpack-num">100</span>
+          </div>
+          <div class="jet-track" role="progressbar" aria-label="Jetpack fuel" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="jetpack-bar">
+            <div class="jet-fill" id="jetpack-fill"></div>
           </div>
         </div>
 
@@ -1364,7 +3093,46 @@
         </div>
       </footer>
 
-      <div id="fallback-hint">MOUSE CAPTURE UNAVAILABLE · ARROWS LOOK · CLICK / F FIRES · 1-5 WEAPONS · ESC PAUSES</div>
+      <div id="fallback-hint">MOUSE CAPTURE UNAVAILABLE · ARROWS LOOK · CLICK / F FIRES · SPACE JUMP · SPACE AGAIN: JETPACK · C IN AIR: SLAM · 1-5 WEAPONS · ESC PAUSES</div>
+      <div id="controller-hint"></div>
+    </div>
+
+    <!-- ====================================================================
+         DEATH / KILL SCREEN (covers HUD, under pause/victory/defeat overlays)
+         ==================================================================== -->
+    <div id="death-screen" aria-hidden="true" role="alertdialog" aria-label="Killed in action">
+      <div class="death-flash" aria-hidden="true"></div>
+      <div class="death-scan" aria-hidden="true"></div>
+      <div class="death-core">
+        <div class="death-kicker" id="death-kicker">VITALS FLATLINE</div>
+        <h2 class="death-title" id="death-title">KILLED</h2>
+        <div class="death-cause-row">
+          <span class="death-cause" id="death-cause">HOSTILE FIRE</span>
+          <span class="mode-chip" id="death-mode" data-mode="hard" hidden>HARD MODE</span>
+        </div>
+        <div class="death-ecg" aria-hidden="true">
+          <svg viewBox="0 0 600 34" preserveAspectRatio="none">
+            <path class="death-ecg-base" d="M0 17 H96 L104 17 L110 9 L116 25 L122 3 L128 28 L134 17 H204 L212 17 L218 10 L224 24 L230 5 L236 27 L242 17 H314 L322 17 L328 9 L334 25 L340 3 L346 28 L352 17 H430 L438 17 L444 10 L450 24 L456 5 L462 27 L468 17 H600" />
+            <path class="death-ecg-line" d="M0 17 H96 L104 17 L110 9 L116 25 L122 3 L128 28 L134 17 H204 L212 17 L218 10 L224 24 L230 5 L236 27 L242 17 H314 L322 17 L328 9 L334 25 L340 3 L346 28 L352 17 H430 L438 17 L444 10 L450 24 L456 5 L462 27 L468 17 H600" />
+          </svg>
+        </div>
+        <div class="death-timer">
+          <svg class="death-ring" viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="death-ring-bg" cx="60" cy="60" r="52"></circle>
+            <circle class="death-ring-fill" id="death-ring-fill" cx="60" cy="60" r="52"></circle>
+          </svg>
+          <div class="death-count-wrap">
+            <span class="death-count-label" id="death-count-label">REDEPLOY IN</span>
+            <span class="death-count" id="death-count">3</span>
+          </div>
+        </div>
+        <div class="death-respawn">
+          <span class="death-respawn-label" id="death-respawn-label">RESPAWNING AT CHECKPOINT</span>
+          <span class="death-checkpoint" id="death-checkpoint">CHECKPOINT — LAST SAVED</span>
+        </div>
+        <div class="death-bar" aria-hidden="true"><div class="death-bar-fill" id="death-bar-fill"></div></div>
+        <div class="death-foot" id="death-foot">VITALS + AMMO RESTORED ON REDEPLOY</div>
+      </div>
     </div>
 
     <!-- ====================================================================
@@ -1373,32 +3141,50 @@
     <section class="overlay overlay-menu active" id="overlay-menu" aria-label="Start screen">
       <div class="menu-wrap">
         <div class="menu-copy">
-          <div class="eyebrow"><span>Extraction Protocol</span><span class="slash">//</span><span>Five Districts</span></div>
+          <div class="eyebrow"><span>Night Extraction Protocol</span><span class="slash">//</span><span>Five Districts</span></div>
           <h1 class="title"><span class="t-break">BREAK</span><span class="t-point">POINT</span><span class="t-dot">.</span></h1>
-          <p class="lede">Five districts of barricaded city. Five weapons. One extraction beacon in <strong>the Core.</strong> Blast your way north through the corridor, level whatever blocks the road — and survive the drones and walkers hunting you.</p>
+          <p class="lede">Five blockaded districts under a blackout sky. One extraction beacon glowing in <strong>the Core.</strong> You start with a single R-6 launcher against quarantine walls, ambushes and rogue machines. Recover weapons, grab powerups, blast through the night shift — and don't get flattened by your own demolition.</p>
 
           <div class="mission">
             <div class="mission-item">
               <span class="mission-num">01</span>
               <div class="mission-copy">
-                <strong>Fight to the Core</strong>
-                <p>Push through five streamed city districts. The extraction beacon is sealed inside a barricaded compound in the final district — blow the barricade or find another way in.</p>
+                <strong>Break the blockade</strong>
+                <p>Double-layer quarantine walls seal every district boundary, while staggered chicanes and fortified gates turn the streets into kill zones. Blow a lane, blast the gate — or carve a new door.</p>
               </div>
             </div>
             <div class="mission-item">
               <span class="mission-num">02</span>
               <div class="mission-copy">
-                <strong>Five ways in</strong>
-                <p>R-6 rockets, Nailer SMG, GL-4 cluster grenades, Wasp homing missiles and the ARC-7 laser. Ground walkers and air drones all fold differently.</p>
+                <strong>Build up your loadout</strong>
+                <p>Start with the R-6 only. Recover the Nailer, GL-4 cluster launcher, Wasp homing missiles and ARC-7 laser from weapon cases through the districts. Ground pickups restore health and ammo, or grant Overdrive and Aegis.</p>
               </div>
             </div>
             <div class="mission-item">
               <span class="mission-num">03</span>
               <div class="mission-copy">
-                <strong>Watch the signals</strong>
-                <p>Spawns are telegraphed by a light beam and a warning. Drones and assault walkers are weak alone, but their charges wreck the city and hurt you. Break contact and your health regenerates.</p>
+                <strong>Read the signals — and the sky</strong>
+                <p>Twenty-five hostile types: critter swarms, rammers, hornets, lancers, mortars, shield carriers, splitters, tether wraiths, mine layers, shield projectors, Condor carriers that strafe, drop troops and fly off, Goliath Titans and Behemoth siege walkers. Clear sectors to stop spawns, break contact to regenerate — and watch the falling masonry.</p>
               </div>
             </div>
+          </div>
+
+          <div class="difficulty-picker" id="difficulty-picker">
+            <div class="difficulty-head">
+              <span class="difficulty-label">Threat Level</span>
+              <span class="difficulty-hint">Enemy waves · damage · regen · drops · HARD checkpoints</span>
+            </div>
+            <div class="difficulty-seg" role="radiogroup" aria-label="Difficulty mode">
+              <button class="diff-opt active" id="btn-diff-easy" type="button" role="radio" aria-checked="true" data-difficulty="easy">
+                <span class="diff-opt-name">EASY</span>
+                <span class="diff-opt-note">Gentle waves · forgiving hits</span>
+              </button>
+              <button class="diff-opt" id="btn-diff-hard" type="button" role="radio" aria-checked="false" data-difficulty="hard">
+                <span class="diff-opt-name">HARD</span>
+                <span class="diff-opt-note">Tough waves · objectives · checkpoints</span>
+              </button>
+            </div>
+            <p class="difficulty-tagline" id="difficulty-tagline">Gentle waves, featherweight hits, stronger weapons, rapid regen and generous drops — recommended first run.</p>
           </div>
 
           <div class="menu-cta">
@@ -1413,8 +3199,9 @@
           </div>
 
           <div class="menu-foot">
-            <span class="key-hint">Mouse + keyboard recommended · headphones on</span>
+            <span class="key-hint">Mouse + keyboard recommended · Controller supported · Bluetooth or USB</span>
             <span>ESC pauses · M mutes</span>
+            <span class="pad-hint" id="pad-menu-hint" hidden>D-pad / Left Stick: Navigate · A: Select · Start: Begin</span>
           </div>
         </div>
 
@@ -1424,7 +3211,7 @@
             <div class="spec-body">
               <div class="spec-head">
                 <h2>Field Manual</h2>
-                <span class="spec-code">5 WEAPONS // MK.III</span>
+                <span class="spec-code">25 HOSTILES // 5 WEAPONS</span>
               </div>
               <div class="controls">
                 <div class="ctl"><div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div><span>Move</span></div>
@@ -1432,13 +3219,14 @@
                 <div class="ctl"><div class="keys"><kbd>LMB</kbd></div><span>Fire weapon</span></div>
                 <div class="ctl"><div class="keys"><kbd>RMB</kbd></div><span>Zoom sight</span></div>
                 <div class="ctl"><div class="keys"><kbd>R</kbd></div><span>Reload</span></div>
-                <div class="ctl"><div class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd><kbd>WHEEL</kbd></div><span>Weapon</span></div>
+                <div class="ctl"><div class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd><kbd>WHEEL</kbd></div><span>Weapons*</span></div>
                 <div class="ctl"><div class="keys"><kbd>SHIFT</kbd></div><span>Sprint</span></div>
-                <div class="ctl"><div class="keys"><kbd>SPACE</kbd></div><span>Jump</span></div>
+                <div class="ctl"><div class="keys"><kbd>SPACE</kbd></div><span>Jump · press again in air = jetpack</span></div>
+                <div class="ctl"><div class="keys"><kbd>C</kbd></div><span>Ground slam (in air) · rocket-jump with R-6</span></div>
                 <div class="ctl"><div class="keys"><kbd>M</kbd></div><span>Mute audio</span></div>
                 <div class="ctl"><div class="keys"><kbd>ESC</kbd></div><span>Pause</span></div>
               </div>
-              <div class="spec-tip"><strong>Field tip:</strong> the beacon beam marks extraction. Wasp missiles lock the nearest target in your cone, the ARC-7 melts walkers, and GL-4 cluster grenades level barricades. Blow a tower's base or a bridge pier and gravity does the rest.</div>
+              <div class="spec-tip"><strong>Field tip:</strong> *Weapons unlock as you find their cases. Two rockets or one cluster grenade open a quarantine wall. Wasp missiles home on the nearest target in your cone; Overdrive multiplies damage; Aegis absorbs hits. Tap SPACE, then press SPACE again in mid-air to fire a short jetpack super jump — it recharges slowly. Press C in mid-air for a ground slam; rocket-jump off your own R-6 blast. Blue rooftop caches resupply and boost score; marked hazards (gasometers, transformers, cranes, water towers, fuel depots) kill anything nearby. Falling blocks crush enemies and you alike — keep clear of a collapse.</div>
             </div>
           </div>
         </aside>
@@ -1450,9 +3238,9 @@
          ==================================================================== -->
     <section class="overlay overlay-dim" id="overlay-pause" aria-label="Paused">
       <div class="card pause-card">
-        <div class="card-kicker">RUN SUSPENDED // TAKE FIVE</div>
+        <div class="card-kicker">RUN SUSPENDED // TAKE FIVE <span class="mode-chip" id="pause-mode">EASY MODE</span></div>
         <h2 class="card-title">PAUSED<span class="accent">.</span></h2>
-        <p class="card-sub">Mouse released. The yard isn't going anywhere — and it definitely isn't getting any sturdier.</p>
+        <p class="card-sub">Mouse released. The yard isn't going anywhere — and it definitely isn't getting any sturdier. Jetpack fuel holds while paused.</p>
         <div class="stat-row">
           <div class="stat-cell"><small>Score</small><strong id="pause-score">0</strong></div>
           <div class="stat-cell"><small>Time</small><strong id="pause-time">00:00</strong></div>
@@ -1463,7 +3251,7 @@
           <button class="btn btn-ghost" id="btn-restart-pause" type="button">RESTART RUN</button>
           <button class="btn-link" id="btn-title-pause" type="button">Title screen</button>
         </div>
-        <div class="card-foot">Click RESUME to re-capture your mouse</div>
+        <div class="card-foot">Click RESUME to re-capture your mouse · Movement bug? Press H in-game to capture a report</div>
       </div>
     </section>
 
@@ -1474,8 +3262,9 @@
       <div class="card victory-card">
         <div class="result-top">
           <div>
-            <div class="card-kicker">THE CORE // EXTRACTION COMPLETE</div>
-            <h2 class="card-title">BEACON <span class="accent">REACHED.</span></h2>
+            <div class="card-kicker">THE CORE // EXTRACTION COMPLETE <span class="mode-chip" id="victory-mode">EASY MODE</span></div>
+            <h2 class="card-title victory-title">VICTORY<span class="accent">.</span></h2>
+            <p class="victory-tagline">ALL FIVE DISTRICTS CLEARED</p>
             <p class="card-sub" id="victory-sub">Extraction secured. The district behind you will need a new skyline.</p>
           </div>
           <div class="rank-badge" id="rank-badge">
@@ -1484,15 +3273,21 @@
             <span class="rank-label" id="victory-rank-label">Clean Demolition</span>
           </div>
         </div>
-        <div class="result-stats">
+        <div class="result-stats victory-stats">
           <div class="result-stat score">
-            <small>Final Score</small>
+            <small>Score</small>
             <strong id="victory-score">0</strong>
+            <span class="victory-best" id="victory-best" hidden>PERSONAL BEST <b>0 PTS</b></span>
             <span class="newbest" id="victory-newbest" hidden>NEW PERSONAL BEST</span>
           </div>
           <div class="result-stat"><small>Time</small><strong id="victory-time">00:00</strong></div>
-          <div class="result-stat"><small>Best Chain</small><strong id="victory-chain">×1</strong></div>
+          <div class="result-stat"><small>Enemies Killed</small><strong id="victory-kills">—</strong></div>
           <div class="result-stat"><small>Blocks Destroyed</small><strong id="victory-blocks">0</strong></div>
+          <div class="result-stat"><small>Max Chain</small><strong id="victory-chain">×1</strong></div>
+          <div class="result-stat"><small>Checkpoint Retries</small><strong id="victory-retries">—</strong></div>
+          <div class="result-stat"><small>Bosses Downed</small><strong id="victory-bosses">—</strong></div>
+          <div class="result-stat"><small>Difficulty</small><span class="mode-chip" id="victory-difficulty" data-mode="easy">EASY</span></div>
+          <div class="result-stat" id="victory-accuracy-cell" hidden><small>Accuracy</small><strong id="victory-accuracy">—</strong></div>
         </div>
         <div class="card-actions">
           <button class="btn btn-primary" id="btn-restart-win" type="button">RUN IT AGAIN <span>→</span></button>
@@ -1507,7 +3302,7 @@
          ==================================================================== -->
     <section class="overlay overlay-dim" id="overlay-defeat" aria-label="Run failed">
       <div class="card defeat-card">
-        <div class="card-kicker">CRITICAL FAILURE // FLATLINED</div>
+        <div class="card-kicker">CRITICAL FAILURE // FLATLINED <span class="mode-chip" id="defeat-mode">EASY MODE</span></div>
         <h2 class="card-title">YOU WENT <span class="accent">BOOM.</span></h2>
         <p class="card-sub">Between your rockets, cluster grenades, drone fire and walker shells, the Core is a dangerous place. Break contact next time — your health regenerates when you do.</p>
         <div class="result-stats">
@@ -1525,6 +3320,27 @@
     </section>
   </div>
 
+
+  <!-- movement diagnostics report (captured with H in-game) -->
+  <div id="diag-overlay" class="diag-overlay" aria-hidden="true">
+    <div class="diag-card" role="dialog" aria-modal="true" aria-labelledby="diag-title">
+      <div class="diag-head">
+        <div>
+          <div class="diag-kicker">BREAKPOINT // MOVEMENT DIAGNOSTICS</div>
+          <h2 class="diag-title" id="diag-title">Movement report</h2>
+        </div>
+        <button class="diag-btn" id="btn-diag-close" type="button">CLOSE (ESC)</button>
+      </div>
+      <div class="diag-summary" id="diag-summary">No report captured yet.</div>
+      <textarea id="diag-text" readonly spellcheck="false" aria-label="Movement report JSON"></textarea>
+      <div class="diag-actions">
+        <button class="diag-btn primary" id="btn-diag-copy" type="button">COPY REPORT</button>
+        <button class="diag-btn" id="btn-diag-download" type="button">DOWNLOAD JSON</button>
+        <button class="diag-btn" id="btn-diag-fresh" type="button">FRESH SNAPSHOT</button>
+        <span class="diag-note">Press H while playing after a movement bug. The simulation pauses while this panel is open.</span>
+      </div>
+    </div>
+  </div>
   <noscript>
     <div style="position:fixed;inset:0;display:grid;place-items:center;background:#07080b;color:#f3ecdf;font-family:sans-serif;padding:24px;text-align:center;z-index:99">
       BREAKPOINT needs JavaScript enabled to run.
