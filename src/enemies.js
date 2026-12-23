@@ -3759,6 +3759,34 @@ export class EnemySystem {
     return ENEMIES.areaKillsToClear ?? 8;
   }
 
+  /** True while a district still has at least one uncleared sector. */
+  _districtHasUncleared(chunk) {
+    for (const a of this.areas) {
+      if (a.chunk === chunk && !a.cleared) return true;
+    }
+    return false;
+  }
+
+  /**
+   * HARD ambient spawn district restriction:
+   * - number: ambient reinforcements must stay in the current objective
+   *   district (the update loop further narrows them to the marked sector);
+   * - null: no ambient reinforcements (hold/finale/after all objectives);
+   * - undefined: unrestricted (EASY / non-objective modes).
+   */
+  _ambientHardDistrict() {
+    const game = this.game;
+    if (!game || game.difficulty !== 'hard') return undefined;
+    if (typeof game._hardObjectivesEnabled === 'function' && !game._hardObjectivesEnabled()) return undefined;
+    const objectives = game.hardObjectives;
+    const idx = game.hardObjectiveIndex;
+    if (!Array.isArray(objectives) || !objectives.length || idx >= objectives.length) return null;
+    if (game.hold && game.hold.active) return null;
+    if (idx >= 5) return null;
+    const objective = objectives[idx];
+    return objective && Number.isFinite(objective.district) ? objective.district : undefined;
+  }
+
   _buildAreas() {
     const quota = this._areaQuota();
     const areas = [];
@@ -4028,6 +4056,11 @@ export class EnemySystem {
       z = clamp(z, zLo, zHi);
       if (!world.isLoadedAt(x, z)) return;
       if (!ignoreCleared && this.isAreaClearedZ(z)) return;
+      if (Number.isFinite(options.hardDistrict)) {
+        const area = this.areaAtZ(z);
+        if (!area || area.chunk !== options.hardDistrict) return;
+        if (Number.isFinite(options.hardAreaId) && area.id !== options.hardAreaId) return;
+      }
       if (Math.hypot(x - target.x, z - target.z) < (hold ? holdMinTarget : targetMinDist)) return;
       const gy = world.groundHeightAt(x, z);
       let fy;
@@ -4266,7 +4299,7 @@ export class EnemySystem {
     return min + Math.floor(this.rand() * (capMax - min + 1));
   }
 
-  _pickCritterPackPositions(base, count) {
+  _pickCritterPackPositions(base, count, hardDistrict = undefined, hardAreaId = undefined) {
     const spec = ENEMIES.types.critter;
     const player = this.player;
     const world = this.world;
@@ -4289,6 +4322,11 @@ export class EnemySystem {
         const x = clamp(base.x + Math.cos(ang) * rad, -56, 56);
         const z = clamp(base.z + Math.sin(ang) * rad, zLo, zHi);
         if (this.isAreaClearedZ(z)) continue;
+        if (Number.isFinite(hardDistrict)) {
+          const area = this.areaAtZ(z);
+          if (!area || area.chunk !== hardDistrict) continue;
+          if (Number.isFinite(hardAreaId) && area.id !== hardAreaId) continue;
+        }
         if (Math.hypot(x - player.pos.x, z - player.pos.z) < SPAWN_RELAXED_MIN_DIST) continue;
         if (Math.hypot(x - world.target.x, z - world.target.z) < 12) continue;
         if (!world.isLoadedAt(x, z)) continue;
@@ -4330,10 +4368,10 @@ export class EnemySystem {
     return positions;
   }
 
-  _queueCritterPack(basePos, delay, count = null) {
+  _queueCritterPack(basePos, delay, count = null, hardDistrict = undefined, hardAreaId = undefined) {
     const want = count ?? this._rollCritterPackSize();
     if (want <= 0) return 0;
-    const positions = this._pickCritterPackPositions(basePos, want);
+    const positions = this._pickCritterPackPositions(basePos, want, hardDistrict, hardAreaId);
     if (!positions.length) return 0;
     if (this.audio.critterChitter) this.audio.critterChitter(0.9 + this.rand() * 0.25);
     for (let i = 0; i < positions.length; i++) {
@@ -4353,7 +4391,7 @@ export class EnemySystem {
     return min + Math.floor(this.rand() * (max - min + 1));
   }
 
-  _pickGnatPackPositions(base, count) {
+  _pickGnatPackPositions(base, count, hardDistrict = undefined, hardAreaId = undefined) {
     const spec = ENEMIES.types.gnat;
     const player = this.player;
     const world = this.world;
@@ -4377,6 +4415,11 @@ export class EnemySystem {
         const x = clamp(base.x + Math.cos(ang) * rad, -56, 56);
         const z = clamp(base.z + Math.sin(ang) * rad, zLo, zHi);
         if (this.isAreaClearedZ(z)) continue;
+        if (Number.isFinite(hardDistrict)) {
+          const area = this.areaAtZ(z);
+          if (!area || area.chunk !== hardDistrict) continue;
+          if (Number.isFinite(hardAreaId) && area.id !== hardAreaId) continue;
+        }
         if (Math.hypot(x - player.pos.x, z - player.pos.z) < SPAWN_RELAXED_MIN_DIST) continue;
         if (Math.hypot(x - world.target.x, z - world.target.z) < 12) continue;
         if (!world.isLoadedAt(x, z)) continue;
@@ -4423,12 +4466,12 @@ export class EnemySystem {
    * directly to deploy a pack, while _queueSpawn('gnat', pos, delay) remains a
    * single-gnat spawn.
    */
-  _queueGnatPack(basePos, delay, count = null) {
+  _queueGnatPack(basePos, delay, count = null, hardDistrict = undefined, hardAreaId = undefined) {
     const room = ENEMIES.maxAlive - (this.count + this.pending.length);
     if (room <= 0) return 0;
     const want = Math.min(count ?? this._rollGnatPackSize(), room);
     if (want <= 0) return 0;
-    const positions = this._pickGnatPackPositions(basePos, want);
+    const positions = this._pickGnatPackPositions(basePos, want, hardDistrict, hardAreaId);
     if (!positions.length) return 0;
     if (this.audio.critterChitter) this.audio.critterChitter(1.25 + this.rand() * 0.25);
     for (let i = 0; i < positions.length; i++) {
@@ -7110,27 +7153,38 @@ export class EnemySystem {
       if (p.timer <= 0) this._removePending(i, true);
     }
 
-    if (playing && game.state === 'playing' && this.clearedCount < this.totalAreas) {
+    // HARD objectives restrict ambient reinforcements to the current district's
+    // uncleared sectors so sector clearing is finite and readable.
+    const hardDistrict = this._ambientHardDistrict();
+    let hardAreaId = undefined;
+    if (Number.isFinite(hardDistrict)) {
+      const targetArea = typeof game._nearestUnclearedSector === 'function' ? game._nearestUnclearedSector(hardDistrict) : null;
+      if (targetArea) hardAreaId = targetArea.id;
+    }
+    const hardAmbientBlocked = hardDistrict === null
+      || (Number.isFinite(hardDistrict) && (!this._districtHasUncleared(hardDistrict) || !Number.isFinite(hardAreaId)));
+    if (playing && game.state === 'playing' && this.clearedCount < this.totalAreas && !hardAmbientBlocked) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
+        const spawnOpts = Number.isFinite(hardDistrict) ? { hardDistrict, hardAreaId } : null;
         const paceRamp = this._routeRamp();
         const cap = this._effectiveMaxAlive(paceRamp);
         const pendingCap = 4 + Math.floor(paceRamp * 4);
         const room = Math.min(cap - (this.count + this.pending.length), pendingCap - this.pending.length);
         if (room > 0) {
           const typeId = this._pickType();
-          const pos = this._pickSpawn(typeId);
+          const pos = this._pickSpawn(typeId, 1, spawnOpts);
           if (pos) {
             if (typeId === 'critter') {
-              const queued = this._queueCritterPack(pos, ENEMIES.telegraphTime, Math.min(this._rollCritterPackSize(paceRamp), room));
+              const queued = this._queueCritterPack(pos, ENEMIES.telegraphTime, Math.min(this._rollCritterPackSize(paceRamp), room), hardDistrict, hardAreaId);
               if (queued > 0) this.spawnCounter++;
             } else if (typeId === 'gnat') {
-              const queued = this._queueGnatPack(pos, ENEMIES.telegraphTime, Math.min(this._rollGnatPackSize(paceRamp), room));
+              const queued = this._queueGnatPack(pos, ENEMIES.telegraphTime, Math.min(this._rollGnatPackSize(paceRamp), room), hardDistrict, hardAreaId);
               if (queued > 0) this.spawnCounter++;
             } else if (typeId === 'hornet' && room >= 2 && this.rand() < 0.35) {
               // hornets sometimes launch as a staggered pair
               this._queueSpawn('hornet', pos, ENEMIES.telegraphTime);
-              const pos2 = this._pickSpawn('hornet');
+              const pos2 = this._pickSpawn('hornet', 1, spawnOpts);
               if (pos2) {
                 this._queueSpawn('hornet', pos2, ENEMIES.telegraphTime + this._rr(0.18, 0.34), { suppressWarning: true });
               }

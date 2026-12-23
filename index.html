@@ -805,6 +805,72 @@
     #directive[data-kind="outside"] .hold-enemies-row { border-top-color: rgba(255, 61, 46, 0.25); }
     @keyframes holdBlink { 50% { opacity: 0.4; } }
 
+    /* HARD sector kill-progress row (inside directive while clearing sectors) */
+    .sector-row {
+      margin-top: 7px;
+      padding-top: 6px;
+      border-top: 1px solid var(--line-soft);
+      font-family: var(--font-mono);
+      font-size: 0.5rem;
+      font-weight: 700;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .sector-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .sector-title {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+      white-space: nowrap;
+    }
+    .sector-name { color: var(--cream); font-weight: 800; letter-spacing: 0.12em; }
+    .sector-state { color: var(--yellow); font-weight: 800; font-size: 0.46rem; white-space: nowrap; }
+    .sector-row.inside .sector-state { color: var(--cyan); }
+    .sector-count { white-space: nowrap; color: var(--muted); }
+    .sector-count b {
+      margin-right: 2px;
+      font-family: var(--font-display);
+      font-size: 1.06rem;
+      line-height: 0.9;
+      letter-spacing: 0;
+      color: var(--yellow);
+      text-shadow: 0 0 12px rgba(255, 225, 77, 0.42);
+    }
+    .sector-count .sep { opacity: 0.5; }
+    .sector-track {
+      position: relative;
+      height: 6px;
+      margin-top: 6px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .sector-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #1fa9ff, #8fe7e0);
+      box-shadow: 0 0 12px rgba(143, 231, 224, 0.45);
+      transition: width 0.14s linear;
+    }
+    .sector-row.clear .sector-fill { background: var(--green); box-shadow: 0 0 12px rgba(185, 239, 107, 0.4); }
+    .sector-row.clear .sector-count b { color: var(--green); text-shadow: 0 0 12px rgba(185, 239, 107, 0.35); }
+    .sector-hint {
+      margin-top: 5px;
+      font-size: 0.44rem;
+      letter-spacing: 0.085em;
+      color: var(--cream-dim);
+      opacity: 0.9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     .hud-stats {
       justify-self: end;
       min-width: 196px;
@@ -3007,6 +3073,19 @@
             </div>
             <div class="objective-checkpoint" id="objective-checkpoint" hidden>NO CHECKPOINT</div>
             <div class="directive-progress">
+              <div class="directive-row sector-row" id="directive-sector-row" hidden>
+                <div class="sector-top">
+                  <span class="sector-title">
+                    <b class="sector-name" id="sector-name">NORTH SECTOR</b>
+                    <span class="sector-state" id="sector-state">ENTER SECTOR</span>
+                  </span>
+                  <span class="sector-count"><b id="sector-kills">0</b><span class="sep"> / </span><span id="sector-quota">11</span> KILLS</span>
+                </div>
+                <div class="sector-track" id="sector-bar" role="progressbar" aria-label="Sector kills to clear" aria-valuemin="0" aria-valuemax="11" aria-valuenow="0">
+                  <div class="sector-fill" id="sector-fill"></div>
+                </div>
+                <div class="sector-hint" id="sector-hint">KILL HOSTILES INSIDE THIS SECTOR TO CLEAR IT</div>
+              </div>
               <div class="directive-row" id="directive-route-row">
                 <div class="progress-top">
                   <span class="progress-pct" id="progress-pct">0%</span>

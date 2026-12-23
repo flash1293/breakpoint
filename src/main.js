@@ -893,6 +893,7 @@ class Game {
     this.world.updateShadowFocus(PLAYER.spawn.x, PLAYER.spawn.z);
     if (this._hardGates) for (const gate of this._hardGates) gate.group.visible = false;
     if (this.launcher && this.launcher.setVisible) this.launcher.setVisible(true);
+    this._sectorBriefed = false;
     this._resetMoveTrace();
     this._diagEvents.length = 0;
     this._lastMoveDiag = null;
@@ -991,6 +992,15 @@ class Game {
     if (this.audio.setCombatHeat) this.audio.setCombatHeat(this.musicHeat);
     if (this.audio.startMusic) this.audio.startMusic();
     this.player.syncCamera();
+    if (this._hardObjectivesEnabled() && !this._sectorBriefed) {
+      this._sectorBriefed = true;
+      const quota = this.enemies && typeof this.enemies._areaQuota === 'function' ? this.enemies._areaQuota() : 11;
+      this.hud.toast({
+        site: 'SECTOR CLEARING ACTIVE',
+        sub: [{ text: `KILL ${quota} HOSTILES IN A SECTOR TO CLEAR IT · CLEAR ALL 3 SECTORS TO UNLOCK THE GATE`, hot: true }],
+        points: null,
+      });
+    }
     this.hud.update(this);
   }
 
@@ -2504,6 +2514,28 @@ class Game {
     const cleared = Math.min(HARD_SECTION_SECTORS_REQUIRED, this._districtClearedCount(objective.district));
     const reached = !!this.hardCheckpointsReached[objective.checkpointIndex];
     const cpDef = HARD_CHECKPOINTS[objective.checkpointIndex];
+    const targetArea = this._nearestUnclearedSector(objective.district);
+    let sector = null;
+    if (targetArea) {
+      const current = this.enemies && this.player && typeof this.enemies.areaAtZ === 'function'
+        ? this.enemies.areaAtZ(this.player.pos.z)
+        : null;
+      const cur = current && current.chunk === objective.district ? current : null;
+      sector = {
+        key: targetArea.key,
+        side: this._sectorSideName(targetArea.key),
+        name: `${this._sectorSideName(targetArea.key)} SECTOR`,
+        kills: targetArea.kills,
+        quota: targetArea.quota,
+        remaining: Math.max(0, targetArea.quota - targetArea.kills),
+        inside: !!(cur && cur.id === targetArea.id),
+        currentKey: cur ? cur.key : null,
+        currentSide: cur ? this._sectorSideName(cur.key) : null,
+        currentKills: cur ? cur.kills : 0,
+        currentQuota: cur ? cur.quota : 0,
+        currentCleared: cur ? !!cur.cleared : false,
+      };
+    }
     return {
       index,
       count,
@@ -2514,7 +2546,37 @@ class Game {
       gateName: cpDef ? cpDef.name : 'GATE',
       sectorsCleared: cleared,
       gateLocked: cleared < HARD_SECTION_SECTORS_REQUIRED,
+      district: objective.district,
+      sectorsRequired: HARD_SECTION_SECTORS_REQUIRED,
+      sector,
     };
+  }
+
+  /** Uncleared target sector for a district: current sector first, else nearest. */
+  _nearestUnclearedSector(district) {
+    if (!this.enemies || !this.enemies.areas || !this.player) return null;
+    const px = this.player.pos.x;
+    const pz = this.player.pos.z;
+    if (typeof this.enemies.areaAtZ === 'function') {
+      const current = this.enemies.areaAtZ(pz);
+      if (current && current.chunk === district && !current.cleared) return current;
+    }
+    let best = null;
+    let bestDist = Infinity;
+    for (const area of this.enemies.areas) {
+      if (area.chunk !== district || area.cleared) continue;
+      const z = this._sectorCenterZ(area.chunk, area.sector);
+      const d = Math.hypot(px, pz - z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = area;
+      }
+    }
+    return best;
+  }
+
+  _sectorSideName(key) {
+    return key === 'S' ? 'SOUTH' : key === 'M' ? 'MID' : 'NORTH';
   }
 
   /** World-space centre z of a district sector (see EnemySystem.areaAtZ). */
@@ -2571,21 +2633,9 @@ class Game {
     const districtDone = this._districtClearedCount(objective.district) >= HARD_SECTION_SECTORS_REQUIRED;
     if (!districtDone) {
       // Guide to the nearest uncleared sector centre in this district.
-      let best = null;
-      let bestDist = Infinity;
-      const px = this.player.pos.x;
-      const pz = this.player.pos.z;
-      for (const area of this.enemies.areas || []) {
-        if (area.chunk !== objective.district || area.cleared) continue;
-        const z = this._sectorCenterZ(area.chunk, area.sector);
-        const d = Math.hypot(px, pz - z);
-        if (d < bestDist) {
-          bestDist = d;
-          best = area;
-        }
-      }
+      const best = this._nearestUnclearedSector(objective.district);
       if (best) {
-        const side = best.key === 'S' ? 'SOUTH' : best.key === 'M' ? 'MID' : 'NORTH';
+        const side = this._sectorSideName(best.key);
         return make(
           0,
           this._sectorCenterZ(best.chunk, best.sector),
@@ -3289,9 +3339,10 @@ class Game {
     const bonus = 200;
     this.score += bonus;
     this.screenFlash = Math.max(this.screenFlash, 0.18);
+    const districtCleared = this._districtClearedCount(info.chunk);
     this.hud.toast({
       site: 'SECTOR CLEARED',
-      sub: [{ text: `${info.label} · ${info.quota} HOSTILES DEFEATED`, hot: true }],
+      sub: [{ text: `${info.label} · ${districtCleared}/${HARD_SECTION_SECTORS_REQUIRED} SECTORS CLEARED · ${info.quota} HOSTILES DEFEATED`, hot: true }],
       points: bonus,
     });
     if (this.audio.checkpointAlarm) this.audio.checkpointAlarm();
@@ -5720,6 +5771,7 @@ class Game {
       hardObjectiveTitle: this._hardObjectivesEnabled() && hardInfo ? hardInfo.title : null,
       hardObjectiveProgress: this._hardObjectivesEnabled() && hardInfo ? hardInfo.progressText : '',
       hardObjectiveCount: this.hardObjectives.length,
+      hardSectorInfo: this._hardObjectivesEnabled() && hardInfo && hardInfo.sector ? { ...hardInfo.sector } : null,
       hardGatesOpened: [...(this.hardGatesOpened || [])],
       hardSectionLock: this._hardObjectivesEnabled() && this.hardObjectiveIndex < HARD_SECTION_LOCK_Z.length
         ? {

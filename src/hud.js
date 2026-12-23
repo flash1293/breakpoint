@@ -15,7 +15,7 @@ const INCOMING_HOLD_MS = 2400;
 
 function compactProgressText(text) {
   return String(text || '')
-    .replace(/^SECTORS CLEARED\s*/i, 'SECTOR ')
+    .replace(/^SECTORS CLEARED\s*/i, 'SECTORS ')
     .replace(/\s*·\s*/g, ' · ')
     .trim();
 }
@@ -81,6 +81,14 @@ export class HUD {
     this.directiveSub = $('directive-sub');
     this.routeRow = $('directive-route-row');
     this.holdRow = $('directive-hold-row');
+    this.sectorRow = $('directive-sector-row');
+    this.sectorName = $('sector-name');
+    this.sectorState = $('sector-state');
+    this.sectorKills = $('sector-kills');
+    this.sectorQuota = $('sector-quota');
+    this.sectorFill = $('sector-fill');
+    this.sectorBar = $('sector-bar');
+    this.sectorHint = $('sector-hint');
 
     // crosshair
     this.crosshair = $('crosshair');
@@ -447,6 +455,9 @@ export class HUD {
     if (this.holdEnemies) this.holdEnemies.textContent = '0';
     if (this.holdEnemiesState) this.holdEnemiesState.textContent = 'AREA CLEAR';
     if (this.holdEnemiesRow) this.holdEnemiesRow.classList.remove('clear', 'alert');
+    if (this.sectorFill) this.sectorFill.style.width = '0%';
+    if (this.sectorBar) this.sectorBar.setAttribute('aria-valuenow', '0');
+    if (this.sectorRow) this.sectorRow.classList.remove('inside', 'clear');
     if (this.bossPanel) {
       this.bossPanel.classList.remove('show', 'staggered');
       if (this.bossFill) this.bossFill.style.width = '100%';
@@ -700,6 +711,10 @@ export class HUD {
     }
     if (this.routeRow) this.routeRow.hidden = false;
     if (this.holdRow) this.holdRow.hidden = true;
+    if (this.sectorRow) {
+      this.sectorRow.hidden = true;
+      this.sectorRow.classList.remove('inside', 'clear');
+    }
     if (this.holdEnemies) this.holdEnemies.textContent = '0';
     if (this.holdEnemiesState) this.holdEnemiesState.textContent = 'AREA CLEAR';
     if (this.holdEnemiesRow) this.holdEnemiesRow.classList.remove('clear', 'alert');
@@ -719,12 +734,14 @@ export class HUD {
     const info = hard && typeof game.getHardObjectiveInfo === 'function' ? game.getHardObjectiveInfo() : null;
     const wp = typeof game.getObjectiveWaypoint === 'function' ? game.getObjectiveWaypoint() : null;
     const completed = game.state === 'cleared' || !!(hard && info && info.index >= info.count);
+    const sectorInfo = hard && info ? info.sector : null;
 
     let kind = 'route';
     let kicker = 'EXTRACTION';
     let action = 'REACH THE EXTRACTION BEACON';
     let showSub = false;
     let showCheckpoint = false;
+    let showSector = false;
     let stepText = '';
 
     if (completed) {
@@ -745,6 +762,7 @@ export class HUD {
       action = (wp && wp.label) || 'ADVANCE TO OBJECTIVE';
       showSub = true;
       showCheckpoint = true;
+      showSector = !!(sectorInfo && wp && wp.kind === 'sector');
       stepText = `${Math.min(info.index + 1, info.count)}/${info.count}`;
     }
 
@@ -778,6 +796,42 @@ export class HUD {
     // global extraction progress bar stays on EASY (and racks to 100% on win).
     if (this.routeRow) this.routeRow.hidden = (holdActive && !completed) || (hard && !completed);
     if (this.holdRow) this.holdRow.hidden = !holdActive || completed;
+    if (this.sectorRow) {
+      this.sectorRow.hidden = !showSector;
+      if (showSector && sectorInfo) {
+        const quota = Math.max(1, Number(sectorInfo.quota) || 1);
+        const kills = Math.max(0, Math.min(quota, Number(sectorInfo.kills) || 0));
+        const remaining = Math.max(0, quota - kills);
+        setText(this.sectorName, sectorInfo.name || 'SECTOR');
+        setText(this.sectorKills, String(kills));
+        setText(this.sectorQuota, String(quota));
+        if (this.sectorFill) this.sectorFill.style.width = `${((kills / quota) * 100).toFixed(1)}%`;
+        if (this.sectorBar) {
+          this.sectorBar.setAttribute('aria-valuemax', String(quota));
+          this.sectorBar.setAttribute('aria-valuenow', String(kills));
+        }
+        const cleared = kills >= quota;
+        this.sectorRow.classList.toggle('inside', !!sectorInfo.inside && !cleared);
+        this.sectorRow.classList.toggle('clear', cleared);
+        if (cleared) {
+          setText(this.sectorState, 'SECTOR CLEAR');
+          setText(this.sectorHint, 'NO MORE REINFORCEMENTS HERE · MOVE TO THE NEXT SECTOR');
+        } else if (sectorInfo.inside) {
+          setText(this.sectorState, 'IN SECTOR · KILL TO CLEAR');
+          setText(this.sectorHint, `KILL ${remaining} MORE HOSTILE${remaining === 1 ? '' : 'S'} HERE · SPAWNS STOP WHEN CLEARED`);
+        } else {
+          setText(this.sectorState, 'ENTER SECTOR');
+          let hint = `FOLLOW THE MARKER INTO ${sectorInfo.name} · KILL ${quota} HOSTILES TO CLEAR IT`;
+          if (sectorInfo.currentSide) {
+            const cur = `${sectorInfo.currentSide} SECTOR`;
+            hint = sectorInfo.currentCleared
+              ? `${cur} CLEAR · FOLLOW THE MARKER INTO ${sectorInfo.name}`
+              : `YOU ARE IN ${cur} (${sectorInfo.currentKills}/${sectorInfo.currentQuota} KILLS) · FOLLOW MARKER INTO ${sectorInfo.name}`;
+          }
+          setText(this.sectorHint, hint);
+        }
+      }
+    }
 
     if (holdActive && hold) {
       const progress = Math.max(0, Math.min(1, Number.isFinite(hold.progress) ? hold.progress : 0));
