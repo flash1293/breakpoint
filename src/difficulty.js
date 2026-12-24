@@ -1,12 +1,12 @@
 // ---------------------------------------------------------------------------
-// BREAKPOINT — difficulty modes (EASY / HARD)
+// BREAKPOINT — difficulty modes (EASY / MEDIUM / HARD)
 // ---------------------------------------------------------------------------
 // Every mode is a flat preset consumed by main.js (ENEMIES / PLAYER mutation,
 // damage, drops, waves, rank thresholds) and by the HUD (labels + taglines).
 
 export const DIFFICULTY_STORAGE_KEY = 'breakpoint.difficulty.v1';
 
-export const DIFFICULTY_MODES = ['easy', 'hard'];
+export const DIFFICULTY_MODES = ['easy', 'medium', 'hard'];
 
 export const DEFAULT_DIFFICULTY = 'easy';
 
@@ -24,6 +24,7 @@ export const DIFFICULTY_PRESETS = {
     // Enemy durability (HARD scales hulls and bulwark shields; EASY keeps 1.0)
     enemyHpMult: 1.0,
     enemyShieldMult: 1.0,
+    giantHpMult: 0.65,
     // Damage taken / dealt
     incomingDamageMult: 0.35,
     selfDamageMult: 0.45,
@@ -40,9 +41,43 @@ export const DIFFICULTY_PRESETS = {
     // Extraction uplink hold finale (seconds the player must defend the beacon)
     holdSeconds: 50,
     holdWaveScale: 0.55,
-    // HARD-only interim objectives + checkpoint respawns
+    // Gated interim objectives + checkpoint respawns (MEDIUM / HARD)
     hardObjectives: false,
     checkpointRespawn: false,
+  },
+  medium: {
+    id: 'medium',
+    label: 'MEDIUM',
+    tagline: 'A small step up from EASY — slightly tougher waves and hits, plus the section-lock gates, checkpoints and district objectives. Clear all 3 sectors to advance.',
+    // Spawner (kept close to EASY; a modest step up in pressure)
+    enemyMaxAlive: 10,
+    enemyInitial: 2,
+    spawnIntervalMult: 1.65,
+    spawnDelayBonus: 2.2,
+    waveSizeScale: 0.68,
+    // Enemy durability (only slightly above EASY; giants stay softened)
+    enemyHpMult: 1.1,
+    enemyShieldMult: 1.1,
+    giantHpMult: 0.8,
+    // Damage taken / dealt (forgiving, between EASY and HARD but closer to EASY)
+    incomingDamageMult: 0.5,
+    selfDamageMult: 0.58,
+    playerDamageMult: 1.28,
+    enemyWorldDamageMult: 0.7,
+    // Health regeneration
+    regenDelay: 2.3,
+    regenRate: 14,
+    // Rewards
+    dropChanceMult: 1.65,
+    pickupHealBonus: 0.24,
+    // Rank thresholds
+    rankTimeMult: 1.16,
+    // Extraction uplink hold finale (seconds the player must defend the beacon)
+    holdSeconds: 54,
+    holdWaveScale: 0.66,
+    // Gated objectives + checkpoint respawns (same gates as HARD, lighter heat)
+    hardObjectives: true,
+    checkpointRespawn: true,
   },
   hard: {
     id: 'hard',
@@ -57,6 +92,7 @@ export const DIFFICULTY_PRESETS = {
     // Enemy durability (moderately tougher hulls and bulwark shields)
     enemyHpMult: 1.32,
     enemyShieldMult: 1.3,
+    giantHpMult: 1.0,
     // Damage taken / dealt
     incomingDamageMult: 1.22,
     selfDamageMult: 1.05,
@@ -73,7 +109,7 @@ export const DIFFICULTY_PRESETS = {
     // Extraction uplink hold finale (seconds the player must defend the beacon)
     holdSeconds: 68,
     holdWaveScale: 1.0,
-    // HARD-only interim objectives + checkpoint respawns
+    // Gated interim objectives + checkpoint respawns (MEDIUM / HARD)
     hardObjectives: true,
     checkpointRespawn: true,
   },

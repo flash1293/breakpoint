@@ -157,7 +157,7 @@ const RANKS = {
 };
 
 // Focus order for gamepad menu navigation (difficulty pair + START RUN).
-const MENU_FOCUS_IDS = ['btn-diff-easy', 'btn-diff-hard', 'btn-start'];
+const MENU_FOCUS_IDS = ['btn-diff-easy', 'btn-diff-medium', 'btn-diff-hard', 'btn-start'];
 
 // Weapons are recovered in order as the corridor opens up.
 const WEAPON_SUPPLY_ORDER = ['nailer', 'grenade', 'seeker', 'laser'];
@@ -389,7 +389,7 @@ class Game {
     this.musicHeat = 0.16;
 
     // ---- gamepad menu / overlay state ------------------------------------
-    this.menuFocus = 2; // 0 = EASY, 1 = HARD, 2 = START RUN
+    this.menuFocus = 3; // 0 = EASY, 1 = MEDIUM, 2 = HARD, 3 = START RUN
     this._padActionCooldown = 0;
     this._padNavX = 0;
     this._padNavY = 0;
@@ -614,6 +614,7 @@ class Game {
     wire('btn-restart-lose', () => this.startNewRun());
     wire('btn-title-lose', () => this.goToMenu());
     wire('btn-diff-easy', () => this.setDifficulty('easy'));
+    wire('btn-diff-medium', () => this.setDifficulty('medium'));
     wire('btn-diff-hard', () => this.setDifficulty('hard'));
     wire('btn-diag-close', () => this._closeMoveDiag());
     wire('btn-diag-copy', () => this._copyMoveDiag());
@@ -805,6 +806,11 @@ class Game {
     return preset;
   }
 
+  _difficultyLabel() {
+    if (this.difficultyPreset && this.difficultyPreset.label) return this.difficultyPreset.label;
+    return String(this.difficulty || '').toUpperCase();
+  }
+
   /** Select + persist a mode and apply it immediately. Returns the mode key or null. */
   setDifficulty(mode) {
     if (typeof mode !== 'string') return null;
@@ -893,7 +899,6 @@ class Game {
     this.world.updateShadowFocus(PLAYER.spawn.x, PLAYER.spawn.z);
     if (this._hardGates) for (const gate of this._hardGates) gate.group.visible = false;
     if (this.launcher && this.launcher.setVisible) this.launcher.setVisible(true);
-    this._sectorBriefed = false;
     this._resetMoveTrace();
     this._diagEvents.length = 0;
     this._lastMoveDiag = null;
@@ -957,7 +962,7 @@ class Game {
     this.resetRun();
     this.state = 'menu';
     this.menuTime = 0;
-    this.menuFocus = 2;
+    this.menuFocus = 3;
     this._padNavX = 0;
     this._padNavY = 0;
     this._padNavRepeat = 0;
@@ -992,15 +997,6 @@ class Game {
     if (this.audio.setCombatHeat) this.audio.setCombatHeat(this.musicHeat);
     if (this.audio.startMusic) this.audio.startMusic();
     this.player.syncCamera();
-    if (this._hardObjectivesEnabled() && !this._sectorBriefed) {
-      this._sectorBriefed = true;
-      const quota = this.enemies && typeof this.enemies._areaQuota === 'function' ? this.enemies._areaQuota() : 11;
-      this.hud.toast({
-        site: 'SECTOR CLEARING ACTIVE',
-        sub: [{ text: `KILL ${quota} HOSTILES IN A SECTOR TO CLEAR IT · CLEAR ALL 3 SECTORS TO UNLOCK THE GATE`, hot: true }],
-        points: null,
-      });
-    }
     this.hud.update(this);
   }
 
@@ -1330,7 +1326,7 @@ class Game {
     const def = WEAPONS[id];
     this.hud.toast({
       site: `${def.name} ACQUIRED`,
-      sub: [{ text: `PRESS ${def.slot} OR SCROLL TO EQUIP · FULL MAG` }],
+      sub: [{ text: `KEY ${def.slot}` }],
       points: null,
     });
     this.screenFlash = Math.max(this.screenFlash, 0.24);
@@ -1365,21 +1361,17 @@ class Game {
       player.regenDelay = 0;
       this.hud.toast({
         site: 'MEDKIT',
-        sub: [{ text: `VITALS ${Math.round(before)} → ${Math.round(player.health)}` }],
+        sub: [{ text: `+${Math.round(player.health - before)} HP` }],
         points: null,
       });
     } else if (type === 'ammo') {
       this._refillWeapons();
-      this.hud.toast({
-        site: 'AMMO CRATE',
-        sub: [{ text: 'ALL OWNED WEAPONS RELOADED · FULL MAGS' }],
-        points: null,
-      });
+      this.hud.toast({ site: 'AMMO REFILLED', points: null });
     } else if (type === 'overdrive') {
       this.overdriveTimer = def.duration ?? 10;
       this.hud.toast({
         site: 'OVERDRIVE',
-        sub: [{ text: `WEAPON DAMAGE ×1.6 · ${Math.round(this.overdriveTimer)}s`, hot: true }],
+        sub: [{ text: `${Math.round(this.overdriveTimer)}s`, hot: true }],
         points: null,
       });
     } else if (type === 'shield') {
@@ -1387,8 +1379,8 @@ class Game {
       player.shieldMax = player.shield;
       player.shieldTimer = def.duration ?? 12;
       this.hud.toast({
-        site: 'AEGIS SHIELD',
-        sub: [{ text: `${player.shield} ABSORPTION · ${Math.round(player.shieldTimer)}s` }],
+        site: 'AEGIS',
+        sub: [{ text: `${Math.round(player.shield)} SHIELD` }],
         points: null,
       });
     } else if (SUPPORT[type]) {
@@ -1398,15 +1390,15 @@ class Game {
       if ((inv[type] || 0) >= max) {
         this.score += 150;
         this.hud.toast({
-          site: `${sdef.name} STOCKPILE FULL`,
-          sub: [{ text: `MAX ${max} CARRIED · +150 PTS` }],
+          site: `${sdef.name} FULL`,
+          sub: [{ text: `MAX ${max}` }],
           points: 150,
         });
       } else {
         inv[type] = (inv[type] || 0) + 1;
         this.hud.toast({
-          site: `${sdef.name} ACQUIRED`,
-          sub: [{ text: `×${inv[type]} CARRIED · PRESS [${sdef.slot}] TO SELECT · CLICK TO DEPLOY`, hot: true }],
+          site: `${sdef.name} ×${inv[type]}`,
+          sub: [{ text: `KEY ${sdef.slot}`, hot: true }],
           points: null,
         });
       }
@@ -1429,10 +1421,7 @@ class Game {
       }
       this.hud.toast({
         site: 'SUPPLY CACHE',
-        sub: [{
-          text: `+${cacheScore} PTS · RESUPPLY · VITALS ${Math.round(before)} → ${Math.round(player.health)} · OVERDRIVE ${Math.round(def.overdrive || 6)}s · AEGIS ${Math.round(def.shield || 40)}`,
-          hot: true,
-        }],
+        sub: [{ text: 'RESUPPLIED', hot: true }],
         points: cacheScore,
       });
       this.chainTimer = Math.max(this.chainTimer || 0, 0.01);
@@ -1758,7 +1747,6 @@ class Game {
     this.suppressSpawnWarnings = wasSuppressed;
     this.hud.toast({
       site: `⚠ ${enc.label}`,
-      sub: [{ text: `${enc.hint} · ${Math.ceil(delay)}s WAVE`, hot: enc.alarm }],
       points: null,
     });
     if (enc.alarm && this.audio.checkpointAlarm) this.audio.checkpointAlarm();
@@ -1933,8 +1921,8 @@ class Game {
       if (hold.outsideWarnT <= 0) {
         hold.outsideWarnT = 8;
         this.hud.toast({
-          site: 'RETURN TO THE EXTRACTION ZONE',
-          sub: [{ text: `UPLINK PAUSED · ${Math.ceil(hold.timeLeft)}s REMAINING`, hot: true }],
+          site: 'RETURN TO UPLINK',
+          sub: [{ text: `PAUSED · ${Math.ceil(hold.timeLeft)}s`, hot: true }],
           points: null,
         });
         if (this.audio.uplinkWarning) this.audio.uplinkWarning();
@@ -2005,8 +1993,7 @@ class Game {
     this.suppressSpawnWarnings = wasSuppressed;
     this.hold.hostilesLeft = this._holdHostilesRemaining();
     this.hud.toast({
-      site: `⚠ HOLD WAVE ${index + 1}/${HOLD_WAVE_PLAN.length} · ${plan.label}`,
-      sub: [{ text: `${plan.hint} · HOLD ${Math.ceil(this.hold.timeLeft)}s`, hot: index >= 3 }],
+      site: `⚠ HOLD WAVE ${index + 1}/${HOLD_WAVE_PLAN.length}`,
       points: null,
     });
     if (plan.bossWave) {
@@ -2032,11 +2019,7 @@ class Game {
       }
       this.hardObjectiveIndex = this.hardObjectives.length;
     }
-    this.hud.toast({
-      site: 'EXTRACTION UPLINK COMPLETE',
-      sub: [{ text: 'BEACON LOCKED · EXTRACTION SECURED', hot: true }],
-      points: null,
-    });
+    this.hud.toast({ site: 'UPLINK COMPLETE', points: null });
     if (this.audio.uplinkComplete) this.audio.uplinkComplete();
     else if (this.audio.checkpointAlarm) this.audio.checkpointAlarm();
     this.screenFlash = Math.max(this.screenFlash, 0.3);
@@ -2104,11 +2087,15 @@ class Game {
   }
 
   _hardObjectivesEnabled() {
-    return this.difficulty === 'hard' && (!this.difficultyPreset || this.difficultyPreset.hardObjectives !== false);
+    const gatedMode = this.difficulty === 'hard' || this.difficulty === 'medium';
+    const presetOn = !this.difficultyPreset || this.difficultyPreset.hardObjectives !== false;
+    return gatedMode && presetOn;
   }
 
   _hardCheckpointRespawnEnabled() {
-    return this.difficulty === 'hard' && (!this.difficultyPreset || this.difficultyPreset.checkpointRespawn !== false);
+    const gatedMode = this.difficulty === 'hard' || this.difficulty === 'medium';
+    const presetOn = !this.difficultyPreset || this.difficultyPreset.checkpointRespawn !== false;
+    return gatedMode && presetOn;
   }
 
   _resetHardRunState() {
@@ -2304,14 +2291,14 @@ class Game {
       const obj = HARD_OBJECTIVES[k];
       const cp = HARD_CHECKPOINTS[k];
       this.hud.toast({
-        site: 'SECTION GATE UNLOCKED',
-        sub: [{ text: `${obj ? obj.title : 'SECTORS CLEARED'} · ${cp ? cp.name : 'GATE'} OPEN · ADVANCE NORTH`, hot: true }],
+        site: 'GATE UNLOCKED',
+        sub: [{ text: cp ? cp.name : 'ADVANCE', hot: true }],
         points: null,
       });
     } else {
       this.hud.toast({
-        site: 'CORE COMPOUND UNLOCKED',
-        sub: [{ text: 'ALL CORE SECTORS CLEARED · ENTER THE EXTRACTION UPLINK', hot: true }],
+        site: 'CORE UNLOCKED',
+        sub: [{ text: 'ENTER UPLINK', hot: true }],
         points: null,
       });
     }
@@ -2379,7 +2366,7 @@ class Game {
         if (this.audio && typeof this.audio.empty === 'function') this.audio.empty();
         this.hud.toast({
           site: 'SECTION LOCKED',
-          sub: [{ text: `${obj ? obj.title : 'SECURE THE DISTRICT'} · SECTORS CLEARED ${cleared}/3 · CLEAR ALL SECTORS TO UNLOCK THE GATE`, hot: true }],
+          sub: [{ text: `${cleared}/3 SECTORS`, hot: true }],
           points: null,
         });
       }
@@ -2459,13 +2446,9 @@ class Game {
         saved = true;
       }
     }
-    const nextIndex = this.hardObjectiveIndex;
-    const next = this.hardObjectives[nextIndex];
-    const sub = [{ text: `${objective.title} · ${index + 1}/${this.hardObjectives.length}${saved ? ' · CHECKPOINT SAVED' : ''}`, hot: true }];
-    if (next) sub.push({ text: ` · NEXT · ${nextIndex + 1}/${this.hardObjectives.length} — ${next.title}` });
     this.hud.toast({
-      site: saved ? `CHECKPOINT REACHED — ${def.name}` : 'OBJECTIVE COMPLETE',
-      sub,
+      site: saved ? `CHECKPOINT · ${def.name}` : 'OBJECTIVE COMPLETE',
+      sub: [{ text: `${index + 1}/${this.hardObjectives.length}`, hot: true }],
       points: null,
     });
     if (saved) {
@@ -2616,7 +2599,7 @@ class Game {
     // the HARD finale objective below.
     if (hold && hold.active) {
       if (!hold.playerInside) {
-        return make(target.x, target.z, 2.6, 'hold', 'RETURN TO THE UPLINK', { outside: true, target: 'beacon' });
+        return make(target.x, target.z, 2.6, 'hold', 'RETURN TO UPLINK', { outside: true, target: 'beacon' });
       }
       return make(target.x, target.z, 2.6, 'hold', 'DEFEND THE UPLINK', { inside: true, target: 'beacon' });
     }
@@ -2627,7 +2610,7 @@ class Game {
     const objective = this.hardObjectives[index];
 
     if (index === HARD_BEACON_OBJECTIVE_INDEX || !objective) {
-      return make(target.x, target.z, 2.6, 'hold', 'REACH THE UPLINK', { target: 'beacon' });
+      return make(target.x, target.z, 2.6, 'hold', 'REACH UPLINK', { target: 'beacon' });
     }
 
     const districtDone = this._districtClearedCount(objective.district) >= HARD_SECTION_SECTORS_REQUIRED;
@@ -2655,7 +2638,7 @@ class Game {
         target: 'gate',
       });
     }
-    return make(target.x, target.z, 2.6, 'hold', 'REACH THE UPLINK', { target: 'beacon' });
+    return make(target.x, target.z, 2.6, 'hold', 'REACH UPLINK', { target: 'beacon' });
   }
 
   /** Clear threats, pending markers, fuses and projectiles for a checkpoint respawn. */
@@ -2770,8 +2753,7 @@ class Game {
     if (this.audio.respawnSting) this.audio.respawnSting();
     if (this.audio.startMusic) this.audio.startMusic();
     this.hud.toast({
-      site: 'CHECKPOINT RESTORED',
-      sub: [{ text: `${cp.name} · RETRY ${this.checkpointRespawns} · VITALS + AMMO RESTORED`, hot: true }],
+      site: `${cp.name} · RETRY ${this.checkpointRespawns}`,
       points: null,
     });
     if (this.audio.checkpointRestored) this.audio.checkpointRestored();
@@ -3288,38 +3270,8 @@ class Game {
         this.hold.kills = (this.hold.kills || 0) + 1;
       }
     }
-    const sub = sp.behemoth
-      ? 'BEHEMOTH SIEGE WALKER DESTROYED'
-      : sp.giant
-        ? 'GOLIATH TITAN DOWNED'
-        : sp.carrier
-        ? 'CONDOR CARRIER DOWNED'
-        : sp.projector
-        ? 'SHIELD PROJECTOR DESTROYED'
-        : sp.minelayer
-        ? 'MINE LAYER SCRAPPED'
-        : sp.splitter
-        ? 'MITOSIS DRONE DESTROYED'
-        : sp.tether
-          ? 'TETHER WRAITH SEVERED'
-          : sp.critter
-            ? 'CRITTER SWARM CRUSHED'
-            : sp.gnat
-              ? 'GNAT SWARM SCATTERED'
-              : sp.airRam
-                ? 'HORNET DIVER DOWNED'
-                : sp.bulwark
-                  ? 'BULWARK SHIELD SHATTERED'
-                  : sp.artillery
-                    ? 'MORTAR EMPLACEMENT SILENCED'
-                    : sp.ram
-                      ? 'RAMMER SCRAPPED'
-                      : enemy.ground
-                        ? 'ASSAULT WALKER NEUTRALIZED'
-                        : 'ROGUE DRONE NEUTRALIZED';
     this.hud.toast({
-      site: `${enemy.spec.name || 'HOSTILE'} DOWN`,
-      sub,
+      site: `${sp.name || 'HOSTILE'} DOWN`,
       points: enemy.score,
     });
     this.hud.hitmarker(true);
@@ -3342,7 +3294,7 @@ class Game {
     const districtCleared = this._districtClearedCount(info.chunk);
     this.hud.toast({
       site: 'SECTOR CLEARED',
-      sub: [{ text: `${info.label} · ${districtCleared}/${HARD_SECTION_SECTORS_REQUIRED} SECTORS CLEARED · ${info.quota} HOSTILES DEFEATED`, hot: true }],
+      sub: [{ text: `${info.label} · ${districtCleared}/${HARD_SECTION_SECTORS_REQUIRED}`, hot: true }],
       points: bonus,
     });
     if (this.audio.checkpointAlarm) this.audio.checkpointAlarm();
@@ -3353,11 +3305,7 @@ class Game {
     const bonus = 1000;
     this.score += bonus;
     this.screenFlash = Math.max(this.screenFlash, 0.28);
-    this.hud.toast({
-      site: 'ALL SECTORS CLEARED',
-      sub: [{ text: 'THE CITY HAS GONE QUIET · EXTRACTION BEACON STILL ACTIVE', hot: true }],
-      points: bonus,
-    });
+    this.hud.toast({ site: 'ALL SECTORS CLEARED', points: bonus });
     if (this.audio.checkpointAlarm) this.audio.checkpointAlarm();
   }
 
@@ -3374,7 +3322,6 @@ class Game {
     else bearing = dx < 0 ? 'WEST' : 'EAST';
     this.hud.toast({
       site: `⚠ ${spec.name} INBOUND`,
-      sub: [{ text: `SPAWN SIGNAL · ${dist}m ${bearing} · ${spec.ground ? 'GROUND UNIT' : 'AERIAL UNIT'}` }],
       points: null,
     });
   }
@@ -3534,17 +3481,7 @@ class Game {
         const mult = Math.min(MAX_CHAIN, this.chainCount);
         const points = res.baseScore * mult + killPoints;
         this.score += res.baseScore * mult;
-        const parts = [];
-        if (res.destroyedCount > 0) parts.push(`${res.destroyedCount} BLOCK${res.destroyedCount === 1 ? '' : 'S'} SHATTERED`);
-        if (res.collapsed > 0) parts.push(`${res.collapsed} COLLAPSED`);
-        if (enemyRes.kills > 0) parts.push(`${enemyRes.kills} HOSTILE${enemyRes.kills === 1 ? '' : 'S'} CRUSHED`);
-        if (res.armed > 0) parts.push(`${res.armed} DRUM${res.armed === 1 ? '' : 'S'} ARMED`);
-        if (res.carsArmed > 0) parts.push(`${res.carsArmed} VEHICLE${res.carsArmed === 1 ? '' : 'S'} COOKING`);
-        this.hud.toast({
-          site: 'GROUND SLAM',
-          sub: [{ text: parts.join(' · ') || 'SHOCKWAVE CRUSH', hot: true }],
-          points,
-        });
+        this.hud.toast({ site: 'GROUND SLAM', points });
         this.hud.hitmarker(true);
       } else {
         this.hud.hitmarker(false);
@@ -3612,16 +3549,7 @@ class Game {
         this.score += score;
         points = score;
       }
-      const parts = [];
-      if (ev.blocksDestroyed > 0) parts.push(`${ev.blocksDestroyed} BLOCK${ev.blocksDestroyed === 1 ? '' : 'S'} DOWN`);
-      if (ev.blocksCollapsed > 0) parts.push(`${ev.blocksCollapsed} COLLAPSED`);
-      if (enemyRes.kills > 0) parts.push(`${enemyRes.kills} HOSTILE${enemyRes.kills === 1 ? '' : 'S'} CRUSHED`);
-      if (ev.barrelsArmed > 0) parts.push(`${ev.barrelsArmed} DRUM${ev.barrelsArmed === 1 ? '' : 'S'} ARMED`);
-      this.hud.toast({
-        site: `${ev.name || 'HAZARD'} DETONATED`,
-        sub: [{ text: parts.join(' · ') || 'ENVIRONMENTAL KILL', hot: true }],
-        points,
-      });
+      this.hud.toast({ site: ev.name || 'HAZARD', points });
       this.hud.hitmarker(true);
       const dist = this.camera.position.distanceTo(pos);
       const prox = clamp(1 - dist / 42, 0, 1);
@@ -3834,16 +3762,7 @@ class Game {
         else site = `${site || 'VEHICLE'} · VEHICLE BLAST`;
       }
 
-      const parts = [];
-      if (res.destroyedCount > 0) parts.push(`${res.destroyedCount} BLOCK${res.destroyedCount === 1 ? '' : 'S'} DOWN`);
-      if (res.collapsed > 0) parts.push(`${res.collapsed} COLLAPSED`);
-      if (res.armed > 0) parts.push(`${res.armed} DRUM${res.armed === 1 ? '' : 'S'} ARMED`);
-      if (res.carsArmed > 0) parts.push(`${res.carsArmed} VEHICLE${res.carsArmed === 1 ? '' : 'S'} COOKING`);
-      if (isCar) parts.push('VEHICLE DETONATED');
-      const sub = [];
-      if (parts.length) sub.push({ text: parts.join(' · ') });
-      if (mult > 1) sub.push({ text: `${parts.length ? ' · ' : ''}CHAIN ×${mult}`, hot: true });
-      if (!isCluster) this.hud.toast({ site: site || 'BLAST', sub, points });
+      if (!isCluster) this.hud.toast({ site: site || 'BLAST', points });
     }
 
     // ---- fireworks + sound
@@ -4333,7 +4252,7 @@ class Game {
       bossKills: this.bossKills || 0,
       bosses: this.bossKills || 0,
       difficulty: this.difficulty,
-      difficultyLabel: this.difficulty === 'hard' ? 'HARD' : 'EASY',
+      difficultyLabel: this._difficultyLabel(),
       retries: this.checkpointRespawns || 0,
       checkpointRespawns: this.checkpointRespawns || 0,
       best: this.best,
@@ -4372,7 +4291,7 @@ class Game {
       kills: this.kills || 0,
       bossKills: this.bossKills || 0,
       difficulty: this.difficulty,
-      difficultyLabel: this.difficulty === 'hard' ? 'HARD' : 'EASY',
+      difficultyLabel: this._difficultyLabel(),
       retries: this.checkpointRespawns || 0,
     });
     this.hud.setState('defeat');
@@ -4592,12 +4511,12 @@ class Game {
 
   _controllerHintText() {
     const b = (this.input.gamepad && this.input.gamepad.buttonLabels) || {};
-    return `LS MOVE · RS LOOK · ${b.rt || 'RT'} FIRE · ${b.lt || 'LT'} AIM · ${b.a || 'A'} JUMP / AGAIN: JETPACK · D-PAD DOWN: SLAM · ${b.b || 'B'} RELOAD · ${b.rb || 'RB'}/${b.lb || 'LB'} WEAPON · ${b.start || 'START'} PAUSE`;
+    return `LS MOVE · RS LOOK · ${b.rt || 'RT'} FIRE · ${b.lt || 'LT'} AIM · ${b.a || 'A'} JUMP · ${b.b || 'B'} RELOAD · ${b.start || 'START'} PAUSE`;
   }
 
   _menuPadHintText() {
     const b = (this.input.gamepad && this.input.gamepad.buttonLabels) || {};
-    return `D-pad / Left Stick: Navigate · ←/→: Threat · ${b.a || 'A'}: Select · ${b.start || 'Start'}: Begin`;
+    return `D-pad: Navigate · ←/→: Difficulty · ${b.a || 'A'}: Select · ${b.start || 'Start'}: Begin`;
   }
 
   _applyMenuPadFocus() {
@@ -4630,10 +4549,11 @@ class Game {
   }
 
   _selectDifficultyFromPad(mode) {
-    this.menuFocus = mode === 'hard' ? 1 : 0;
+    const idx = DIFFICULTY_MODES.indexOf(mode);
+    this.menuFocus = idx >= 0 ? idx : 0;
     this._applyMenuPadFocus();
     if (this.difficulty === mode) return;
-    const el = $(mode === 'hard' ? 'btn-diff-hard' : 'btn-diff-easy');
+    const el = $(`btn-diff-${mode}`);
     if (el) el.click();
   }
 
@@ -4677,8 +4597,13 @@ class Game {
       this.menuFocus = (this.menuFocus + stepY + MENU_FOCUS_IDS.length) % MENU_FOCUS_IDS.length;
       this._applyMenuPadFocus();
     } else if (stepX !== 0) {
-      if (this.menuFocus !== 2) this._selectDifficultyFromPad(stepX < 0 ? 'easy' : 'hard');
-      else this._applyMenuPadFocus();
+      if (this.menuFocus < DIFFICULTY_MODES.length) {
+        const cur = Math.max(0, DIFFICULTY_MODES.indexOf(this.difficulty));
+        const next = (cur + (stepX > 0 ? 1 : -1) + DIFFICULTY_MODES.length) % DIFFICULTY_MODES.length;
+        this._selectDifficultyFromPad(DIFFICULTY_MODES[next]);
+      } else {
+        this._applyMenuPadFocus();
+      }
     }
 
     const activate = input.gamepadJustPressed('a') || input.gamepadJustPressed('start');
@@ -4749,11 +4674,7 @@ class Game {
     if (this.input.wasPressed('KeyM') && !padBackOutsidePlay) {
       const muted = this.audio.toggleMute();
       if (['playing', 'cleared', 'dying'].includes(this.state)) {
-        this.hud.toast({
-          site: muted ? 'AUDIO MUTED' : 'AUDIO ON',
-          sub: muted ? 'PRESS M TO BRING THE NOISE BACK' : 'TURN IT UP',
-          points: null,
-        });
+        this.hud.toast({ site: muted ? 'MUTED' : 'SOUND ON', points: null });
       }
     }
     if (this.input.wasPressed('Escape') && this.state === 'playing') {
@@ -5084,7 +5005,7 @@ class Game {
       (e) => !e.done && e.chunk === chunkIdx && player.pos.z <= e.z && player.pos.z > e.z - 58,
     );
     const finale = (lastChunk ? 0.08 : 0) + (waveActive ? 0.08 : 0) + (lastChunk && waveActive ? 0.05 : 0);
-    const modeShift = this.difficulty === 'hard' ? 0.06 : this.difficulty === 'easy' ? -0.03 : 0;
+    const modeShift = this.difficulty === 'hard' ? 0.06 : this.difficulty === 'medium' ? 0.0 : -0.03;
     const overdrive = this.overdriveTimer > 0 ? 0.1 : 0;
     const shield = player.shield > 0 && player.shieldTimer > 0 ? 0.04 : 0;
     const lowHealth = player.health < 35 ? 0.06 : 0;
@@ -5751,6 +5672,7 @@ class Game {
       bootReady: !!this.bootReady,
       loadingPct: this._loadingPct || 0,
       difficulty: this.difficulty,
+      difficultyLabel: this._difficultyLabel(),
       difficultyPreset: this.difficultyPreset,
       district: route.district,
       chunk: route.chunk,

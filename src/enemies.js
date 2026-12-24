@@ -3755,6 +3755,7 @@ export class EnemySystem {
   _areaQuota() {
     const mode = this.game && this.game.difficulty;
     if (mode === 'easy') return 5;
+    if (mode === 'medium') return 7;
     if (mode === 'hard') return 11;
     return ENEMIES.areaKillsToClear ?? 8;
   }
@@ -3776,7 +3777,7 @@ export class EnemySystem {
    */
   _ambientHardDistrict() {
     const game = this.game;
-    if (!game || game.difficulty !== 'hard') return undefined;
+    if (!game || (game.difficulty !== 'hard' && game.difficulty !== 'medium')) return undefined;
     if (typeof game._hardObjectivesEnabled === 'function' && !game._hardObjectivesEnabled()) return undefined;
     const objectives = game.hardObjectives;
     const idx = game.hardObjectiveIndex;
@@ -4545,15 +4546,19 @@ export class EnemySystem {
     this.group.add(visual.root);
 
     const id = this.nextId++;
-    // Difficulty durability: the preset's enemyHpMult scales every hull (HARD
-    // 1.5x, EASY 1.0x), and enemyShieldMult scales bulwark shields. Gigantic
-    // units are additionally softened on EASY (0.65x hull) so a first run can
-    // still bring one down; HARD keeps those units at the scaled full hull.
+    // Difficulty durability: the preset's enemyHpMult scales every hull and
+    // enemyShieldMult scales bulwark shields. Gigantic units also use the
+    // preset's giantHpMult (EASY 0.65x, MEDIUM 0.8x, HARD 1.0x) so first runs
+    // and medium runs can bring one down without the HARD-sized hull.
     const preset = this.game && this.game.difficultyPreset;
-    const easyGiant = this.game && (this.game.difficulty === 'easy' || (preset && preset.id === 'easy'));
     const hpMult = (preset && preset.enemyHpMult) || 1;
     const shieldMult = (preset && preset.enemyShieldMult) || hpMult;
-    const giantHpMult = spec.giant && easyGiant ? 0.65 : 1;
+    const presetGiantMult = preset && Number.isFinite(preset.giantHpMult)
+      ? preset.giantHpMult
+      : this.game && this.game.difficulty === 'easy'
+        ? 0.65
+        : 1;
+    const giantHpMult = spec.giant ? presetGiantMult : 1;
     const hullHp = spec.hp * hpMult * giantHpMult;
     const shieldHp = (spec.shieldHp ?? 0) * shieldMult;
     const enemy = {

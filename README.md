@@ -12,8 +12,10 @@ Five neon-soaked, streamed districts stand between you and the extraction uplink
 - Five weapons: R-6 Launcher, Nailer SMG, GL-4 Cluster Launcher, Wasp Homing Seeker, ARC-7 Laser
 - 25 enemy types, weak-point bosses, mines, shield projectors and aerial drones
 - Extraction Hold finale, tractor-beam extraction, victory stats and personal bests
-- HARD mode with six objectives, destructible energy-locked district gates, checkpoints and respawns — clear South, Mid and North sectors by hitting each sector's kill quota (shown live in the HUD); reinforcements only arrive in the marked sector and stop once it clears
-- EASY mode with a lighter, checkpoint-free run
+- **EASY** — lighter, checkpoint-free run
+- **MEDIUM** — a small step up from EASY (slightly tougher waves, hits and drops) with the section-lock gates, checkpoints and six district objectives; clear all 3 sectors per district (7 kills each)
+- **HARD** — tough escalating waves, scarce drops, all objectives/gates/checkpoints (11 kills per sector)
+- Minimal HUD: live sector kills, objective, health, ammo and boss/waypoint only — score is hidden during play and shown in the pause/results screens
 - Collectible **Turret**, **Escort Drone** and **Holo Decoy** powerups: select with `6`–`8` and fire to deploy; turrets/drones auto-fire at enemies while decoys draw enemy fire, and enemies attack all deployables
 - **ADS Visor** on right-click: real zoom, clean sight picture, target lock brackets, enemy name/HP/distance and weak-point readout
 - Flying enemies path around buildings instead of clipping through them

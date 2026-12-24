@@ -15,7 +15,7 @@ const INCOMING_HOLD_MS = 2400;
 
 function compactProgressText(text) {
   return String(text || '')
-    .replace(/^SECTORS CLEARED\s*/i, 'SECTORS ')
+    .replace(/^SECTORS CLEARED\s*/i, '')
     .replace(/\s*·\s*/g, ' · ')
     .trim();
 }
@@ -116,6 +116,7 @@ export class HUD {
     this.ammoPips = $('ammo-pips');
     this.ammoStatus = $('ammo-status');
     this.ammoHint = $('ammo-hint');
+    this.ammoFoot = document.querySelector('.ammo-foot');
 
     // fx layers
     this.damageEl = $('damage-vignette');
@@ -191,6 +192,7 @@ export class HUD {
     // difficulty (menu selector, HUD chip, result cards)
     this.difficultyButtons = {
       easy: $('btn-diff-easy'),
+      medium: $('btn-diff-medium'),
       hard: $('btn-diff-hard'),
     };
     this.difficultyTagline = $('difficulty-tagline');
@@ -325,7 +327,7 @@ export class HUD {
     this.ammoPips.innerHTML = '';
     this.pips = [];
     this.weaponPanel.classList.remove('ticks', 'shells', 'support');
-    if (this.ammoHint) this.ammoHint.textContent = 'R · RELOAD';
+    if (this.ammoHint) this.ammoHint.textContent = '';
     if (def.display === 'ticks') this.weaponPanel.classList.add('ticks');
     else if (def.display === 'shells') this.weaponPanel.classList.add('shells');
     for (let i = 0; i < def.magSize; i++) {
@@ -354,7 +356,7 @@ export class HUD {
     this.pips = [];
     this.weaponPanel.classList.remove('ticks', 'shells');
     this.weaponPanel.classList.add('support');
-    if (this.ammoHint) this.ammoHint.textContent = 'LMB · DEPLOY';
+    if (this.ammoHint) this.ammoHint.textContent = 'LMB DEPLOY';
     for (let i = 0; i < max; i++) {
       const pip = document.createElement('span');
       pip.className = 'pip';
@@ -369,6 +371,7 @@ export class HUD {
   _updateSupportSlots(game, supportDef) {
     const inv = game.supportInventory || {};
     const dep = game.deployables;
+    let anyCarried = false;
     for (const id of SUPPORT_ORDER) {
       const el = this.supportSlotEls[id];
       const def = SUPPORT[id];
@@ -380,12 +383,17 @@ export class HUD {
       } catch (err) {
         active = 0;
       }
-      el.classList.toggle('active', !!supportDef && supportDef.id === id);
+      const selected = !!supportDef && supportDef.id === id;
+      const show = count > 0 || selected;
+      if (show) anyCarried = true;
+      el.hidden = !show;
+      el.classList.toggle('active', selected);
       el.classList.toggle('locked', count <= 0);
       const countEl = this.supportCountEls[id];
       if (countEl) countEl.textContent = `×${count}`;
-      el.title = `${def.name} · ${count}/${def.maxCarry ?? 3} carried · ${active}/${def.activeCap ?? 1} active`;
+      el.title = `${def.name} · ${count}/${def.maxCarry ?? 3}`;
     }
+    if (this.supportSlots) this.supportSlots.hidden = !anyCarried;
   }
 
   setState(state) {
@@ -424,15 +432,18 @@ export class HUD {
       if (this.jetpackFill) this.jetpackFill.style.width = '100%';
       if (this.jetpackNum) this.jetpackNum.textContent = String(maxFuel);
       if (this.jetpackBar) this.jetpackBar.setAttribute('aria-valuenow', String(maxFuel));
-      if (this.jetpackStatus) this.jetpackStatus.textContent = 'READY';
+      if (this.jetpackStatus) this.jetpackStatus.textContent = '';
       this.jetpackPanel.classList.remove('active', 'recharging', 'empty', 'cooling');
+      this.jetpackPanel.classList.add('idle');
     }
     if (this.powerupOverdrive) this.powerupOverdrive.classList.remove('show');
     if (this.powerupShield) this.powerupShield.classList.remove('show');
     this.unlockSig = null;
     this.currentWeaponId = null;
-    this.weaponPanel.classList.remove('reloading', 'empty');
-    this.ammoStatus.textContent = 'READY';
+    this.weaponPanel.classList.remove('reloading', 'empty', 'support');
+    this.ammoStatus.textContent = '';
+    if (this.ammoHint) this.ammoHint.textContent = '';
+    if (this.ammoFoot) this.ammoFoot.hidden = true;
     this.crosshair.classList.remove('reloading', 'aiming');
     this.reloadRing.style.setProperty('--p', '0deg');
     if (this.chainChip) {
@@ -484,11 +495,11 @@ export class HUD {
     const progress = route.progress;
     const pctInt = Math.floor(progress * 100 + 1e-6);
     this.pct.textContent = `${pctInt}%`;
-    this.progressCount.textContent = `${Math.round(route.dist)}m TO EXTRACTION`;
+    this.progressCount.textContent = `${Math.round(route.dist)}m`;
     this.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
     this.progressBar.setAttribute('aria-valuenow', String(pctInt));
     if (this.brandSub) {
-      this.brandSub.textContent = `DISTRICT ${route.chunk}/${route.chunks} // ${route.district}`;
+      this.brandSub.textContent = route.district;
     }
 
     // score + timer + chain
@@ -530,12 +541,12 @@ export class HUD {
     if (this.powerupOverdrive) {
       const od = game.overdriveTimer || 0;
       this.powerupOverdrive.classList.toggle('show', od > 0);
-      if (od > 0) this.powerupOverdrive.textContent = `OVERDRIVE ×1.6 · ${od.toFixed(1)}s`;
+      if (od > 0) this.powerupOverdrive.textContent = `OVERDRIVE ${Math.ceil(od)}s`;
     }
     if (this.powerupShield) {
       const sh = player.shield > 0 && player.shieldTimer > 0;
       this.powerupShield.classList.toggle('show', sh);
-      if (sh) this.powerupShield.textContent = `AEGIS ${Math.ceil(player.shield)} · ${Math.ceil(player.shieldTimer)}s`;
+      if (sh) this.powerupShield.textContent = `AEGIS ${Math.ceil(player.shield)}`;
     }
 
     // jetpack fuel meter
@@ -571,6 +582,7 @@ export class HUD {
       this.jetpackPanel.classList.toggle('recharging', state === 'recharging');
       this.jetpackPanel.classList.toggle('empty', state === 'empty');
       this.jetpackPanel.classList.toggle('cooling', state === 'cooling');
+      this.jetpackPanel.classList.toggle('idle', state === 'ready' && fuel >= maxFuel - 0.05);
     }
 
     // difficulty chip stays in sync even if changed through the debug API
@@ -608,8 +620,9 @@ export class HUD {
           : count === 0
             ? 'NO CHARGES'
             : activeCount >= cap
-              ? `ACTIVE ${activeCount}/${cap} · LIMIT`
-              : `CLICK TO DEPLOY · ACTIVE ${activeCount}/${cap}`;
+              ? `ACTIVE ${activeCount}/${cap}`
+              : `READY · ${activeCount}/${cap}`;
+      if (this.ammoFoot) this.ammoFoot.hidden = false;
       this.crosshair.classList.remove('reloading', 'aiming');
       this.crosshair.classList.add('support');
       const cdFrac = cooling > 0.01 ? 1 - cooling / Math.max(0.01, cd) : 1;
@@ -628,7 +641,9 @@ export class HUD {
         ? `${reloadWord} ${Math.round(launcher.reloadProgress * 100)}%`
         : launcher.ammo === 0
           ? 'EMPTY'
-          : 'READY';
+          : '';
+      if (this.ammoHint) this.ammoHint.textContent = '';
+      if (this.ammoFoot) this.ammoFoot.hidden = !this.ammoStatus.textContent;
       this.crosshair.classList.toggle('reloading', launcher.reloading);
       this.crosshair.classList.toggle('aiming', !!player.aiming);
       this.crosshair.classList.remove('support');
@@ -695,15 +710,15 @@ export class HUD {
 
   _resetDirective() {
     if (this.directive) this.directive.dataset.kind = 'route';
-    setText(this.directiveKicker, 'EXTRACTION');
-    setText(this.directiveAction, 'REACH THE EXTRACTION BEACON');
+    setText(this.directiveKicker, 'OBJECTIVE');
+    setText(this.directiveAction, 'REACH EXTRACTION');
     if (this.objectiveStep) {
       this.objectiveStep.hidden = true;
       this.objectiveStep.textContent = '1/6';
     }
     if (this.directiveSub) this.directiveSub.hidden = true;
-    setText(this.objectiveTitle, 'SECURE HARBOR ROW');
-    setText(this.objectiveProgress, 'SECTOR 0/3 · GATE LOCKED');
+    setText(this.objectiveTitle, '');
+    setText(this.objectiveProgress, '0/3 · GATE LOCKED');
     if (this.objectiveCheckpoint) {
       this.objectiveCheckpoint.hidden = true;
       this.objectiveCheckpoint.classList.remove('reached');
@@ -721,24 +736,27 @@ export class HUD {
   }
 
   /**
-   * Single top-centre directive: folds route progress, HARD objective text,
-   * checkpoint state and the extraction-uplink hold into one clear action.
+   * Single top-centre directive: folds route progress, gated-objective text
+   * (MEDIUM/HARD), checkpoint state and the extraction-uplink hold into one
+   * clear action.
    */
   _updateDirective(game) {
     if (!this.directive) return;
     // Freeze the last directive while the HUD fades out behind the kill screen.
     if (game.state === 'dying') return;
-    const hard = game.difficulty === 'hard';
+    const objectiveMode = typeof game._hardObjectivesEnabled === 'function'
+      ? !!game._hardObjectivesEnabled()
+      : game.difficulty === 'hard';
     const hold = game.hold;
     const holdActive = !!(hold && hold.active);
-    const info = hard && typeof game.getHardObjectiveInfo === 'function' ? game.getHardObjectiveInfo() : null;
+    const info = objectiveMode && typeof game.getHardObjectiveInfo === 'function' ? game.getHardObjectiveInfo() : null;
     const wp = typeof game.getObjectiveWaypoint === 'function' ? game.getObjectiveWaypoint() : null;
-    const completed = game.state === 'cleared' || !!(hard && info && info.index >= info.count);
-    const sectorInfo = hard && info ? info.sector : null;
+    const completed = game.state === 'cleared' || !!(objectiveMode && info && info.index >= info.count);
+    const sectorInfo = objectiveMode && info ? info.sector : null;
 
     let kind = 'route';
-    let kicker = 'EXTRACTION';
-    let action = 'REACH THE EXTRACTION BEACON';
+    let kicker = 'OBJECTIVE';
+    let action = 'REACH EXTRACTION';
     let showSub = false;
     let showCheckpoint = false;
     let showSector = false;
@@ -752,13 +770,13 @@ export class HUD {
       const inside = !!hold.playerInside;
       kind = inside ? 'hold' : 'outside';
       kicker = 'EXTRACTION UPLINK';
-      action = inside ? 'DEFEND THE UPLINK' : 'RETURN TO THE UPLINK';
-      showCheckpoint = hard && !!info;
-      if (hard && info) stepText = `${Math.min(info.index + 1, info.count)}/${info.count}`;
-    } else if (hard && info) {
+      action = inside ? 'DEFEND THE UPLINK' : 'RETURN TO UPLINK';
+      showCheckpoint = objectiveMode && !!info;
+      if (objectiveMode && info) stepText = `${Math.min(info.index + 1, info.count)}/${info.count}`;
+    } else if (objectiveMode && info) {
       kind = wp && wp.kind === 'gate' ? 'gate' : wp && wp.kind === 'hold' ? 'hold' : 'sector';
       if (wp && wp.outside) kind = 'outside';
-      kicker = 'HARD OBJECTIVE';
+      kicker = game.difficulty === 'hard' ? 'HARD OBJECTIVE' : 'MEDIUM OBJECTIVE';
       action = (wp && wp.label) || 'ADVANCE TO OBJECTIVE';
       showSub = true;
       showCheckpoint = true;
@@ -785,16 +803,17 @@ export class HUD {
       }
     }
     if (this.objectiveCheckpoint) {
-      this.objectiveCheckpoint.hidden = !showCheckpoint;
-      if (showCheckpoint && info) {
-        const saved = /^CHECKPOINT/i.test(String(info.checkpointText || ''));
-        setText(this.objectiveCheckpoint, compactCheckpointText(info.checkpointText));
-        this.objectiveCheckpoint.classList.toggle('reached', saved);
+      const cpText = info ? String(info.checkpointText || '') : '';
+      const hasSavedCheckpoint = /^CHECKPOINT/i.test(cpText) && !/^NO CHECKPOINT/i.test(cpText);
+      this.objectiveCheckpoint.hidden = !(showCheckpoint && hasSavedCheckpoint);
+      if (showCheckpoint && hasSavedCheckpoint) {
+        setText(this.objectiveCheckpoint, compactCheckpointText(cpText));
+        this.objectiveCheckpoint.classList.add('reached');
       }
     }
-    // HARD objectives focus purely on the current action + checkpoint; the
+    // Gated objectives focus purely on the current action + checkpoint; the
     // global extraction progress bar stays on EASY (and racks to 100% on win).
-    if (this.routeRow) this.routeRow.hidden = (holdActive && !completed) || (hard && !completed);
+    if (this.routeRow) this.routeRow.hidden = (holdActive && !completed) || (objectiveMode && !completed);
     if (this.holdRow) this.holdRow.hidden = !holdActive || completed;
     if (this.sectorRow) {
       this.sectorRow.hidden = !showSector;
@@ -813,23 +832,6 @@ export class HUD {
         const cleared = kills >= quota;
         this.sectorRow.classList.toggle('inside', !!sectorInfo.inside && !cleared);
         this.sectorRow.classList.toggle('clear', cleared);
-        if (cleared) {
-          setText(this.sectorState, 'SECTOR CLEAR');
-          setText(this.sectorHint, 'NO MORE REINFORCEMENTS HERE · MOVE TO THE NEXT SECTOR');
-        } else if (sectorInfo.inside) {
-          setText(this.sectorState, 'IN SECTOR · KILL TO CLEAR');
-          setText(this.sectorHint, `KILL ${remaining} MORE HOSTILE${remaining === 1 ? '' : 'S'} HERE · SPAWNS STOP WHEN CLEARED`);
-        } else {
-          setText(this.sectorState, 'ENTER SECTOR');
-          let hint = `FOLLOW THE MARKER INTO ${sectorInfo.name} · KILL ${quota} HOSTILES TO CLEAR IT`;
-          if (sectorInfo.currentSide) {
-            const cur = `${sectorInfo.currentSide} SECTOR`;
-            hint = sectorInfo.currentCleared
-              ? `${cur} CLEAR · FOLLOW THE MARKER INTO ${sectorInfo.name}`
-              : `YOU ARE IN ${cur} (${sectorInfo.currentKills}/${sectorInfo.currentQuota} KILLS) · FOLLOW MARKER INTO ${sectorInfo.name}`;
-          }
-          setText(this.sectorHint, hint);
-        }
       }
     }
 
@@ -1083,6 +1085,9 @@ export class HUD {
     const subText = Array.isArray(sub)
       ? sub.map((part) => (part && part.text ? part.text : '')).join('')
       : String(sub || '');
+    const state = this.app ? this.app.dataset.state : '';
+    const hidePoints = state === 'playing' || state === 'starting' || state === 'dying' || state === 'cleared';
+    if (hidePoints) points = null;
     // Spawn / incoming warnings collapse into one compact alert chip.
     if (/⚠/.test(siteText) && (/INBOUND/i.test(siteText) || /SPAWN SIGNAL/i.test(subText))) {
       this._pushIncoming(siteText, subText);
@@ -1119,20 +1124,23 @@ export class HUD {
       top.appendChild(ptsEl);
     }
 
-    const subEl = document.createElement('div');
-    subEl.className = 'toast-sub';
-    if (Array.isArray(sub)) {
-      for (const part of sub) {
-        const span = document.createElement('span');
-        if (part.hot) span.className = 'hot';
-        span.textContent = part.text;
-        subEl.appendChild(span);
+    if (subText) {
+      const subEl = document.createElement('div');
+      subEl.className = 'toast-sub';
+      if (Array.isArray(sub)) {
+        for (const part of sub) {
+          const span = document.createElement('span');
+          if (part.hot) span.className = 'hot';
+          span.textContent = part.text;
+          subEl.appendChild(span);
+        }
+      } else {
+        subEl.textContent = sub || '';
       }
+      el.append(top, subEl);
     } else {
-      subEl.textContent = sub || '';
+      el.append(top);
     }
-
-    el.append(top, subEl);
     this.toasts.appendChild(el);
 
     const visibleMs = isPoints ? TOAST_POINTS_MS : TOAST_EVENT_MS;
@@ -1168,7 +1176,7 @@ export class HUD {
       .replace(/\s+/g, ' ')
       .trim();
     if (this.incomingCount) this.incomingCount.textContent = this.incomingCountValue > 1 ? `×${this.incomingCountValue}` : '';
-    if (this.incomingLatest) this.incomingLatest.textContent = [name, detail].filter(Boolean).join(' · ');
+    if (this.incomingLatest) this.incomingLatest.textContent = name;
     const wasShown = alert.classList.contains('show');
     alert.classList.add('show');
     if (wasShown) {
@@ -1204,7 +1212,7 @@ export class HUD {
 
   setBest(best) {
     if (!best) {
-      this.menuBest.textContent = 'NO RECORD YET — SET THE BAR';
+      this.menuBest.textContent = 'NO RECORD YET';
       return;
     }
     this.menuBest.innerHTML = `<b>${formatScore(best.score)} PTS</b> · ${formatTime(best.time, true)} · RANK ${best.rank || '—'}`;
@@ -1248,7 +1256,7 @@ export class HUD {
       this.victoryBosses.textContent = Number.isFinite(bosses) ? String(Math.max(0, Math.round(bosses))) : '—';
     }
     const rawMode = String(difficulty || this.difficulty || '').trim().toLowerCase();
-    const mode = rawMode.includes('hard') ? 'hard' : rawMode.includes('easy') ? 'easy' : '';
+    const mode = rawMode.includes('hard') ? 'hard' : rawMode.includes('medium') ? 'medium' : rawMode.includes('easy') ? 'easy' : '';
     if (this.victoryDifficulty) {
       this.victoryDifficulty.textContent = mode ? mode.toUpperCase() : '—';
       this.victoryDifficulty.dataset.mode = mode || 'easy';
@@ -1329,7 +1337,7 @@ export class HUD {
     if (this.deathCause) this.deathCause.textContent = String(cause || 'HOSTILE FIRE').toUpperCase();
     if (this.deathMode) {
       const raw = String(difficulty || '').trim().toLowerCase();
-      const mode = raw.includes('hard') ? 'hard' : raw.includes('easy') ? 'easy' : raw;
+      const mode = raw.includes('hard') ? 'hard' : raw.includes('medium') ? 'medium' : raw.includes('easy') ? 'easy' : raw;
       this.deathMode.hidden = !mode;
       if (mode) {
         this.deathMode.textContent = `${mode.toUpperCase()} MODE`;

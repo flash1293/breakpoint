@@ -2218,6 +2218,11 @@
       text-transform: uppercase;
       white-space: nowrap;
     }
+    .mode-chip[data-mode="medium"] {
+      border-color: rgba(143, 231, 224, 0.5);
+      background: rgba(143, 231, 224, 0.1);
+      color: var(--cyan);
+    }
     .mode-chip[data-mode="hard"] {
       border-color: rgba(255, 225, 77, 0.5);
       background: rgba(255, 225, 77, 0.1);
@@ -2261,7 +2266,7 @@
     }
     .difficulty-seg {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: repeat(3, 1fr);
       border: 1px solid var(--line);
       background: rgba(12, 14, 19, 0.66);
       -webkit-backdrop-filter: blur(10px);
@@ -2274,7 +2279,7 @@
       flex-direction: column;
       align-items: flex-start;
       gap: 3px;
-      padding: 10px 16px 11px;
+      padding: 10px 12px 11px;
       border: 0;
       background: transparent;
       color: var(--muted);
@@ -2299,6 +2304,11 @@
       color: var(--cream);
     }
     .diff-opt.active::after { background: var(--orange); }
+    .diff-opt[data-difficulty="medium"].active {
+      background: linear-gradient(180deg, rgba(143, 231, 224, 0.14), rgba(143, 231, 224, 0.03));
+    }
+    .diff-opt[data-difficulty="medium"].active::after { background: var(--cyan); }
+    .diff-opt[data-difficulty="medium"].active .diff-opt-name { color: var(--cyan); }
     .diff-opt[data-difficulty="hard"].active {
       background: linear-gradient(180deg, rgba(255, 225, 77, 0.14), rgba(255, 225, 77, 0.03));
     }
@@ -2315,9 +2325,9 @@
     .diff-opt[data-difficulty="hard"].active .diff-opt-name { color: var(--yellow); }
     .diff-opt-note {
       font-family: var(--font-mono);
-      font-size: 0.5rem;
+      font-size: 0.48rem;
       font-weight: 600;
-      letter-spacing: 0.14em;
+      letter-spacing: 0.1em;
       color: var(--muted);
       text-transform: uppercase;
     }
@@ -2391,7 +2401,8 @@
       display: flex;
       align-items: baseline;
       justify-content: space-between;
-      gap: 12px;
+      flex-wrap: wrap;
+      gap: 2px 10px;
       margin-bottom: 8px;
     }
     .spec-head h2 {
@@ -2403,10 +2414,11 @@
     }
     .spec-code {
       font-family: var(--font-mono);
-      font-size: 0.55rem;
-      letter-spacing: 0.12em;
+      font-size: 0.48rem;
+      letter-spacing: 0.08em;
       color: var(--orange-hot);
-      white-space: nowrap;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
     .spec-card .controls { display: flex; flex-direction: column; }
     .ctl {
@@ -3008,6 +3020,181 @@
       .diag-note { margin-left: 0; flex-basis: 100%; }
       #diag-text { height: 40vh; }
     }
+
+    /* ======================================================================
+       DECLUTTER PASS — minimal menu + HUD
+       ====================================================================== */
+    /* Menu: title, one line, difficulty names, start, best, controls */
+    .overlay-menu { align-items: center; }
+    .menu-wrap {
+      display: block;
+      max-width: 900px;
+      margin: 0;
+      padding: 0;
+    }
+    .menu-copy { max-width: 660px; }
+    .menu-line {
+      margin: 0 0 clamp(26px, 4.4vh, 44px);
+      font-family: var(--font-mono);
+      font-size: 0.64rem;
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      color: var(--orange-hot);
+      text-transform: uppercase;
+    }
+    .difficulty-picker {
+      max-width: 620px;
+      margin: 0 0 clamp(24px, 4vh, 38px);
+    }
+    .difficulty-seg { grid-template-columns: repeat(3, 1fr); }
+    .diff-opt {
+      align-items: center;
+      justify-content: center;
+      padding: 13px 10px;
+      text-align: center;
+    }
+    .diff-opt-name {
+      font-size: 1.02rem;
+      letter-spacing: 0.16em;
+    }
+    .menu-cta { gap: 16px 22px; }
+    .btn-hero {
+      flex-direction: row;
+      align-items: center;
+      gap: 0;
+      padding: 0.92rem 1.65rem;
+      min-width: 238px;
+      font-size: 0.98rem;
+    }
+    .best-run {
+      flex-direction: row;
+      align-items: baseline;
+      gap: 10px;
+      min-width: 0;
+    }
+    .best-label { font-size: 0.5rem; letter-spacing: 0.16em; color: var(--faint); }
+    .best-value { transform: none; font-size: 0.66rem; }
+    .menu-foot {
+      margin-top: clamp(20px, 3.4vh, 34px);
+      font-size: 0.5rem;
+      gap: 8px 18px;
+      max-width: none;
+    }
+    .menu-foot .key-hint { color: var(--muted); }
+    .menu-side { display: none; }
+
+    /* HUD: strip decorative labels and explanatory chrome */
+    .hud-brand {
+      padding: 7px 12px;
+      gap: 0;
+    }
+    .brand-mark { display: none !important; }
+    .brand-copy strong { display: none !important; }
+    .brand-copy small, .brand-district {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 0.54rem;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      color: var(--cream-dim);
+      white-space: nowrap;
+    }
+    .hud-stats {
+      min-width: 0;
+      padding: 7px 12px;
+      text-align: right;
+    }
+    .hud-stats .stat-line,
+    .hud-stats .mode-chip,
+    .hud-stats .chain-chip { display: none !important; }
+    .hud-time {
+      font-family: var(--font-mono);
+      font-size: 0.62rem;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .hud-stats .hud-time b { color: var(--cream); font-weight: 800; font-size: 0.88rem; }
+
+    .load-kicker, .load-sub, .load-detail, .load-steps { display: none !important; }
+
+    .incoming-title { display: none !important; }
+    #low-health-fx .low-warning span { display: none !important; }
+
+    .directive {
+      padding: 8px 13px 10px;
+    }
+    .directive-head { display: none !important; }
+    .objective-title { display: none !important; }
+    .directive-action { margin-top: 0; }
+    .directive-sub { margin-top: 4px; }
+    .objective-checkpoint { display: none !important; }
+    .progress-pct { display: none !important; }
+    .progress-top { justify-content: flex-end; }
+    .progress-count { color: var(--cream-dim); }
+
+    .sector-row { margin-top: 5px; padding-top: 5px; }
+    .sector-top { align-items: baseline; justify-content: flex-end; }
+    .sector-title { display: none !important; }
+    .sector-name { color: var(--muted); font-weight: 700; font-size: 0.46rem; letter-spacing: 0.12em; }
+    .sector-count { color: var(--muted); }
+    .sector-count b { font-size: 0.94rem; }
+    .sector-track { margin-top: 4px; height: 5px; }
+
+    .hold-enemies-label { font-size: 0.46rem; letter-spacing: 0.1em; }
+    .hold-meta, .hold-enemies-state { display: none !important; }
+    .hold-enemies-row { margin-top: 5px; padding-top: 5px; gap: 6px; }
+    .hold-enemies-row .hold-enemies-label { margin-left: auto; order: 2; }
+    .hold-enemies-row .hold-enemies { order: 1; }
+    .hold-time b { margin-left: 0; }
+    .hold-track { margin-top: 5px; height: 6px; }
+
+    .boss-sub { margin-top: 4px; }
+    #boss-panel:not(.staggered) .boss-stagger-label,
+    #boss-panel:not(.staggered) .boss-stagger-track { display: none !important; }
+
+    .hud-health { width: clamp(176px, 17vw, 220px); padding: 8px 12px 9px; }
+    #health-panel .hud-label,
+    #health-panel .health-tag { display: none !important; }
+    #health-panel .meter-head { justify-content: flex-end; }
+    .health-track { margin-top: 5px; height: 9px; }
+    .pchip { font-size: 0.44rem; padding: 2px 5px; }
+
+    .hud-jet {
+      width: 132px;
+      padding: 6px 10px 8px;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+    #jetpack-panel .hud-label,
+    #jetpack-panel .jet-status,
+    #jetpack-panel .jet-num { display: none !important; }
+    .hud-jet .jet-track { margin-top: 0; height: 6px; }
+    .hud-jet.idle { opacity: 0; transform: translateX(-50%) translateY(6px); pointer-events: none; }
+
+    .hud-ammo {
+      min-width: 218px;
+      max-width: 290px;
+      padding: 8px 12px 9px;
+    }
+    .hud-ammo .pips { margin-top: 6px; }
+    .weapon-slots { display: none !important; }
+    .support-slots { margin-top: 4px; padding-top: 5px; }
+    .support-slots[hidden] { display: none !important; }
+    .wslot.support-slot[hidden] { display: none !important; }
+    .ammo-foot { margin-top: 5px; font-size: 0.5rem; }
+    .ammo-foot[hidden] { display: none !important; }
+
+    #fallback-hint, #controller-hint {
+      font-size: 0.5rem;
+      letter-spacing: 0.08em;
+    }
+
+    /* Pause / result cards: remove descriptive subcopy */
+    .pause-card .card-sub,
+    .victory-card .victory-tagline,
+    .victory-card .card-foot,
+    .defeat-card .card-sub,
+    .defeat-card .card-foot { display: none !important; }
+
   </style>
 </head>
 <body>
@@ -3017,9 +3204,7 @@
     <!-- boot / preload screen -->
     <div id="loading-screen" role="status" aria-live="polite" aria-label="Loading BREAKPOINT">
       <div class="load-wrap">
-        <div class="load-kicker">Night Extraction Protocol // Boot Sequence</div>
         <div class="load-logo">BREAK<span>POINT</span><i>.</i></div>
-        <div class="load-sub">Preloading city grid · neon · combat systems</div>
         <div class="load-bar-row">
           <div class="load-track"><div id="loading-fill"></div></div>
           <span id="loading-pct">0%</span>
@@ -3028,13 +3213,6 @@
           <span id="loading-status">INITIALIZING RENDER PIPELINE</span>
           <span id="loading-detail">Establishing boot sequence…</span>
         </div>
-        <div class="load-steps" aria-hidden="true">
-          <span class="load-step" data-step="0">01 Render</span>
-          <span class="load-step" data-step="1">02 Districts</span>
-          <span class="load-step" data-step="2">03 Neon/Shaders</span>
-          <span class="load-step" data-step="3">04 Combat</span>
-          <span class="load-step" data-step="4">05 Ready</span>
-        </div>
       </div>
     </div>
 
@@ -3042,7 +3220,7 @@
     <div id="vignette"></div>
     <div id="damage-vignette"></div>
     <div id="low-health-fx" aria-hidden="true">
-      <div class="low-warning"><strong>VITALS CRITICAL</strong><span>BREAK CONTACT TO REGENERATE</span></div>
+      <div class="low-warning"><strong>VITALS CRITICAL</strong></div>
     </div>
     <div id="flash"></div>
 
@@ -3052,11 +3230,7 @@
     <div id="hud" aria-hidden="true">
       <header class="hud-top">
         <div class="hud-brand panel">
-          <div class="brand-mark">B/</div>
-          <div class="brand-copy">
-            <strong>BREAKPOINT</strong>
-            <small id="brand-sub">DISTRICT 1/5 // HARBOR ROW</small>
-          </div>
+          <small class="brand-district" id="brand-sub">HARBOR ROW</small>
         </div>
 
         <!-- single source of truth for "what do I do now" -->
@@ -3066,30 +3240,26 @@
               <span class="directive-kicker" id="directive-kicker">EXTRACTION</span>
               <span class="objective-step" id="objective-step" hidden>1/6</span>
             </div>
-            <div class="directive-action" id="directive-action">REACH THE EXTRACTION BEACON</div>
+            <div class="directive-action" id="directive-action">REACH EXTRACTION</div>
             <div class="directive-sub" id="directive-sub" hidden>
               <span class="objective-title" id="objective-title">SECURE HARBOR ROW</span>
-              <span class="objective-progress" id="objective-progress">SECTOR 0/1 · GATE AHEAD</span>
+              <span class="objective-progress" id="objective-progress">0/3 · GATE LOCKED</span>
             </div>
             <div class="objective-checkpoint" id="objective-checkpoint" hidden>NO CHECKPOINT</div>
             <div class="directive-progress">
               <div class="directive-row sector-row" id="directive-sector-row" hidden>
                 <div class="sector-top">
-                  <span class="sector-title">
-                    <b class="sector-name" id="sector-name">NORTH SECTOR</b>
-                    <span class="sector-state" id="sector-state">ENTER SECTOR</span>
-                  </span>
-                  <span class="sector-count"><b id="sector-kills">0</b><span class="sep"> / </span><span id="sector-quota">11</span> KILLS</span>
+                  <span class="sector-title"><b class="sector-name" id="sector-name">SOUTH SECTOR</b></span>
+                  <span class="sector-count"><b id="sector-kills">0</b><span class="sep"> / </span><span id="sector-quota">7</span> KILLS</span>
                 </div>
-                <div class="sector-track" id="sector-bar" role="progressbar" aria-label="Sector kills to clear" aria-valuemin="0" aria-valuemax="11" aria-valuenow="0">
+                <div class="sector-track" id="sector-bar" role="progressbar" aria-label="Sector kills to clear" aria-valuemin="0" aria-valuemax="7" aria-valuenow="0">
                   <div class="sector-fill" id="sector-fill"></div>
                 </div>
-                <div class="sector-hint" id="sector-hint">KILL HOSTILES INSIDE THIS SECTOR TO CLEAR IT</div>
               </div>
               <div class="directive-row" id="directive-route-row">
                 <div class="progress-top">
                   <span class="progress-pct" id="progress-pct">0%</span>
-                  <span class="progress-count" id="progress-count">0m TO EXTRACTION</span>
+                  <span class="progress-count" id="progress-count">0m</span>
                 </div>
                 <div class="progress-track" role="progressbar" aria-label="Route progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
                   <div class="progress-fill" id="progress-fill"></div>
@@ -3097,13 +3267,13 @@
               </div>
               <div class="directive-row" id="directive-hold-row" hidden>
                 <div class="progress-top">
-                  <span class="hold-time">HOLD <b id="hold-time">00:00</b></span>
-                  <span class="hold-meta"><span id="hold-wave">WAVE 0/5</span> · <b id="hold-pct">0%</b></span>
+                  <span class="hold-time"><b id="hold-time">00:00</b></span>
+                  <span class="hold-meta" hidden><span id="hold-wave">WAVE 0/5</span> · <b id="hold-pct">0%</b></span>
                 </div>
                 <div class="hold-enemies-row" id="hold-enemies-row">
-                  <span class="hold-enemies-label">HOSTILES LEFT TO KILL</span>
                   <b class="hold-enemies" id="hold-enemies">0</b>
-                  <span class="hold-enemies-state" id="hold-enemies-state">AREA CLEAR</span>
+                  <span class="hold-enemies-label">HOSTILES</span>
+                  <span class="hold-enemies-state" id="hold-enemies-state" hidden>AREA CLEAR</span>
                 </div>
                 <div class="hold-track" role="progressbar" aria-label="Extraction uplink hold" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="hold-bar">
                   <div class="hold-fill" id="hold-fill"></div>
@@ -3132,15 +3302,10 @@
         </div>
 
         <div class="hud-stats panel">
-          <div class="stat-line">
-            <span class="hud-label">Score</span>
-            <span class="stat-score" id="stat-score">0</span>
-          </div>
-          <div class="stat-sub">
-            <span class="mode-chip" id="hud-mode-chip" data-mode="easy">EASY</span>
-            <span class="chain-chip" id="chain-chip">CHAIN ×2</span>
-            <span>TIME <b id="stat-time">00:00</b></span>
-          </div>
+          <span class="stat-score" id="stat-score" hidden>0</span>
+          <span class="mode-chip" id="hud-mode-chip" data-mode="easy" hidden>EASY</span>
+          <span class="chain-chip" id="chain-chip" hidden>CHAIN ×2</span>
+          <span class="hud-time"><b id="stat-time">00:00</b></span>
         </div>
       </header>
 
@@ -3206,13 +3371,12 @@
             <span class="ammo-count"><b id="ammo-count">6</b> / <span id="ammo-max">6</span></span>
           </div>
           <div class="pips" id="ammo-pips" aria-hidden="true"></div>
-          <div class="weapon-slots" id="weapon-slots"></div>
-          <div class="support-slots" id="support-slots" aria-label="Deployable support powerups"></div>
+          <div class="support-slots" id="support-slots" aria-label="Deployable support powerups" hidden></div>
           <div class="ammo-foot"><span id="ammo-status">READY</span><span id="ammo-hint">R · RELOAD</span></div>
         </div>
       </footer>
 
-      <div id="fallback-hint">MOUSE CAPTURE UNAVAILABLE · ARROWS LOOK · CLICK / F FIRES · RMB AIM VISOR · SPACE JUMP · SPACE AGAIN: JETPACK · C IN AIR: SLAM · 1-5 WEAPONS · 6-8 SUPPORT · ESC PAUSES</div>
+      <div id="fallback-hint">CLICK TO LOCK MOUSE · WASD · LMB FIRE · RMB AIM · SPACE JUMP · ESC PAUSE</div>
       <div id="controller-hint"></div>
     </div>
 
@@ -3260,96 +3424,38 @@
     <section class="overlay overlay-menu active" id="overlay-menu" aria-label="Start screen">
       <div class="menu-wrap">
         <div class="menu-copy">
-          <div class="eyebrow"><span>Night Extraction Protocol</span><span class="slash">//</span><span>Five Districts</span></div>
           <h1 class="title"><span class="t-break">BREAK</span><span class="t-point">POINT</span><span class="t-dot">.</span></h1>
-          <p class="lede">Five blockaded districts under a blackout sky. One extraction beacon glowing in <strong>the Core.</strong> You start with a single R-6 launcher against quarantine walls, ambushes and rogue machines. Recover weapons, grab powerups, blast through the night shift — and don't get flattened by your own demolition.</p>
-
-          <div class="mission">
-            <div class="mission-item">
-              <span class="mission-num">01</span>
-              <div class="mission-copy">
-                <strong>Break the blockade</strong>
-                <p>Double-layer quarantine walls seal every district boundary, while staggered chicanes and fortified gates turn the streets into kill zones. Blow a lane, blast the gate — or carve a new door.</p>
-              </div>
-            </div>
-            <div class="mission-item">
-              <span class="mission-num">02</span>
-              <div class="mission-copy">
-                <strong>Build up your loadout</strong>
-                <p>Start with the R-6 only. Recover the Nailer, GL-4 cluster launcher, Wasp homing missiles and ARC-7 laser from weapon cases through the districts. Ground pickups restore health and ammo, or grant Overdrive and Aegis.</p>
-              </div>
-            </div>
-            <div class="mission-item">
-              <span class="mission-num">03</span>
-              <div class="mission-copy">
-                <strong>Read the signals — and the sky</strong>
-                <p>Twenty-five hostile types: critter swarms, rammers, hornets, lancers, mortars, shield carriers, splitters, tether wraiths, mine layers, shield projectors, Condor carriers that strafe, drop troops and fly off, Goliath Titans and Behemoth siege walkers. Clear sectors to stop spawns, break contact to regenerate — and watch the falling masonry.</p>
-              </div>
-            </div>
-          </div>
+          <p class="menu-line">Five districts · One extraction beacon</p>
 
           <div class="difficulty-picker" id="difficulty-picker">
-            <div class="difficulty-head">
-              <span class="difficulty-label">Threat Level</span>
-              <span class="difficulty-hint">Enemy waves · damage · regen · drops · HARD checkpoints</span>
-            </div>
             <div class="difficulty-seg" role="radiogroup" aria-label="Difficulty mode">
               <button class="diff-opt active" id="btn-diff-easy" type="button" role="radio" aria-checked="true" data-difficulty="easy">
                 <span class="diff-opt-name">EASY</span>
-                <span class="diff-opt-note">Gentle waves · forgiving hits</span>
+              </button>
+              <button class="diff-opt" id="btn-diff-medium" type="button" role="radio" aria-checked="false" data-difficulty="medium">
+                <span class="diff-opt-name">MEDIUM</span>
               </button>
               <button class="diff-opt" id="btn-diff-hard" type="button" role="radio" aria-checked="false" data-difficulty="hard">
                 <span class="diff-opt-name">HARD</span>
-                <span class="diff-opt-note">Tough waves · objectives · checkpoints</span>
               </button>
             </div>
-            <p class="difficulty-tagline" id="difficulty-tagline">Gentle waves, featherweight hits, stronger weapons, rapid regen and generous drops — recommended first run.</p>
           </div>
 
           <div class="menu-cta">
             <button class="btn btn-primary btn-hero" id="btn-start" type="button">
               <span class="btn-main">START RUN <span class="btn-arrow">→</span></span>
-              <span class="btn-sub">CLICK TO CAPTURE MOUSE</span>
             </button>
             <div class="best-run">
-              <span class="best-label">PERSONAL BEST</span>
-              <span class="best-value" id="menu-best">NO RECORD YET — SET THE BAR</span>
+              <span class="best-label">BEST</span>
+              <span class="best-value" id="menu-best">NO RECORD YET</span>
             </div>
           </div>
 
           <div class="menu-foot">
-            <span class="key-hint">Mouse + keyboard recommended · Controller supported · Bluetooth or USB</span>
-            <span>ESC pauses · M mutes</span>
-            <span class="pad-hint" id="pad-menu-hint" hidden>D-pad / Left Stick: Navigate · A: Select · Start: Begin</span>
+            <span class="key-hint">WASD Move · LMB Fire · RMB Aim · Space Jump · 1-8 Gear · Esc Pause</span>
+            <span class="pad-hint" id="pad-menu-hint" hidden></span>
           </div>
         </div>
-
-        <aside class="menu-side" aria-label="Field manual">
-          <div class="spec-card">
-            <div class="hazard-bar"></div>
-            <div class="spec-body">
-              <div class="spec-head">
-                <h2>Field Manual</h2>
-                <span class="spec-code">25 HOSTILES // 5 WEAPONS // 3 DEPLOYABLES</span>
-              </div>
-              <div class="controls">
-                <div class="ctl"><div class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div><span>Move</span></div>
-                <div class="ctl"><div class="keys"><kbd>MOUSE</kbd></div><span>Look</span></div>
-                <div class="ctl"><div class="keys"><kbd>LMB</kbd></div><span>Fire weapon</span></div>
-                <div class="ctl"><div class="keys"><kbd>RMB</kbd></div><span>Aim visor · zoom + target lock</span></div>
-                <div class="ctl"><div class="keys"><kbd>R</kbd></div><span>Reload</span></div>
-                <div class="ctl"><div class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd><kbd>5</kbd><kbd>WHEEL</kbd></div><span>Weapons*</span></div>
-                <div class="ctl"><div class="keys"><kbd>6</kbd><kbd>7</kbd><kbd>8</kbd></div><span>Deploy turret / drone / decoy (find pickups first)</span></div>
-                <div class="ctl"><div class="keys"><kbd>SHIFT</kbd></div><span>Sprint</span></div>
-                <div class="ctl"><div class="keys"><kbd>SPACE</kbd></div><span>Jump · press again in air = jetpack</span></div>
-                <div class="ctl"><div class="keys"><kbd>C</kbd></div><span>Ground slam (in air) · rocket-jump with R-6</span></div>
-                <div class="ctl"><div class="keys"><kbd>M</kbd></div><span>Mute audio</span></div>
-                <div class="ctl"><div class="keys"><kbd>ESC</kbd></div><span>Pause</span></div>
-              </div>
-              <div class="spec-tip"><strong>Field tip:</strong> *Weapons unlock as you find their cases. Two rockets or one cluster grenade open a quarantine wall. Wasp missiles home on the nearest target in your cone; Overdrive multiplies damage; Aegis absorbs hits. Tap SPACE, then press SPACE again in mid-air to fire a short jetpack super jump — it recharges slowly. Press C in mid-air for a ground slam; rocket-jump off your own R-6 blast. Collect cyan, green and magenta support pickups, select them with 6-8 and click to deploy sentry turrets, escort drones or holo decoys; enemies shoot them too. Blue rooftop caches resupply and boost score; marked hazards (gasometers, transformers, cranes, water towers, fuel depots) kill anything nearby. Falling blocks crush enemies and you alike — keep clear of a collapse.</div>
-            </div>
-          </div>
-        </aside>
       </div>
     </section>
 
@@ -3358,9 +3464,8 @@
          ==================================================================== -->
     <section class="overlay overlay-dim" id="overlay-pause" aria-label="Paused">
       <div class="card pause-card">
-        <div class="card-kicker">RUN SUSPENDED // TAKE FIVE <span class="mode-chip" id="pause-mode">EASY MODE</span></div>
+        <div class="card-kicker"><span class="mode-chip" id="pause-mode">EASY MODE</span></div>
         <h2 class="card-title">PAUSED<span class="accent">.</span></h2>
-        <p class="card-sub">Mouse released. The yard isn't going anywhere — and it definitely isn't getting any sturdier. Jetpack fuel holds while paused.</p>
         <div class="stat-row">
           <div class="stat-cell"><small>Score</small><strong id="pause-score">0</strong></div>
           <div class="stat-cell"><small>Time</small><strong id="pause-time">00:00</strong></div>
@@ -3371,7 +3476,6 @@
           <button class="btn btn-ghost" id="btn-restart-pause" type="button">RESTART RUN</button>
           <button class="btn-link" id="btn-title-pause" type="button">Title screen</button>
         </div>
-        <div class="card-foot">Click RESUME to re-capture your mouse · Movement bug? Press H in-game to capture a report</div>
       </div>
     </section>
 
@@ -3382,10 +3486,9 @@
       <div class="card victory-card">
         <div class="result-top">
           <div>
-            <div class="card-kicker">THE CORE // EXTRACTION COMPLETE <span class="mode-chip" id="victory-mode">EASY MODE</span></div>
+            <div class="card-kicker">EXTRACTION COMPLETE <span class="mode-chip" id="victory-mode">EASY MODE</span></div>
             <h2 class="card-title victory-title">VICTORY<span class="accent">.</span></h2>
-            <p class="victory-tagline">ALL FIVE DISTRICTS CLEARED</p>
-            <p class="card-sub" id="victory-sub">Extraction secured. The district behind you will need a new skyline.</p>
+            <p class="card-sub" id="victory-sub" hidden></p>
           </div>
           <div class="rank-badge" id="rank-badge">
             <span class="rank-small">RANK</span>
@@ -3413,7 +3516,6 @@
           <button class="btn btn-primary" id="btn-restart-win" type="button">RUN IT AGAIN <span>→</span></button>
           <button class="btn btn-ghost" id="btn-title-win" type="button">TITLE SCREEN</button>
         </div>
-        <div class="card-foot">Five districts cleared. One beacon reached. Next time, beat the clock.</div>
       </div>
     </section>
 
@@ -3422,9 +3524,8 @@
          ==================================================================== -->
     <section class="overlay overlay-dim" id="overlay-defeat" aria-label="Run failed">
       <div class="card defeat-card">
-        <div class="card-kicker">CRITICAL FAILURE // FLATLINED <span class="mode-chip" id="defeat-mode">EASY MODE</span></div>
+        <div class="card-kicker">MISSION FAILED <span class="mode-chip" id="defeat-mode">EASY MODE</span></div>
         <h2 class="card-title">YOU WENT <span class="accent">BOOM.</span></h2>
-        <p class="card-sub">Between your rockets, cluster grenades, drone fire and walker shells, the Core is a dangerous place. Break contact next time — your health regenerates when you do.</p>
         <div class="result-stats">
           <div class="result-stat score"><small>Score</small><strong id="defeat-score">0</strong></div>
           <div class="result-stat"><small>Time</small><strong id="defeat-time">00:00</strong></div>
@@ -3435,7 +3536,6 @@
           <button class="btn btn-primary" id="btn-restart-lose" type="button">TRY AGAIN <span>→</span></button>
           <button class="btn btn-ghost" id="btn-title-lose" type="button">TITLE SCREEN</button>
         </div>
-        <div class="card-foot">Tip: aim for the base, then back up.</div>
       </div>
     </section>
   </div>
