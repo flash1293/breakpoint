@@ -1,4 +1,4 @@
-// Expansion enemy definition stub — OWNER: watcher worker.
+// Expansion enemy definition — OWNER: watcher worker.
 // Edit this file (and plugins/watcher.js) only.
 export default {
   id: 'watcher',
@@ -25,9 +25,20 @@ export default {
   shotBlockDamage: 0,
   shotPlayerDamage: 0,
   directPlayerDamage: 0,
+  // Custom off-map strike spotter tuning (read by plugins/watcher.js).
+  noShoot: true,
+  lockTime: 1.5,
+  strikeIntervalMin: 5.5,
+  strikeIntervalMax: 6.5,
+  impactRadius: 2.9,
+  impactBlockDamage: 70,
+  impactPlayerDamage: 10,
+  impactStagger: 0.18,
+  warningTime: 0.65,
+  lensMult: 1.65,
   // Ambient spawn table gating (set by worker).
-  pickMinDepth: 1,
-  pickWeightEarly: 0,
-  pickWeightLate: 0,
-  maxAlive: 0,
+  pickMinDepth: 0.34,
+  pickWeightEarly: 0.008,
+  pickWeightLate: 0.035,
+  maxAlive: 2,
 };
