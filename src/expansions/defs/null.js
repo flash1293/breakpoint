@@ -1,15 +1,18 @@
-// Expansion enemy definition stub — OWNER: null worker.
-// Edit this file (and plugins/null.js) only.
+// NULL DRONE — unarmed air T3 electronic-warfare jammer. Its amber aura jams
+// player jetpack regen and support deployables; the dish face is a weak point.
 export default {
   id: 'null',
   name: 'NULL DRONE',
   ground: false,
+  noShoot: true,
   hp: 135,
   score: 240,
   speed: 4.0,
   accel: 7,
-  prefDist: 17,
-  hover: 8.0,
+  // Orbit inside the 13 m aura (horizontal prefDist + 7 m hover) so the jammer
+  // actually threatens the player instead of drifting outside its own bubble.
+  prefDist: 8.5,
+  hover: 7.0,
   centerH: 0,
   radius: 0.9,
   scale: 1.35,
@@ -25,9 +28,9 @@ export default {
   shotBlockDamage: 0,
   shotPlayerDamage: 0,
   directPlayerDamage: 0,
-  // Ambient spawn table gating (set by worker).
-  pickMinDepth: 1,
-  pickWeightEarly: 0,
-  pickWeightLate: 0,
-  maxAlive: 0,
+  // Ambient spawn table gating.
+  pickMinDepth: 0.32,
+  pickWeightEarly: 0.008,
+  pickWeightLate: 0.035,
+  maxAlive: 2,
 };
