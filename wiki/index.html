@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BREAKPOINT — Field Manual | Weapons, Hostiles &amp; Deployables</title>
-<meta name="description" content="BREAKPOINT field manual: all 5 weapons, 25 hostile enemy types and 3 deployable support powerups, with stats, behaviours, counter tips and in-engine screenshots.">
+<meta name="description" content="BREAKPOINT field manual: all 5 weapons, 35 hostile enemy types and 3 deployable support powerups, with stats, behaviours, counter tips and in-engine screenshots.">
 <meta name="theme-color" content="#050912">
 <style>
   :root {
@@ -491,7 +491,7 @@
       <span class="eyebrow">EXTRACTION INTEL // CURRENT BUILD</span>
       <h1 id="hero-title">BREAKPOINT<span class="slash">/</span></h1>
       <h2>FIELD MANUAL</h2>
-      <p class="hero-lead">Five districts stand between you and the extraction uplink in <strong>The Core</strong>. This manual covers every weapon in the loadout, all <strong>25 hostile types</strong> and the <strong>3 deployable support powerups</strong> that will try to keep you alive — with base stats, behaviours, the new ADS visor and the counters that actually work.</p>
+      <p class="hero-lead">Five districts stand between you and the extraction uplink in <strong>The Core</strong>. This manual covers every weapon in the loadout, all <strong>35 hostile types</strong> and the <strong>3 deployable support powerups</strong> that will try to keep you alive — with base stats, behaviours, the new ADS visor and the counters that actually work.</p>
       <div class="hero-cta">
         <a class="btn btn-play" href="../index.html">▶ LAUNCH BREAKPOINT</a>
         <a class="btn btn-ghost" href="#weapons">WEAPON LOADOUT</a>
@@ -499,14 +499,14 @@
       </div>
       <div class="hero-stats" aria-label="Wiki summary">
         <div class="hero-stat"><b>08</b><span>ARSENAL</span></div>
-        <div class="hero-stat"><b>25</b><span>HOSTILES</span></div>
+        <div class="hero-stat"><b>35</b><span>HOSTILES</span></div>
         <div class="hero-stat"><b>05</b><span>DISTRICTS</span></div>
       </div>
     </div>
     <aside class="brief-panel" aria-label="Field briefing">
       <div class="brief-head"><span class="pulse" aria-hidden="true"></span> FIELD BRIEFING <span>v1.0</span></div>
       <div class="brief-row"><span>LOADOUT</span><b class="cyan">5 WEAPONS + 3 DEPLOYABLES</b></div>
-      <div class="brief-row"><span>ROSTER</span><b class="orange">25 HOSTILES</b></div>
+      <div class="brief-row"><span>ROSTER</span><b class="orange">35 HOSTILES</b></div>
       <div class="brief-row"><span>BOSSES</span><b>GOLIATH / BEHEMOTH / CONDOR</b></div>
       <div class="brief-row"><span>STARTER</span><b>R-6 LAUNCHER</b></div>
       <div class="brief-row"><span>ROUTE</span><b>HARBOR ROW → THE CORE</b></div>
@@ -653,9 +653,9 @@
     <div class="section-head">
       <div>
         <div class="section-kicker"><span class="num">02 //</span> THREAT DATABASE</div>
-        <h2 id="enemies-title">HOSTILES <span class="count">25</span></h2>
+        <h2 id="enemies-title">HOSTILES <span class="count">35</span></h2>
       </div>
-      <p class="section-desc"><strong>All 25 enemy types, catalogued.</strong> Air drones, ground walkers, support platforms, swarmers and three multi-phase bosses. Filter by class, or search by name, behaviour or counter. Up to <strong>24 hostiles</strong> can be active at once, with one extra slot for boss additions.</p>
+      <p class="section-desc"><strong>All 35 enemy types, catalogued.</strong> Air drones, ground walkers, support platforms, swarmers, three multi-phase bosses and two armored elite mini-bosses. Filter by class, or search by name, behaviour or counter. Up to <strong>24 hostiles</strong> can be active at once, with one extra slot for boss additions.</p>
       <p class="section-footnote">Base HP and score values. Difficulty scales hulls/shields: EASY ×1.00/×1.00 (giants ×0.65), MEDIUM ×1.10/×1.10 (giants ×0.80), HARD ×1.32/×1.30 (giants ×1.00). Threat is a 1–5 difficulty gauge based on HP, damage and disruption.</p>
     </div>
 
@@ -665,19 +665,19 @@
         <input id="enemy-search" type="search" autocomplete="off" placeholder="name, role, behaviour, counter…" aria-controls="enemy-list">
       </label>
       <div class="chips" role="group" aria-label="Category filters">
-        <button class="chip active" type="button" data-filter="all" aria-pressed="true">ALL 25</button>
-        <button class="chip" type="button" data-filter="ground" aria-pressed="false">GROUND 12</button>
-        <button class="chip" type="button" data-filter="air" aria-pressed="false">AIR 13</button>
-        <button class="chip" type="button" data-filter="boss" aria-pressed="false">BOSS 3</button>
-        <button class="chip" type="button" data-filter="support" aria-pressed="false">SUPPORT 4</button>
+        <button class="chip active" type="button" data-filter="all" aria-pressed="true">ALL 35</button>
+        <button class="chip" type="button" data-filter="ground" aria-pressed="false">GROUND 17</button>
+        <button class="chip" type="button" data-filter="air" aria-pressed="false">AIR 18</button>
+        <button class="chip" type="button" data-filter="boss" aria-pressed="false">BOSS 5</button>
+        <button class="chip" type="button" data-filter="support" aria-pressed="false">SUPPORT 7</button>
         <button class="chip" type="button" data-filter="swarm" aria-pressed="false">SWARM 4</button>
-        <button class="chip" type="button" data-filter="melee" aria-pressed="false">MELEE 5</button>
+        <button class="chip" type="button" data-filter="melee" aria-pressed="false">MELEE 6</button>
       </div>
-      <div class="result-count" id="enemy-count" role="status" aria-live="polite">Showing 25 / 25</div>
+      <div class="result-count" id="enemy-count" role="status" aria-live="polite">Showing 35 / 35</div>
     </div>
 
     <div id="enemy-list">
-      <h3 class="group-head" data-group="air">AIR HOSTILES <span class="gcount">13</span> <span class="group-note">drones · gunships · airborne support</span></h3>
+      <h3 class="group-head" data-group="air">AIR HOSTILES <span class="gcount">18</span> <span class="group-note">drones · gunships · airborne support</span></h3>
       <div class="enemy-grid" data-group="air">
 
         <article class="enemy-card" data-kind="air" data-tags="air ranged common" data-search="scout scout drone recon strike drone air ranged common fast, fragile hover drone that circles at stand-off range and peppers you with 22 m/s energy bolts (6 player damage, 64 block damage). the most common early-run pest. one nailer burst or a short arc-7 sweep drops it. rockets work when a few scouts bunch up.  air">
@@ -1030,9 +1030,144 @@
             <div class="counter"><span class="counter-label">COUNTER</span><p>Kill the projector first — its links soak 32% of your damage. Wasp Seeker locks on cleanly; if you can’t reach it, pull the pack beyond 26 m to break the links.</p></div>
           </div>
         </article>
+
+        <article class="enemy-card" data-kind="air" data-tags="air trap" data-search="sower sower floating mine seeder mine seeder seed-pod scatter trap air unarmed drone that scatters hovering proximity mines. global cap 10 mines; each arms in 1 s, expires after 20 s, triggers inside 2.15 m with a 0.12 s fuse, then detonates for a 2.8 m blast (9 player damage, 70 block damage). the underside hatch is a 1.55× weak point. shoot the sower first — its death disarms any remaining mines. pick mines off from range and avoid drifting clusters.  air">
+          <div class="card-media">
+            <img src="images/enemy-sower.jpg" alt="SOWER in-game screenshot" width="900" height="563" loading="lazy" decoding="async">
+            <span class="kind-chip">AIR</span>
+            <span class="card-index">#14</span>
+            
+          </div>
+          <div class="card-body">
+            <div class="title-row">
+              <div class="title-block">
+                <h3>SOWER</h3>
+                <p class="role">Floating mine seeder</p>
+              </div>
+              <div class="threat" title="Threat 2 of 5"><span class="threat-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="threat-num">T2</span></div>
+            </div>
+            <div class="tag-row"><span class="tag">trap</span></div>
+            <dl class="stat-strip">
+              <div><dt>HP</dt><dd>95</dd></div>
+              <div><dt>SCORE</dt><dd>170</dd></div>
+              <div><dt>SPEED</dt><dd>2.6 m/s</dd></div>
+            </dl>
+            
+            <p class="behaviour">Unarmed seed-pod drone that scatters hovering proximity mines. Global cap 10 mines; each arms in 1 s, expires after 20 s, triggers inside 2.15 m with a 0.12 s fuse, then detonates for a 2.8 m blast (9 player damage, 70 block damage). The underside hatch is a 1.55× weak point.</p>
+            <div class="counter"><span class="counter-label">COUNTER</span><p>Shoot the Sower first — its death disarms any remaining mines. Pick mines off from range and avoid drifting clusters.</p></div>
+          </div>
+        </article>
+
+        <article class="enemy-card" data-kind="air" data-tags="air support decoy" data-search="mirage mirage weaver hologram decoy projector support air clones translucent clones that fire weak 3-damage bolts. clones pop in one hit or expire after 8 s; the real core is a 1.5× weak point and the only target the ads visor locks. use the ads visor to pick out the real core, or use splash damage to clear the clones.  air">
+          <div class="card-media">
+            <img src="images/enemy-mirage.jpg" alt="MIRAGE WEAVER in-game screenshot" width="900" height="563" loading="lazy" decoding="async">
+            <span class="kind-chip">AIR</span>
+            <span class="card-index">#15</span>
+            
+          </div>
+          <div class="card-body">
+            <div class="title-row">
+              <div class="title-block">
+                <h3>MIRAGE WEAVER</h3>
+                <p class="role">Hologram decoy projector</p>
+              </div>
+              <div class="threat" title="Threat 3 of 5"><span class="threat-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="threat-num">T3</span></div>
+            </div>
+            <div class="tag-row"><span class="tag">support</span><span class="tag">decoy</span></div>
+            <dl class="stat-strip">
+              <div><dt>HP</dt><dd>105</dd></div>
+              <div><dt>SCORE</dt><dd>230</dd></div>
+              <div><dt>SPEED</dt><dd>4.4 m/s</dd></div>
+            </dl>
+            
+            <p class="behaviour">Projects two translucent hologram clones that fire weak 3-damage bolts. Clones pop in one hit or expire after 8 s; the real core is a 1.5× weak point and the only target the ADS Visor locks onto.</p>
+            <div class="counter"><span class="counter-label">COUNTER</span><p>Use the ADS Visor to pick out the real core, or use splash damage to clear the clones.</p></div>
+          </div>
+        </article>
+
+        <article class="enemy-card" data-kind="air" data-tags="air support" data-search="null null drone null drone electronic-warfare jammer ewar jammer support air unarmed jammer that projects a 13 m static bubble. inside it, player deployables are disabled, jetpack fuel regen is blocked and the visor fills with amber interference; bubbles do not stack. the dish is a 1.6× weak point. kill the dish drone first; fight outside the bubble. your deployables and jetpack systems resume when it dies.  air">
+          <div class="card-media">
+            <img src="images/enemy-null.jpg" alt="NULL DRONE in-game screenshot" width="900" height="563" loading="lazy" decoding="async">
+            <span class="kind-chip">AIR</span>
+            <span class="card-index">#16</span>
+            
+          </div>
+          <div class="card-body">
+            <div class="title-row">
+              <div class="title-block">
+                <h3>NULL DRONE</h3>
+                <p class="role">Electronic-warfare jammer</p>
+              </div>
+              <div class="threat" title="Threat 3 of 5"><span class="threat-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="threat-num">T3</span></div>
+            </div>
+            <div class="tag-row"><span class="tag">support</span></div>
+            <dl class="stat-strip">
+              <div><dt>HP</dt><dd>135</dd></div>
+              <div><dt>SCORE</dt><dd>240</dd></div>
+              <div><dt>SPEED</dt><dd>4.0 m/s</dd></div>
+            </dl>
+            
+            <p class="behaviour">Unarmed jammer that projects a 13 m static bubble. Inside it, player deployables are disabled, jetpack fuel regen is blocked and the visor fills with amber interference; bubbles do not stack. The dish is a 1.6× weak point.</p>
+            <div class="counter"><span class="counter-label">COUNTER</span><p>Kill the dish drone first; fight outside the bubble. Your deployables and jetpack systems resume when it dies.</p></div>
+          </div>
+        </article>
+
+        <article class="enemy-card" data-kind="air" data-tags="air ranged artillery" data-search="watcher watcher off-map strike spotter mortar spotter ranged artillery air orbits high and paints a tracking ground marker for 1.5 s, then calls three staggered mortar impacts (2.9 m blast, 10 player damage, 70 block damage). it cannot strike while recharging, and its red lens is a 1.65× weak point. keep moving out of the rings, and shoot the lens to cancel a strike. killing it mid-lock aborts the whole strike.  air">
+          <div class="card-media">
+            <img src="images/enemy-watcher.jpg" alt="WATCHER in-game screenshot" width="900" height="563" loading="lazy" decoding="async">
+            <span class="kind-chip">AIR</span>
+            <span class="card-index">#17</span>
+            
+          </div>
+          <div class="card-body">
+            <div class="title-row">
+              <div class="title-block">
+                <h3>WATCHER</h3>
+                <p class="role">Off-map strike spotter</p>
+              </div>
+              <div class="threat" title="Threat 3 of 5"><span class="threat-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="threat-num">T3</span></div>
+            </div>
+            <div class="tag-row"><span class="tag">ranged</span><span class="tag">artillery</span></div>
+            <dl class="stat-strip">
+              <div><dt>HP</dt><dd>115</dd></div>
+              <div><dt>SCORE</dt><dd>240</dd></div>
+              <div><dt>SPEED</dt><dd>4.2 m/s</dd></div>
+            </dl>
+            
+            <p class="behaviour">Orbits high and paints a tracking ground marker for 1.5 s, then calls three staggered mortar impacts (2.9 m blast, 10 player damage, 70 block damage). It cannot strike while recharging, and its red lens is a 1.65× weak point.</p>
+            <div class="counter"><span class="counter-label">COUNTER</span><p>Keep moving out of the rings, and shoot the lens to cancel a strike. Killing it mid-lock aborts the whole strike.</p></div>
+          </div>
+        </article>
+
+        <article class="enemy-card is-boss" data-kind="air" data-tags="air boss ranged heavy" data-search="vulture gunship vulture gunship strafing-run elite gunship mini-boss boss air boss ranged heavy armored gunship that orbits 24–30 m out, paints a red strafing lane for 1.2 s, then makes a fast pass firing 7–9 cannon shots (~5 player damage, 45 block damage each). breaking the chin cannon (1.7×) silences strafing and forces a slow withdrawal while the hull stays killable. clear the marked lane and shoot the chin cannon during turns and passes. chin cannon air">
+          <div class="card-media">
+            <img src="images/enemy-vulture.jpg" alt="VULTURE GUNSHIP in-game screenshot" width="900" height="563" loading="lazy" decoding="async">
+            <span class="kind-chip">AIR</span>
+            <span class="card-index">#18</span>
+            <span class="boss-flag">ELITE ENCOUNTER</span>
+          </div>
+          <div class="card-body">
+            <div class="title-row">
+              <div class="title-block">
+                <h3>VULTURE GUNSHIP</h3>
+                <p class="role">Strafing-run elite gunship</p>
+              </div>
+              <div class="threat" title="Threat 4 of 5"><span class="threat-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="threat-num">T4</span></div>
+            </div>
+            <div class="tag-row"><span class="tag">boss</span><span class="tag">ranged</span><span class="tag">heavy</span></div>
+            <dl class="stat-strip">
+              <div><dt>HP</dt><dd>760</dd></div>
+              <div><dt>SCORE</dt><dd>650</dd></div>
+              <div><dt>SPEED</dt><dd>6.4 m/s</dd></div>
+            </dl>
+            <p class="weakpoints"><span>WEAK POINTS</span>CHIN CANNON</p>
+            <p class="behaviour">Armored gunship that orbits 24–30 m out, paints a red strafing lane for 1.2 s, then makes a fast pass firing 7–9 cannon shots (~5 player damage, 45 block damage each). Breaking the Chin Cannon (1.7×) silences strafing and forces a slow withdrawal while the hull stays killable.</p>
+            <div class="counter"><span class="counter-label">COUNTER</span><p>Clear the marked lane and shoot the chin cannon during turns and passes.</p></div>
+          </div>
+        </article>
       </div>
 
-      <h3 class="group-head" data-group="ground">GROUND HOSTILES <span class="gcount">12</span> <span class="group-note">walkers · carriers · bosses</span></h3>
+      <h3 class="group-head" data-group="ground">GROUND HOSTILES <span class="gcount">17</span> <span class="group-note">walkers · carriers · bosses</span></h3>
       <div class="enemy-grid" data-group="ground">
 
         <article class="enemy-card" data-kind="ground" data-tags="ground ranged common" data-search="trooper sapper walker line infantry walker ground ranged common bipedal light assault robot and the usual first ground contact. advances steadily and fires single bolts (5 player damage, 46 block damage). one rocket or a short nailer burst drops it. keep moving to make its slow bolts miss.  ground">
@@ -1358,6 +1493,141 @@
             <div class="counter"><span class="counter-label">COUNTER</span><p>Break the Siege Cannon to silence the salvo, and hit the Ammo Pod for crit damage. Keep circling through the marked shell impacts; use rockets or GL-4 from cover.</p></div>
           </div>
         </article>
+
+        <article class="enemy-card" data-kind="ground" data-tags="ground melee ambush" data-search="underminer underminer burrowing ambush walker burrow drill ambush melee ground burrows under dry streets toward you, leaving a dust wake. after a 1.0–1.15 s pulsing ground ring it erupts in a 2.8 m blast (~8 player damage, 65 block damage), then surfaces for ~2.6 s to make drill swipes. the exposed drill core takes 1.55× damage. only dry streets, max 2 active. keep moving off the ring, then punish the surface window and drill core. ground slam or explosives also work.  ground">
+          <div class="card-media">
+            <img src="images/enemy-underminer.jpg" alt="UNDERMINER in-game screenshot" width="900" height="563" loading="lazy" decoding="async">
+            <span class="kind-chip">GROUND</span>
+            <span class="card-index">#13</span>
+            
+          </div>
+          <div class="card-body">
+            <div class="title-row">
+              <div class="title-block">
+                <h3>UNDERMINER</h3>
+                <p class="role">Burrowing ambush walker</p>
+              </div>
+              <div class="threat" title="Threat 3 of 5"><span class="threat-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="threat-num">T3</span></div>
+            </div>
+            <div class="tag-row"><span class="tag">melee</span><span class="tag">ambush</span></div>
+            <dl class="stat-strip">
+              <div><dt>HP</dt><dd>170</dd></div>
+              <div><dt>SCORE</dt><dd>260</dd></div>
+              <div><dt>SPEED</dt><dd>4.8 m/s</dd></div>
+            </dl>
+            
+            <p class="behaviour">Burrows under dry streets toward you, leaving a dust wake. After a 1.0–1.15 s pulsing ground ring it erupts in a 2.8 m blast (~8 player damage, 65 block damage), then surfaces for ~2.6 s to make drill swipes. The exposed drill core takes 1.55× damage. Only dry streets, max 2 active.</p>
+            <div class="counter"><span class="counter-label">COUNTER</span><p>Keep moving off the ring, then punish the surface window and drill core. Ground slam or explosives also work.</p></div>
+          </div>
+        </article>
+
+        <article class="enemy-card" data-kind="ground" data-tags="ground control" data-search="harpooner harpooner winch harpoon controller cable control ground holds a 15–22 m stand-off, telegraphs a cable sight-line for 0.8 s, then fires. the cable latches and pulls the player or drags deployables; it has 45 hp and can be shot. the winch is a 1.6× weak point, and firing is followed by a ~2 s recovery. break line of sight or sidestep the shot, shoot the cable or winch, or kill the harpooner to release the tether.  ground">
+          <div class="card-media">
+            <img src="images/enemy-harpooner.jpg" alt="HARPOONER in-game screenshot" width="900" height="563" loading="lazy" decoding="async">
+            <span class="kind-chip">GROUND</span>
+            <span class="card-index">#14</span>
+            
+          </div>
+          <div class="card-body">
+            <div class="title-row">
+              <div class="title-block">
+                <h3>HARPOONER</h3>
+                <p class="role">Winch harpoon controller</p>
+              </div>
+              <div class="threat" title="Threat 3 of 5"><span class="threat-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="threat-num">T3</span></div>
+            </div>
+            <div class="tag-row"><span class="tag">control</span></div>
+            <dl class="stat-strip">
+              <div><dt>HP</dt><dd>145</dd></div>
+              <div><dt>SCORE</dt><dd>230</dd></div>
+              <div><dt>SPEED</dt><dd>2.2 m/s</dd></div>
+            </dl>
+            
+            <p class="behaviour">Holds a 15–22 m stand-off, telegraphs a cable sight-line for 0.8 s, then fires. The cable latches and pulls the player or drags deployables; it has 45 HP and can be shot. The winch is a 1.6× weak point, and firing is followed by a ~2 s recovery.</p>
+            <div class="counter"><span class="counter-label">COUNTER</span><p>Break line of sight or sidestep the shot, shoot the cable or winch, or kill the Harpooner to release the tether.</p></div>
+          </div>
+        </article>
+
+        <article class="enemy-card" data-kind="ground" data-tags="ground area fire" data-search="cinder cinder walker fuel-tanker pyromaniac flame fire burning ground area ground after a 0.7 s glow telegraph it sprays a 120° flame cone out to 8.5 m and leaves burning ground patches (max 6, 3.5 s, damage over time). the rear fuel tanks are a 1.65× weak point, and the tanks rupture in a fire burst on death. stay out of the cone and the burning patches, and shoot the rear tanks from range or from the side.  ground">
+          <div class="card-media">
+            <img src="images/enemy-cinder.jpg" alt="CINDER WALKER in-game screenshot" width="900" height="563" loading="lazy" decoding="async">
+            <span class="kind-chip">GROUND</span>
+            <span class="card-index">#15</span>
+            
+          </div>
+          <div class="card-body">
+            <div class="title-row">
+              <div class="title-block">
+                <h3>CINDER WALKER</h3>
+                <p class="role">Fuel-tanker pyromaniac</p>
+              </div>
+              <div class="threat" title="Threat 2 of 5"><span class="threat-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></span><span class="threat-num">T2</span></div>
+            </div>
+            <div class="tag-row"><span class="tag">area</span><span class="tag">fire</span></div>
+            <dl class="stat-strip">
+              <div><dt>HP</dt><dd>105</dd></div>
+              <div><dt>SCORE</dt><dd>180</dd></div>
+              <div><dt>SPEED</dt><dd>3.1 m/s</dd></div>
+            </dl>
+            
+            <p class="behaviour">After a 0.7 s glow telegraph it sprays a 120° flame cone out to 8.5 m and leaves burning ground patches (max 6, 3.5 s, damage over time). The rear fuel tanks are a 1.65× weak point, and the tanks rupture in a fire burst on death.</p>
+            <div class="counter"><span class="counter-label">COUNTER</span><p>Stay out of the cone and the burning patches, and shoot the rear tanks from range or from the side.</p></div>
+          </div>
+        </article>
+
+        <article class="enemy-card" data-kind="ground" data-tags="ground support" data-search="rampart rampart engineer rampart engineer barricade engineer support barricade energy barricade ground builds up to two destructible energy barricades (~3 m wide, ~140 hp, 1.2 s build telegraph) that block bullets and player movement. barricades collapse when the rampart dies; the backpack fabricator is a 1.65× weak point. shoot or blow up the barricades, or flank and jetpack over them. kill the backpack fabricator to stop the builds.  ground">
+          <div class="card-media">
+            <img src="images/enemy-rampart.jpg" alt="RAMPART ENGINEER in-game screenshot" width="900" height="563" loading="lazy" decoding="async">
+            <span class="kind-chip">GROUND</span>
+            <span class="card-index">#16</span>
+            
+          </div>
+          <div class="card-body">
+            <div class="title-row">
+              <div class="title-block">
+                <h3>RAMPART ENGINEER</h3>
+                <p class="role">Barricade engineer</p>
+              </div>
+              <div class="threat" title="Threat 3 of 5"><span class="threat-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i><i class=""></i></span><span class="threat-num">T3</span></div>
+            </div>
+            <div class="tag-row"><span class="tag">support</span></div>
+            <dl class="stat-strip">
+              <div><dt>HP</dt><dd>165</dd></div>
+              <div><dt>SCORE</dt><dd>250</dd></div>
+              <div><dt>SPEED</dt><dd>2.3 m/s</dd></div>
+            </dl>
+            
+            <p class="behaviour">Builds up to two destructible energy barricades (~3 m wide, ~140 HP, 1.2 s build telegraph) that block bullets and player movement. Barricades collapse when the Rampart dies; the backpack fabricator is a 1.65× weak point.</p>
+            <div class="counter"><span class="counter-label">COUNTER</span><p>Shoot or blow up the barricades, or flank and jetpack over them. Kill the backpack fabricator to stop the builds.</p></div>
+          </div>
+        </article>
+
+        <article class="enemy-card is-boss" data-kind="ground" data-tags="ground boss ranged heavy" data-search="magcrane magcrane magnetic crane mini-boss crane arm elite boss ground ranged heavy magnetic crane walker that locks a scrap prop for 1.3–1.5 s, lifts it and hurls it along a marked arc (4 m blast, 12 player damage plus 14 direct, 120 block damage). breaking the crane arm (1.75×) drops the prop, permanently disables hurling and forces a slow stomp (14 damage). enrages with a glow at 55% hp. shoot the glowing crane arm during the lock, keep out of the landing ring, and use rockets or gl-4. crane arm ground">
+          <div class="card-media">
+            <img src="images/enemy-magcrane.jpg" alt="MAGCRANE in-game screenshot" width="900" height="563" loading="lazy" decoding="async">
+            <span class="kind-chip">GROUND</span>
+            <span class="card-index">#17</span>
+            <span class="boss-flag">ELITE ENCOUNTER</span>
+          </div>
+          <div class="card-body">
+            <div class="title-row">
+              <div class="title-block">
+                <h3>MAGCRANE</h3>
+                <p class="role">Magnetic crane mini-boss</p>
+              </div>
+              <div class="threat" title="Threat 4 of 5"><span class="threat-dots" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class=""></i></span><span class="threat-num">T4</span></div>
+            </div>
+            <div class="tag-row"><span class="tag">boss</span><span class="tag">ranged</span><span class="tag">heavy</span></div>
+            <dl class="stat-strip">
+              <div><dt>HP</dt><dd>720</dd></div>
+              <div><dt>SCORE</dt><dd>620</dd></div>
+              <div><dt>SPEED</dt><dd>1.8 m/s</dd></div>
+            </dl>
+            <p class="weakpoints"><span>WEAK POINTS</span>CRANE ARM</p>
+            <p class="behaviour">Locks a scrap prop with a 1.3–1.5 s magnetic charge, lifts it and hurls it along a marked arc (4 m blast, 12 player damage plus 14 direct, 120 block damage). Breaking the Crane Arm (1.75×) drops the prop, permanently disables hurling and forces a slow stomp (14 damage). Enrages with a glow at 55% HP.</p>
+            <div class="counter"><span class="counter-label">COUNTER</span><p>Shoot the glowing crane arm during the lock, keep out of the landing ring, and use rockets or GL-4.</p></div>
+          </div>
+        </article>
       </div>
 
       <div class="empty-state" id="empty-state" hidden>NO HOSTILES MATCH THOSE PARAMETERS — CLEAR THE SEARCH OR CHANGE THE FILTER.</div>
@@ -1466,7 +1736,7 @@
       <a href="https://github.com/flash1293/breakpoint" target="_blank" rel="noopener">GitHub source ↗</a>
       <a href="#top">Back to top ↑</a>
     </nav>
-    <p class="fineprint">BREAKPOINT Field Manual — a static companion to the game. All 33 screenshots were captured in-engine from the current build. Stats are base tuning values and may be adjusted by difficulty and balance passes. No external fonts, trackers or assets.</p>
+    <p class="fineprint">BREAKPOINT Field Manual — a static companion to the game. All 43 screenshots were captured in-engine from the current build. Stats are base tuning values and may be adjusted by difficulty and balance passes. No external fonts, trackers or assets.</p>
   </div>
 </footer>
 
