@@ -1,5 +1,7 @@
-// Expansion enemy definition stub — OWNER: rampart worker.
-// Edit this file (and plugins/rampart.js) only.
+// Expansion enemy definition — OWNER: rampart worker.
+// RAMPART ENGINEER: tracked ground support that anchors destructible energy
+// barricades between itself and its threat. No direct gun; barricades are
+// plugin-owned expTargets (see plugins/rampart.js).
 export default {
   id: 'rampart',
   name: 'RAMPART ENGINEER',
@@ -20,14 +22,15 @@ export default {
   deathPlayerDamage: 5,
   fireMin: 99,
   fireMax: 99,
+  noShoot: true,
   shotSpeed: 0,
   shotRadius: 0,
   shotBlockDamage: 0,
   shotPlayerDamage: 0,
   directPlayerDamage: 0,
-  // Ambient spawn table gating (set by worker).
-  pickMinDepth: 1,
-  pickWeightEarly: 0,
-  pickWeightLate: 0,
-  maxAlive: 0,
+  // Ambient spawn table gating: joins from the second district onward.
+  pickMinDepth: 0.32,
+  pickWeightEarly: 0.012,
+  pickWeightLate: 0.035,
+  maxAlive: 2,
 };
