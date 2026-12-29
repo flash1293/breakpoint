@@ -1,5 +1,4 @@
-// Expansion enemy definition stub — OWNER: sower worker.
-// Edit this file (and plugins/sower.js) only.
+// SOWER — Air T2 floating-mine seeder.
 export default {
   id: 'sower',
   name: 'SOWER',
@@ -25,9 +24,23 @@ export default {
   shotBlockDamage: 0,
   shotPlayerDamage: 0,
   directPlayerDamage: 0,
-  // Ambient spawn table gating (set by worker).
-  pickMinDepth: 1,
-  pickWeightEarly: 0,
-  pickWeightLate: 0,
-  maxAlive: 0,
+  // Unarmed: the base air updater must never fall through to _fire().
+  noShoot: true,
+  // Seed mine pacing + mine tuning read by the plugin.
+  seedMin: 1.6,
+  seedMax: 2.2,
+  mineArmTime: 1.0,
+  mineExpireTime: 20,
+  mineCap: 10,
+  mineTriggerRadius: 2.15,
+  mineVerticalRange: 2.2,
+  mineBlastRadius: 2.8,
+  mineBlockDamage: 70,
+  minePlayerDamage: 9,
+  hatchDamageMult: 1.55,
+  // Ambient spawn table gating.
+  pickMinDepth: 0.22,
+  pickWeightEarly: 0.02,
+  pickWeightLate: 0.035,
+  maxAlive: 2,
 };
