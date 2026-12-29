@@ -48,7 +48,7 @@ export const DIFFICULTY_PRESETS = {
   medium: {
     id: 'medium',
     label: 'MEDIUM',
-    tagline: 'A small step up from EASY — slightly tougher waves and hits, plus the section-lock gates, checkpoints and district objectives. Clear all 3 sectors to advance.',
+    tagline: 'A small step up from EASY — slightly tougher waves and hits, plus the section-lock gates, checkpoints and district objectives. Clear each district section to advance.',
     // Spawner (kept close to EASY; a modest step up in pressure)
     enemyMaxAlive: 10,
     enemyInitial: 2,

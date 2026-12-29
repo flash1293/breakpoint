@@ -131,9 +131,21 @@ const PROJECTOR_LINK_PRIORITY = {
   scout: 3,
 };
 
-// Sector-clearing local-z bands (chunk-local space: south entry -> north exit)
-const AREA_SECTOR_NAMES = ['SOUTH', 'MID', 'NORTH'];
-const AREA_SECTOR_KEYS = ['S', 'M', 'N'];
+// One clearable section covers a district's whole chunk (HARBOR ROW .. THE CORE).
+const AREA_SECTION_KEY = 'D';
+// Single-body standard hostiles used by the guaranteed live-district pressure fallback.
+const LIVE_PRESSURE_SIMPLE = ['trooper', 'scout', 'leaper', 'rammer'];
+const LIVE_PRESSURE_ALLOWED = new Set([
+  ...LIVE_PRESSURE_SIMPLE,
+  'brute',
+  'bomber',
+  'hornet',
+  'tesla',
+  'lancer',
+  'rocketeer',
+  'artillery',
+  'bulwark',
+]);
 
 // Reused scratch buffer for the jagged tether beam polyline
 const _tetherPts = new Float32Array(3 * (TETHER_BEAM_SEGMENTS + 1));
@@ -212,6 +224,7 @@ export class EnemySystem {
     this.expTargets = [];
     this.spawnTimer = ENEMIES.initialDelay;
     this.spawnCounter = 0;
+    this._livePressureCooldown = 0;
     this.nextId = 1;
     this.areas = [];
     this._allCleared = false;
@@ -3741,11 +3754,11 @@ export class EnemySystem {
   }
 
   // =========================================================================
-  // Sector clearing (15 sectors: 3 local-z bands per chunk)
+  // Section clearing (one section per district/chunk, higher quotas)
   // =========================================================================
 
   get totalAreas() {
-    return NUM_CHUNKS * 3;
+    return NUM_CHUNKS;
   }
 
   get clearedCount() {
@@ -3755,14 +3768,15 @@ export class EnemySystem {
   }
 
   _areaQuota() {
+    // Merged 3-sector totals: EASY 3x5, MEDIUM 3x7, HARD 3x11 kills per district.
     const mode = this.game && this.game.difficulty;
-    if (mode === 'easy') return 5;
-    if (mode === 'medium') return 7;
-    if (mode === 'hard') return 11;
-    return ENEMIES.areaKillsToClear ?? 8;
+    if (mode === 'easy') return 15;
+    if (mode === 'medium') return 21;
+    if (mode === 'hard') return 33;
+    return (ENEMIES.areaKillsToClear ?? 8) * 3;
   }
 
-  /** True while a district still has at least one uncleared sector. */
+  /** True while a district's single section is still uncleared. */
   _districtHasUncleared(chunk) {
     for (const a of this.areas) {
       if (a.chunk === chunk && !a.cleared) return true;
@@ -3771,9 +3785,9 @@ export class EnemySystem {
   }
 
   /**
-   * HARD ambient spawn district restriction:
-   * - number: ambient reinforcements must stay in the current objective
-   *   district (the update loop further narrows them to the marked sector);
+   * HARD/MEDIUM ambient spawn district restriction:
+   * - number: ambient reinforcements and guaranteed live pressure stay in the
+   *   current objective district's uncleared section;
    * - null: no ambient reinforcements (hold/finale/after all objectives);
    * - undefined: unrestricted (EASY / non-objective modes).
    */
@@ -3795,32 +3809,27 @@ export class EnemySystem {
     const areas = [];
     for (let chunk = 0; chunk < NUM_CHUNKS; chunk++) {
       const district = DISTRICTS[chunk] || `DISTRICT ${chunk + 1}`;
-      for (let sector = 0; sector < 3; sector++) {
-        const sectorName = AREA_SECTOR_NAMES[sector];
-        areas.push({
-          id: chunk * 3 + sector,
-          chunk,
-          sector,
-          key: AREA_SECTOR_KEYS[sector],
-          name: `${district} ${sectorName}`,
-          label: `${district} · ${sectorName}`,
-          kills: 0,
-          quota,
-          cleared: false,
-        });
-      }
+      areas.push({
+        id: chunk,
+        chunk,
+        sector: 0,
+        key: AREA_SECTION_KEY,
+        name: district,
+        label: `${district} · SECTION`,
+        kills: 0,
+        quota,
+        cleared: false,
+      });
     }
     this.areas = areas;
     this._allCleared = false;
   }
 
-  /** Resolve the sector containing a world z coordinate. */
+  /** Resolve the single district section containing a world z coordinate. */
   areaAtZ(z) {
     if (!this.areas.length) return null;
     const chunk = clamp(Math.floor(-z / CHUNK_LEN + 0.5), 0, NUM_CHUNKS - 1);
-    const lz = z + chunk * CHUNK_LEN;
-    const sector = lz >= 24 ? 0 : lz >= -20 ? 1 : 2;
-    return this.areas[chunk * 3 + sector] || null;
+    return this.areas[chunk] || null;
   }
 
   isAreaClearedZ(z) {
@@ -3841,7 +3850,7 @@ export class EnemySystem {
     }));
   }
 
-  /** Remove any queued spawn markers whose position lies inside a cleared sector. */
+  /** Remove any queued spawn markers whose position lies inside a cleared section. */
   _clearAreaPending(areaId) {
     for (let i = this.pending.length - 1; i >= 0; i--) {
       const p = this.pending[i];
@@ -3850,7 +3859,7 @@ export class EnemySystem {
     }
   }
 
-  /** Count a player kill toward its sector and clear it when the quota is met. */
+  /** Count a player kill toward its district section and clear it at quota. */
   _registerAreaKill(z) {
     const area = this.areaAtZ(z);
     if (!area || area.cleared) return;
@@ -3861,7 +3870,7 @@ export class EnemySystem {
     if (this.game.onAreaCleared) this.game.onAreaCleared({ ...area });
     if (this.clearedCount >= this.totalAreas && !this._allCleared) {
       this._allCleared = true;
-      // every sector is quiet now: drop anything still waiting to spawn
+      // every section is quiet now: drop anything still waiting to spawn
       for (let i = this.pending.length - 1; i >= 0; i--) this._removePending(i, false);
       if (this.game.onAllAreasCleared) this.game.onAllAreasCleared();
     }
@@ -4520,6 +4529,94 @@ export class EnemySystem {
           p.typeId === 'brute' || p.typeId === 'bomber' || p.typeId === 'rammer' || p.typeId === 'giant' || p.typeId === 'behemoth' || p.typeId === 'carrier',
         );
       }
+    }
+  }
+
+  // =========================================================================
+  // Guaranteed live section pressure
+  // =========================================================================
+
+  /** Count actual spawned hostiles physically inside a district's chunk. */
+  _countDistrictHostiles(district) {
+    let n = 0;
+    for (const e of this.enemies) {
+      if (!e.alive || e.brood) continue;
+      const area = e.pos ? this.areaAtZ(e.pos.z) : null;
+      if (area && area.chunk === district) n++;
+    }
+    return n;
+  }
+
+  /** Candidate single-body hostile types: the rolled roster type, then simple ones. */
+  _livePressureTypes() {
+    const rolled = this._pickType();
+    if (LIVE_PRESSURE_ALLOWED.has(rolled)) {
+      return [rolled, ...LIVE_PRESSURE_SIMPLE.filter((t) => t !== rolled)];
+    }
+    return LIVE_PRESSURE_SIMPLE;
+  }
+
+  /** Spawn one valid hostile immediately inside the target district section. */
+  _forceLiveSectionHostile(district, areaId) {
+    const attempts = [
+      { hardDistrict: district, hardAreaId: areaId },
+      { hardDistrict: district, hardAreaId: areaId, minTargetDist: 8, minDist: 12, relaxedMin: 10 },
+    ];
+    for (const typeId of this._livePressureTypes()) {
+      const spec = ENEMIES.types[typeId];
+      if (!spec) continue;
+      for (const opts of attempts) {
+        const pos = this._pickSpawn(typeId, 1, opts);
+        if (!pos) continue;
+        const enemy = this._spawnEnemy(typeId, pos);
+        if (!enemy) continue;
+        if (this.game.onEnemySpawnWarning) this.game.onEnemySpawnWarning(typeId, enemy.pos);
+        const heavy =
+          typeId === 'brute' ||
+          typeId === 'bomber' ||
+          typeId === 'rammer' ||
+          typeId === 'giant' ||
+          typeId === 'behemoth' ||
+          typeId === 'carrier' ||
+          typeId === 'minelayer' ||
+          typeId === 'projector';
+        if (this.audio.enemySpawn) this.audio.enemySpawn(heavy);
+        return enemy;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * While a gated objective's district section is uncleared, keep at least one
+   * actual spawned hostile alive in that district: accelerate the soonest
+   * pending marker in the district, or spawn a valid hostile immediately when
+   * no marker is waiting. Runs after the normal ambient spawn pass and stops
+   * as soon as the section clears, hold starts or the game leaves play.
+   */
+  _ensureLiveSectionPressure(dt, district, areaId) {
+    if (this._livePressureCooldown > 0) {
+      this._livePressureCooldown = Math.max(0, this._livePressureCooldown - dt);
+    }
+    if (!this._districtHasUncleared(district)) return;
+    if (this._countDistrictHostiles(district) > 0) return;
+    let soonest = null;
+    for (const p of this.pending) {
+      const area = this.areaAtZ(p.pos.z);
+      if (!area || area.chunk !== district) continue;
+      if (!soonest || p.timer < soonest.timer) soonest = p;
+    }
+    if (soonest) {
+      if (soonest.timer > 0.05) soonest.timer = 0.05;
+      return;
+    }
+    if (this._livePressureCooldown > 0) return;
+    const enemy = this._forceLiveSectionHostile(district, areaId);
+    if (enemy) {
+      this.spawnCounter++;
+      this.spawnTimer = Math.min(Number.isFinite(this.spawnTimer) ? this.spawnTimer : 0.6, 0.6);
+    } else {
+      this._livePressureCooldown = 0.15;
     }
   }
 
@@ -5498,6 +5595,7 @@ export class EnemySystem {
     this.time = 0;
     this.elapsedRun = 0;
     this.spawnTimer = ENEMIES.initialDelay;
+    this._livePressureCooldown = 0;
     this._buildAreas();
     // opening wave: mixed units + a critter pack, telegraphed one wave at a time
     const cap = this._effectiveMaxAlive(0);
@@ -7274,8 +7372,8 @@ export class EnemySystem {
       if (p.timer <= 0) this._removePending(i, true);
     }
 
-    // HARD objectives restrict ambient reinforcements to the current district's
-    // uncleared sectors so sector clearing is finite and readable.
+    // Gated objectives restrict ambient reinforcements to the current district's
+    // uncleared section so section clearing is finite and readable.
     const hardDistrict = this._ambientHardDistrict();
     let hardAreaId = undefined;
     if (Number.isFinite(hardDistrict)) {
@@ -7321,6 +7419,12 @@ export class EnemySystem {
         const paceMult = lerp(ENEMIES.earlySpawnMult ?? 1, 1, paceRamp);
         this.spawnTimer = base * this._rr(0.85, 1.18) * paceMult;
       }
+    }
+
+    // Guaranteed live pressure: while the active gated section is uncleared,
+    // never leave the player without an actual spawned hostile in that district.
+    if (playing && game.state === 'playing' && Number.isFinite(hardDistrict) && !hardAmbientBlocked) {
+      this._ensureLiveSectionPressure(dt, hardDistrict, hardAreaId);
     }
 
     const px = player.pos.x;

@@ -718,7 +718,7 @@ export class HUD {
     }
     if (this.directiveSub) this.directiveSub.hidden = true;
     setText(this.objectiveTitle, '');
-    setText(this.objectiveProgress, '0/3 · GATE LOCKED');
+    setText(this.objectiveProgress, 'SECTION 0/1 · GATE LOCKED');
     if (this.objectiveCheckpoint) {
       this.objectiveCheckpoint.hidden = true;
       this.objectiveCheckpoint.classList.remove('reached');

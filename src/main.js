@@ -9,6 +9,7 @@ import {
   CHUNK_CELLS,
   CHUNK_LEN,
   CORRIDOR,
+  DISTRICTS,
   ENEMIES,
   MAX_CHAIN,
   NUM_CHUNKS,
@@ -126,7 +127,8 @@ const HARD_OBJECTIVES = [
   { title: 'HOLD THE EXTRACTION UPLINK', district: null, checkpointIndex: null },
 ];
 const HARD_BEACON_OBJECTIVE_INDEX = HARD_OBJECTIVES.length - 1;
-const HARD_SECTION_SECTORS_REQUIRED = 3;
+// Each district/gate has ONE clearable section; 1/1 cleared opens its gate.
+const HARD_SECTION_SECTORS_REQUIRED = 1;
 const CORE_TARGET_Z = TARGET.localZ - TARGET.chunk * CHUNK_LEN;
 // World-space Z of the five locked section boundaries: the blast-gate wall
 // between districts 0-3, and the Core compound approach before the uplink.
@@ -1541,8 +1543,8 @@ class Game {
 
   /**
    * Safety net spawn picker: same checks as EnemySystem._pickSpawn but ignores
-   * sector-clear restrictions so guaranteed bosses and hold waves cannot be
-   * silenced by cleared sectors.
+   * section-clear restrictions so guaranteed bosses and hold waves cannot be
+   * silenced by cleared sections.
    */
   _pickForcedSpawn(typeId, opts = {}) {
     // Prefer EnemySystem's scored side-lane spawn picker first (it supports
@@ -1763,7 +1765,7 @@ class Game {
       if (enc.done) continue;
       const encArea = this.enemies.areaAtZ ? this.enemies.areaAtZ(enc.z) : null;
       if (!enc.boss) {
-        // a cleared sector stays quiet: skip its scripted waves for the rest of the run
+        // a cleared section stays quiet: skip its scripted waves for the rest of the run
         if (encArea && encArea.cleared) {
           enc.done = true;
           continue;
@@ -2109,7 +2111,7 @@ class Game {
   }
 
   // =========================================================================
-  // Locked HARD section gates (force full sector clears before advancing)
+  // Locked HARD section gates (force a full district section clear before advancing)
   // =========================================================================
 
   _makeGateEnergyTexture() {
@@ -2177,7 +2179,7 @@ class Game {
     x.shadowBlur = 6;
     x.font = '800 30px Arial, Helvetica, sans-serif';
     x.fillStyle = '#ffb060';
-    x.fillText('CLEAR ALL 3 SECTORS TO UNLOCK', c.width / 2, 132);
+    x.fillText('CLEAR THIS SECTION TO UNLOCK', c.width / 2, 132);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
@@ -2324,8 +2326,8 @@ class Game {
     const idx = this.hardObjectiveIndex;
     for (let k = 0; k < gates.length; k++) {
       const g = gates[k];
-      const sectors = this._districtClearedCount(k);
-      const shouldOpen = idx > k || (idx === k && sectors >= HARD_SECTION_SECTORS_REQUIRED);
+      const cleared = this._districtClearedCount(k);
+      const shouldOpen = idx > k || (idx === k && cleared >= HARD_SECTION_SECTORS_REQUIRED);
       if (shouldOpen) {
         if (!this.hardGatesOpened[k]) this._openHardSectionGate(k);
         g.group.visible = false;
@@ -2361,12 +2363,11 @@ class Game {
       const now = performance.now();
       if (now - (this._gateBumpAt || -99999) > 2200) {
         this._gateBumpAt = now;
-        const obj = HARD_OBJECTIVES[idx];
         const cleared = this._districtClearedCount(idx);
         if (this.audio && typeof this.audio.empty === 'function') this.audio.empty();
         this.hud.toast({
           site: 'SECTION LOCKED',
-          sub: [{ text: `${cleared}/3 SECTORS`, hot: true }],
+          sub: [{ text: `${DISTRICTS[idx] || 'DISTRICT'} · ${cleared}/${HARD_SECTION_SECTORS_REQUIRED} CLEARED`, hot: true }],
           points: null,
         });
       }
@@ -2416,7 +2417,7 @@ class Game {
     const cleared = this._districtClearedCount(objective.district) >= HARD_SECTION_SECTORS_REQUIRED;
     const cpReached = !!this.hardCheckpointsReached[objective.checkpointIndex];
     // No forward-completion shortcuts: the district's gate/checkpoint must be
-    // reached AND all three sectors must be cleared before the objective ends.
+    // reached AND its single section must be cleared before the objective ends.
     const complete = cpReached && cleared;
     if (!complete) return;
     // Prefer the furthest checkpoint actually reached: fallback completion past
@@ -2506,14 +2507,13 @@ class Game {
       const cur = current && current.chunk === objective.district ? current : null;
       sector = {
         key: targetArea.key,
-        side: this._sectorSideName(targetArea.key),
-        name: `${this._sectorSideName(targetArea.key)} SECTOR`,
+        name: targetArea.name,
+        label: targetArea.label,
         kills: targetArea.kills,
         quota: targetArea.quota,
         remaining: Math.max(0, targetArea.quota - targetArea.kills),
         inside: !!(cur && cur.id === targetArea.id),
         currentKey: cur ? cur.key : null,
-        currentSide: cur ? this._sectorSideName(cur.key) : null,
         currentKills: cur ? cur.kills : 0,
         currentQuota: cur ? cur.quota : 0,
         currentCleared: cur ? !!cur.cleared : false,
@@ -2523,7 +2523,7 @@ class Game {
       index,
       count,
       title: objective.title,
-      progressText: `SECTORS CLEARED ${cleared}/${HARD_SECTION_SECTORS_REQUIRED} · GATE ${cleared >= HARD_SECTION_SECTORS_REQUIRED ? (reached ? 'REACHED' : 'OPEN') : 'LOCKED'}`,
+      progressText: `SECTION ${cleared}/${HARD_SECTION_SECTORS_REQUIRED} · GATE ${cleared >= HARD_SECTION_SECTORS_REQUIRED ? (reached ? 'REACHED' : 'OPEN') : 'LOCKED'}`,
       checkpointText: savedText,
       checkpointReached: reached,
       gateName: cpDef ? cpDef.name : 'GATE',
@@ -2535,48 +2535,21 @@ class Game {
     };
   }
 
-  /** Uncleared target sector for a district: current sector first, else nearest. */
+  /** The district's uncleared section, or null once it has been cleared. */
   _nearestUnclearedSector(district) {
-    if (!this.enemies || !this.enemies.areas || !this.player) return null;
-    const px = this.player.pos.x;
-    const pz = this.player.pos.z;
-    if (typeof this.enemies.areaAtZ === 'function') {
-      const current = this.enemies.areaAtZ(pz);
-      if (current && current.chunk === district && !current.cleared) return current;
-    }
-    let best = null;
-    let bestDist = Infinity;
+    if (!this.enemies || !this.enemies.areas) return null;
     for (const area of this.enemies.areas) {
-      if (area.chunk !== district || area.cleared) continue;
-      const z = this._sectorCenterZ(area.chunk, area.sector);
-      const d = Math.hypot(px, pz - z);
-      if (d < bestDist) {
-        bestDist = d;
-        best = area;
-      }
+      if (area.chunk === district && !area.cleared) return area;
     }
-    return best;
-  }
-
-  _sectorSideName(key) {
-    return key === 'S' ? 'SOUTH' : key === 'M' ? 'MID' : 'NORTH';
-  }
-
-  /** World-space centre z of a district sector (see EnemySystem.areaAtZ). */
-  _sectorCenterZ(chunk, sector) {
-    const local = sector === 0
-      ? (24 + CHUNK_LEN * 0.5) * 0.5
-      : sector === 1
-        ? 2
-        : (-20 - CHUNK_LEN * 0.5) * 0.5;
-    return local - chunk * CHUNK_LEN;
+    return null;
   }
 
   /**
    * Active objective waypoint for the HUD marker: where the player should go
-   * next. HARD district objectives route to the nearest uncleared sector, then
-   * to the district gate; the finale/hold routes to the extraction uplink and
-   * warns when the hold zone is left. Returns null when nothing to point at.
+   * next. District objectives guide toward the district's gate/checkpoint while
+   * its single section is uncleared, then to the gate itself; the finale/hold
+   * routes to the extraction uplink and warns when the hold zone is left.
+   * Returns null when nothing to point at.
    */
   getObjectiveWaypoint() {
     if (this.state !== 'playing' || !this.world || !this.player) return null;
@@ -2614,23 +2587,23 @@ class Game {
     }
 
     const districtDone = this._districtClearedCount(objective.district) >= HARD_SECTION_SECTORS_REQUIRED;
+    const cp = HARD_CHECKPOINTS[objective.checkpointIndex];
     if (!districtDone) {
-      // Guide to the nearest uncleared sector centre in this district.
+      // One section covers the whole district: guide toward its district
+      // gate/checkpoint while the section kill quota is still open.
       const best = this._nearestUnclearedSector(objective.district);
       if (best) {
-        const side = this._sectorSideName(best.key);
         return make(
-          0,
-          this._sectorCenterZ(best.chunk, best.sector),
+          cp ? cp.x : 0,
+          cp ? cp.z : -(objective.district * CHUNK_LEN),
           2.3,
           'sector',
-          `CLEAR ${side} SECTOR`,
+          `CLEAR ${best.name}`,
           { sector: best.key, district: objective.district, target: 'sector' },
         );
       }
     }
 
-    const cp = HARD_CHECKPOINTS[objective.checkpointIndex];
     if (cp) {
       return make(cp.x, cp.z, 2.3, 'gate', 'REACH GATE', {
         gate: cp.name,
@@ -3285,27 +3258,33 @@ class Game {
     this._maybeDrop(enemy.pos, chance);
   }
 
-  /** Called by EnemySystem when the player's kill quota clears a sector. */
+  /** Called by EnemySystem when the player's kill quota clears a district section. */
   onAreaCleared(info) {
     if (!info) return;
     const bonus = 200;
     this.score += bonus;
     this.screenFlash = Math.max(this.screenFlash, 0.18);
     const districtCleared = this._districtClearedCount(info.chunk);
+    const gated = this._hardObjectivesEnabled();
     this.hud.toast({
-      site: 'SECTOR CLEARED',
-      sub: [{ text: `${info.label} · ${districtCleared}/${HARD_SECTION_SECTORS_REQUIRED}`, hot: true }],
+      site: gated ? 'SECTION CLEARED · GATE UNLOCKED' : 'SECTION CLEARED',
+      sub: [{
+        text: gated
+          ? `${info.name} · ${districtCleared}/${HARD_SECTION_SECTORS_REQUIRED}`
+          : `${info.name} · ${this.enemies.clearedCount}/${this.enemies.totalAreas}`,
+        hot: true,
+      }],
       points: bonus,
     });
     if (this.audio.checkpointAlarm) this.audio.checkpointAlarm();
   }
 
-  /** Called once when every sector in the corridor is cleared. */
+  /** Called once when every district section in the corridor is cleared. */
   onAllAreasCleared() {
     const bonus = 1000;
     this.score += bonus;
     this.screenFlash = Math.max(this.screenFlash, 0.28);
-    this.hud.toast({ site: 'ALL SECTORS CLEARED', points: bonus });
+    this.hud.toast({ site: 'ALL SECTIONS CLEARED', points: bonus });
     if (this.audio.checkpointAlarm) this.audio.checkpointAlarm();
   }
 
