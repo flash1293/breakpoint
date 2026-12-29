@@ -1,14 +1,14 @@
-// Expansion enemy definition stub — OWNER: harpooner worker.
-// Edit this file (and plugins/harpooner.js) only.
+// Expansion enemy definition — OWNER: harpooner worker.
 export default {
   id: 'harpooner',
   name: 'HARPOONER',
   ground: true,
+  noShoot: true,
   hp: 145,
   score: 230,
   speed: 2.2,
   accel: 6,
-  prefDist: 16,
+  prefDist: 18,
   hover: 0,
   centerH: 1.35,
   radius: 0.8,
@@ -26,8 +26,29 @@ export default {
   shotPlayerDamage: 0,
   directPlayerDamage: 0,
   // Ambient spawn table gating (set by worker).
-  pickMinDepth: 1,
-  pickWeightEarly: 0,
-  pickWeightLate: 0,
-  maxAlive: 0,
+  pickMinDepth: 0.3,
+  pickWeightEarly: 0.015,
+  pickWeightLate: 0.05,
+  maxAlive: 2,
+  // Harpoon pull-controller tuning.
+  // Shot cadence ≈ telegraph 0.8 + recovery 2.0 + idle 1.6–2.4 ≈ 4.4–5.2 s.
+  harpoonRange: 22,
+  harpoonBreakRange: 26,
+  harpoonMinRange: 3.5,
+  harpoonTelegraph: 0.8,
+  harpoonRecovery: 2.0,
+  harpoonTetherMax: 2.2,
+  harpoonCooldownMin: 1.6,
+  harpoonCooldownMax: 2.4,
+  harpoonDodgeRadius: 2.0,
+  harpoonDamage: 12,
+  harpoonPullImpulse: 5.0,
+  harpoonPullInterval: 0.11,
+  harpoonDragSpeed: 5.0,
+  harpoonContactDamage: 30,
+  harpoonCableHp: 45,
+  harpoonCableRadius: 0.55,
+  harpoonWinchLocal: [0, -0.3, 0.52],
+  harpoonWeakpointRadius: 0.55,
+  harpoonWeakpointMult: 1.6,
 };
