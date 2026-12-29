@@ -1,9 +1,10 @@
-// Expansion enemy definition stub — OWNER: cinder worker.
-// Edit this file (and plugins/cinder.js) only.
+// Expansion enemy definition — CINDER WALKER (ground T2 fire/area denial).
+// OWNER: cinder worker. Edit alongside plugins/cinder.js only.
 export default {
   id: 'cinder',
   name: 'CINDER WALKER',
   ground: true,
+  noShoot: true,
   hp: 105,
   score: 180,
   speed: 3.1,
@@ -25,9 +26,27 @@ export default {
   shotBlockDamage: 0,
   shotPlayerDamage: 0,
   directPlayerDamage: 0,
-  // Ambient spawn table gating (set by worker).
-  pickMinDepth: 1,
-  pickWeightEarly: 0,
-  pickWeightLate: 0,
-  maxAlive: 0,
+  // Flame-cone attack: telegraph -> 120 degree close-range cone -> lingering fire.
+  flameTelegraph: 0.7,
+  flameConeTime: 0.5,
+  flameConeRange: 8.5,
+  flameConeHalfAngle: 60,
+  flameTriggerRange: 9.5,
+  flameFaceDot: 0.5,
+  flameConeDamage: 22,
+  flameConeCooldown: 2.2,
+  // Lingering burning ground patches (global pool, capped).
+  burnPatchTtl: 3.5,
+  burnPatchRadius: 1.85,
+  burnPatchMax: 6,
+  burnPatchTick: 0.5,
+  burnPatchPlayerDamage: 3.2,
+  burnPatchDeployableDamage: 3.0,
+  // Rear twin fuel canisters weak point.
+  weakPointMult: 1.65,
+  // Ambient spawn table gating.
+  pickMinDepth: 0.16,
+  pickWeightEarly: 0.035,
+  pickWeightLate: 0.055,
+  maxAlive: 2,
 };
