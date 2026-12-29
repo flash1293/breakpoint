@@ -1,16 +1,16 @@
-// Expansion enemy definition stub — OWNER: underminer worker.
-// Edit this file (and plugins/underminer.js) only.
+// Expansion enemy definition — OWNER: underminer worker.
+// UNDERMINER: burrowing drill ambusher (ground T3). Tuned by the plugin.
 export default {
   id: 'underminer',
   name: 'UNDERMINER',
   ground: true,
   hp: 170,
   score: 260,
-  speed: 3.0,
+  speed: 4.8,
   accel: 7,
   prefDist: 5,
   hover: 0,
-  centerH: 1.05,
+  centerH: 0.58,
   radius: 0.85,
   scale: 1.15,
   color: 14262586,
@@ -25,9 +25,24 @@ export default {
   shotBlockDamage: 0,
   shotPlayerDamage: 0,
   directPlayerDamage: 0,
-  // Ambient spawn table gating (set by worker).
-  pickMinDepth: 1,
-  pickWeightEarly: 0,
-  pickWeightLate: 0,
-  maxAlive: 0,
+  // Ambient spawn table gating.
+  pickMinDepth: 0.28,
+  pickWeightEarly: 0.02,
+  pickWeightLate: 0.05,
+  maxAlive: 2,
+  // Burrow / eruption state machine tuning.
+  burrowSpeed: 4.8,
+  warnRange: 5.0,
+  warnTime: 1.05,
+  surfaceTime: 2.6,
+  maxTravel: 18,
+  relocateLock: 0.55,
+  eruptRadius: 2.8,
+  eruptBlockDamage: 65,
+  eruptPlayerDamage: 8,
+  meleeRange: 2.3,
+  meleeDamage: 10,
+  meleeCooldown: 1.1,
+  weakRadius: 0.78,
+  weakMult: 1.55,
 };
