@@ -11,7 +11,7 @@ Five neon-soaked, streamed districts stand between you and the extraction uplink
 - Destructible, physics-driven block city across five districts
 - Five weapons: R-6 Launcher, Nailer SMG, GL-4 Cluster Launcher, Wasp Homing Seeker, ARC-7 Laser
 - 35 enemy types, weak-point bosses, mines, shield projectors and aerial drones
-- 10 expansion enemies: UNDERMINER, HARPOONER, CINDER WALKER, RAMPART ENGINEER, MAGCRANE, MIRAGE WEAVER, NULL DRONE, WATCHER, SOWER and VULTURE GUNSHIP — each with procedural models, custom attacks, weak points/elites and field counters
+- 10 expansion enemies: UNDERMINER, HARPOONER, CINDER WALKER, RAMPART ENGINEER, MAGCRANE, MIRAGE WEAVER, NULL DRONE, WATCHER, SOWER and VULTURE GUNSHIP — each with procedural models, custom attacks, weak points/elites and field counters; all are woven into district encounter waves and extraction-hold waves, and every new type has a guaranteed district spawn point so none can be missed in a run
 - Extraction Hold finale, tractor-beam extraction, victory stats and personal bests
 - **EASY** — lighter, checkpoint-free run (15 kills clears a district section)
 - **MEDIUM** — a small step up from EASY (slightly tougher waves, hits and drops) with the section-lock gates, checkpoints and six district objectives; clear the district section to unlock each gate (21 kills)

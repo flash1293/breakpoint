@@ -3854,6 +3854,7 @@ export class EnemySystem {
   _clearAreaPending(areaId) {
     for (let i = this.pending.length - 1; i >= 0; i--) {
       const p = this.pending[i];
+      if (p.ignoreCleared) continue;
       const area = this.areaAtZ(p.pos.z);
       if (area && area.id === areaId) this._removePending(i, false);
     }
@@ -3870,8 +3871,11 @@ export class EnemySystem {
     if (this.game.onAreaCleared) this.game.onAreaCleared({ ...area });
     if (this.clearedCount >= this.totalAreas && !this._allCleared) {
       this._allCleared = true;
-      // every section is quiet now: drop anything still waiting to spawn
-      for (let i = this.pending.length - 1; i >= 0; i--) this._removePending(i, false);
+      // every section is quiet now: drop normal waiting markers, but keep
+      // guaranteed expansion spawn points (ignoreCleared) alive.
+      for (let i = this.pending.length - 1; i >= 0; i--) {
+        if (!this.pending[i].ignoreCleared) this._removePending(i, false);
+      }
       if (this.game.onAllAreasCleared) this.game.onAllAreasCleared();
     }
   }
@@ -4299,6 +4303,7 @@ export class EnemySystem {
       ringScale: isGnat ? 0.5 : spec.giant ? 6.5 : isCarrier ? 3.0 : expBig ? 1.7 : 1,
       pack: !!(opts && opts.pack),
       packIndex: (opts && opts.packIndex) || 0,
+      ignoreCleared: !!(opts && opts.ignoreCleared),
     };
     this.pending.push(entry);
     const silent = !!(opts && opts.suppressWarning);
@@ -7365,7 +7370,8 @@ export class EnemySystem {
       p.glow.scale.setScalar((p.glowScale || (p.ground ? 2.4 : 3.0)) * (1 + Math.sin(this.time * 8) * 0.12));
 
       const tooFar = Math.hypot(p.pos.x - player.pos.x, p.pos.z - player.pos.z) > 150;
-      if (tooFar || !world.isLoadedAt(p.pos.x, p.pos.z) || this.isAreaClearedZ(p.pos.z)) {
+      const clearedBlocked = !p.ignoreCleared && this.isAreaClearedZ(p.pos.z);
+      if (tooFar || !world.isLoadedAt(p.pos.x, p.pos.z) || clearedBlocked) {
         this._removePending(i, false);
         continue;
       }

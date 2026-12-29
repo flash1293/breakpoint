@@ -66,32 +66,32 @@ const HOLD_WAVE_PLAN = [
   {
     threshold: 0,
     label: 'UPLINK ASSAULT',
-    hint: 'SCOUT SCREEN · SAPPER WALKERS · CRITTER + GNAT SWARMS',
-    types: [['scout', 2], ['trooper', 2], ['critter', 1], ['gnat', 1]],
+    hint: 'CINDER + SOWER · SCOUT SCREEN · SAPPER WALKERS · CRITTER + GNAT SWARMS',
+    types: [['cinder', 1], ['sower', 1], ['scout', 2], ['trooper', 2], ['critter', 1], ['gnat', 1]],
   },
   {
     threshold: 0.25,
     label: 'HEAVY BREACH',
-    hint: 'SIEGE WALKER · BULWARK · MORTAR EMPLACEMENT · LEAPERS',
-    types: [['brute', 1], ['bulwark', 1], ['artillery', 1], ['leaper', 2]],
+    hint: 'RAMPART + HARPOONER · SIEGE WALKER · BULWARK · MORTAR EMPLACEMENT · LEAPERS',
+    types: [['rampart', 1], ['harpooner', 1], ['brute', 1], ['bulwark', 1], ['artillery', 1], ['leaper', 2]],
   },
   {
     threshold: 0.5,
     label: 'AIR & WRAITH',
-    hint: 'CONDOR CARRIER · SHIELD PROJECTOR · MITOSIS · TETHER WRAITH',
-    types: [['carrier', 1], ['projector', 1], ['splitter', 1], ['tether', 1], ['rocketeer', 1]],
+    hint: 'MIRAGE + NULL · CONDOR CARRIER · SHIELD PROJECTOR · MITOSIS · TETHER WRAITH · ROCKETEER',
+    types: [['mirage', 1], ['null', 1], ['carrier', 1], ['projector', 1], ['splitter', 1], ['tether', 1], ['rocketeer', 1]],
   },
   {
     threshold: 0.75,
     label: 'CORE VANGUARD',
-    hint: 'TESLA · ROCKETEER · MINE LAYER · OVERSEER · TROOPERS · WELDER',
-    types: [['tesla', 1], ['rocketeer', 1], ['minelayer', 1], ['overseer', 1], ['trooper', 2], ['welder', 1]],
+    hint: 'UNDERMINER + WATCHER · TESLA · ROCKETEER · MINE LAYER · OVERSEER · TROOPERS · WELDER',
+    types: [['underminer', 1], ['watcher', 1], ['tesla', 1], ['rocketeer', 1], ['minelayer', 1], ['overseer', 1], ['trooper', 2], ['welder', 1]],
   },
   {
     threshold: 0.9,
     label: 'LAST PUSH',
-    hint: 'GOLIATH TITAN + HEAVY ESCORT',
-    types: [['giant', 1], ['brute', 1], ['bomber', 1], ['welder', 1], ['gnat', 1], ['critter', 1]],
+    hint: 'MAGCRANE + VULTURE GUNSHIP · GOLIATH TITAN + HEAVY ESCORT',
+    types: [['magcrane', 1], ['vulture', 1], ['giant', 1], ['brute', 1], ['bomber', 1], ['welder', 1], ['gnat', 1], ['critter', 1]],
     bossWave: true,
   },
 ];
@@ -173,32 +173,48 @@ const ENCOUNTER_PLAN = [
   [0, 36, 'SOUTH PLAZA AMBUSH', 'CRITTERS IN THE CRATES · A SCOUT OVERHEAD', [['critter', 1], ['scout', 1]], false],
   [0, 14, 'CHICANE KILL ZONE', 'A RAMMER IS REVVING BEHIND THE BARRICADE', [['rammer', 1], ['trooper', 1], ['critter', 1]], true],
   [0, -8, 'CANAL CROSSFIRE', 'HORNETS DIVING · LANCER ON THE FAR BANK', [['hornet', 2], ['lancer', 1]], false],
-  [0, -54, 'QUARANTINE DEFENDERS', 'BRUTE + RAMMER HOLDING THE BLAST GATE', [['brute', 1], ['rammer', 1], ['bomber', 1], ['trooper', 1]], true],
+  [0, -54, 'QUARANTINE DEFENDERS', 'CINDER + BRUTE + RAMMER + BOMBER HOLDING THE BLAST GATE', [['cinder', 1], ['brute', 1], ['rammer', 1], ['bomber', 1], ['trooper', 1]], true],
   // Chunk 1 — IRONWORKS
-  [1, 45, 'IRONWORKS WELCOME', 'CRITTER SWARM + SCOUT SCREEN + HORNETS', [['critter', 1], ['scout', 2], ['hornet', 1]], false],
-  [1, 34, 'MINE SWEEP', 'MINE LAYER + TROOPERS + SCOUT SCREEN', [['minelayer', 1], ['trooper', 2], ['scout', 1]], false],
-  [1, 22, 'LOADING BAY CLASH', 'LEAPERS + RAMMER + TROOPERS', [['leaper', 1], ['rammer', 1], ['trooper', 2]], true],
-  [1, -6, 'CANAL SNIPER NEST', 'LANCER + MORTAR + WELDER + ROCKETEER', [['lancer', 1], ['artillery', 1], ['welder', 1], ['rocketeer', 1]], false],
-  [1, -54, 'GATEHOUSE BREAKER', 'BRUTE + RAMMERS + BOMBER + MITOSIS DRONE', [['brute', 1], ['rammer', 2], ['bomber', 1], ['splitter', 1]], true],
+  [1, 45, 'IRONWORKS WELCOME', 'SOWER + MIRAGE WEAVER + CRITTER SWARM + SCOUT SCREEN + HORNETS', [['sower', 1], ['mirage', 1], ['critter', 1], ['scout', 2], ['hornet', 1]], false],
+  [1, 34, 'MINE SWEEP', 'UNDERMINER + MINE LAYER + TROOPERS + SCOUT SCREEN', [['underminer', 1], ['minelayer', 1], ['trooper', 2], ['scout', 1]], false],
+  [1, 22, 'LOADING BAY CLASH', 'RAMPART ENGINEER + LEAPERS + RAMMER + TROOPERS', [['rampart', 1], ['leaper', 1], ['rammer', 1], ['trooper', 2]], true],
+  [1, -6, 'CANAL SNIPER NEST', 'HARPOONER + NULL DRONE + LANCER + MORTAR + WELDER + ROCKETEER', [['harpooner', 1], ['null', 1], ['lancer', 1], ['artillery', 1], ['welder', 1], ['rocketeer', 1]], false],
+  [1, -54, 'GATEHOUSE BREAKER', 'WATCHER + BRUTE + RAMMERS + BOMBER + MITOSIS DRONE', [['watcher', 1], ['brute', 1], ['rammer', 2], ['bomber', 1], ['splitter', 1]], true],
   // Chunk 2 — OLD TOWN
-  [2, 45, 'OLD TOWN PATROL', 'MITOSIS DRONE + LEAPER + GNAT SWARM', [['splitter', 1], ['leaper', 1], ['gnat', 1]], false],
-  [2, 22, 'MARKET MAYHEM', 'HATCHER + RAMMER + CRITTERS + BULWARK + MINE LAYER', [['hatcher', 1], ['rammer', 1], ['critter', 1], ['bulwark', 1], ['minelayer', 1]], true],
-  [2, -6, 'CATHEDRAL CROSSFIRE', 'LANCER + TESLA + ROCKETEER + WELDER', [['lancer', 1], ['tesla', 1], ['rocketeer', 1], ['welder', 1]], false],
-  [2, -54, 'CORE GATE GUARD', 'BRUTES + HORNET + GNAT SWARM + BOMBER', [['brute', 2], ['hornet', 1], ['gnat', 1], ['bomber', 1]], true],
+  [2, 45, 'OLD TOWN PATROL', 'MAGCRANE + MITOSIS DRONE + LEAPER + GNAT SWARM', [['magcrane', 1], ['splitter', 1], ['leaper', 1], ['gnat', 1]], false],
+  [2, 22, 'MARKET MAYHEM', 'RAMPART ENGINEER + HATCHER + RAMMER + CRITTERS + BULWARK + MINE LAYER', [['rampart', 1], ['hatcher', 1], ['rammer', 1], ['critter', 1], ['bulwark', 1], ['minelayer', 1]], true],
+  [2, -6, 'CATHEDRAL CROSSFIRE', 'VULTURE GUNSHIP + LANCER + TESLA + ROCKETEER + WELDER', [['vulture', 1], ['lancer', 1], ['tesla', 1], ['rocketeer', 1], ['welder', 1]], false],
+  [2, -54, 'CORE GATE GUARD', 'NULL DRONE + BRUTES + HORNET + GNAT SWARM + BOMBER', [['null', 1], ['brute', 2], ['hornet', 1], ['gnat', 1], ['bomber', 1]], true],
   // Chunk 3 — CIVIC MILE
-  [3, 45, 'CIVIC SWARM', 'LEAPERS + SHRIEKER + HORNETS + CONDOR CARRIER', [['leaper', 1], ['shrieker', 1], ['hornet', 2], ['carrier', 1]], false],
-  [3, 34, 'AEGIS GRID', 'SHIELD PROJECTOR + BRUTE + TROOPERS', [['projector', 1], ['brute', 1], ['trooper', 2]], false],
-  [3, 22, 'CHECKPOINT SIEGE', 'TROOPERS + LANCER + BULWARK + TESLA + SHIELD PROJECTOR', [['trooper', 2], ['lancer', 1], ['bulwark', 1], ['tesla', 1], ['projector', 1]], true],
-  [3, -6, 'BRIDGEHEAD BRAWL', 'BRUTE + RAMMER + ROCKETEER + MITOSIS + TETHER WRAITH', [['brute', 1], ['rammer', 1], ['rocketeer', 1], ['splitter', 1], ['tether', 1]], false],
-  [3, -54, 'LAST ROADBLOCK', 'BOMBERS + MORTAR + HATCHER + GOLIATH TITAN + WELDER', [['bomber', 2], ['artillery', 1], ['hatcher', 1], ['giant', 1], ['welder', 1]], true],
+  [3, 45, 'CIVIC SWARM', 'MIRAGE WEAVER + LEAPERS + SHRIEKER + HORNETS + CONDOR CARRIER', [['mirage', 1], ['leaper', 1], ['shrieker', 1], ['hornet', 2], ['carrier', 1]], false],
+  [3, 34, 'AEGIS GRID', 'RAMPART ENGINEER + SHIELD PROJECTOR + BRUTE + TROOPERS', [['rampart', 1], ['projector', 1], ['brute', 1], ['trooper', 2]], false],
+  [3, 22, 'CHECKPOINT SIEGE', 'HARPOONER + TROOPERS + LANCER + BULWARK + TESLA + SHIELD PROJECTOR', [['harpooner', 1], ['trooper', 2], ['lancer', 1], ['bulwark', 1], ['tesla', 1], ['projector', 1]], true],
+  [3, -6, 'BRIDGEHEAD BRAWL', 'UNDERMINER + BRUTE + RAMMER + ROCKETEER + MITOSIS + TETHER WRAITH', [['underminer', 1], ['brute', 1], ['rammer', 1], ['rocketeer', 1], ['splitter', 1], ['tether', 1]], false],
+  [3, -54, 'LAST ROADBLOCK', 'SOWER + BOMBERS + MORTAR + HATCHER + GOLIATH TITAN + WELDER', [['sower', 1], ['bomber', 2], ['artillery', 1], ['hatcher', 1], ['giant', 1], ['welder', 1]], true],
   // Chunk 4 — THE CORE
-  [4, 45, 'THE CORE GAUNTLET', 'CRITTERS + RAMMERS + LEAPERS + GNATS', [['critter', 1], ['rammer', 2], ['leaper', 1], ['gnat', 1]], false],
-  [4, 34, 'AEGIS CORE', 'SHIELD PROJECTORS + MINE LAYER + BULWARK + BRUTE', [['projector', 2], ['minelayer', 1], ['bulwark', 1], ['brute', 1]], true],
-  [4, 22, 'FOUNDRY AMBUSH', 'ROCKETEER + TESLA + BULWARK + OVERSEER + MITOSIS + CONDOR CARRIER + MINE LAYER', [['rocketeer', 1], ['tesla', 1], ['bulwark', 1], ['overseer', 1], ['splitter', 1], ['carrier', 1], ['minelayer', 1]], true],
-  [4, -8, 'OUTER RING DEFENSE', 'BEHEMOTH SIEGE WALKER + BRUTES + BULWARK + RAMMER + GNATS + SHRIEKER + TETHER WRAITH', [['behemoth', 1], ['brute', 2], ['bulwark', 1], ['rammer', 1], ['gnat', 1], ['shrieker', 1], ['tether', 1]], false],
-  [4, -38, 'EXTRACTION LAST STAND', 'GOLIATH TITAN + BRUTE + MORTAR + LANCER + BOMBERS + WELDER + HATCHER + GNATS', [['giant', 1], ['brute', 1], ['artillery', 1], ['lancer', 1], ['bomber', 2], ['welder', 1], ['hatcher', 1], ['gnat', 1]], true],
+  [4, 45, 'THE CORE GAUNTLET', 'CINDER + MAGCRANE + CRITTERS + RAMMERS + LEAPERS + GNATS', [['cinder', 1], ['magcrane', 1], ['critter', 1], ['rammer', 2], ['leaper', 1], ['gnat', 1]], false],
+  [4, 34, 'AEGIS CORE', 'NULL DRONE + RAMPART ENGINEER + SHIELD PROJECTORS + MINE LAYER + BULWARK + BRUTE', [['null', 1], ['rampart', 1], ['projector', 2], ['minelayer', 1], ['bulwark', 1], ['brute', 1]], true],
+  [4, 22, 'FOUNDRY AMBUSH', 'MAGCRANE + MIRAGE WEAVER + ROCKETEER + TESLA + BULWARK + OVERSEER + MITOSIS + CONDOR CARRIER + MINE LAYER', [['magcrane', 1], ['mirage', 1], ['rocketeer', 1], ['tesla', 1], ['bulwark', 1], ['overseer', 1], ['splitter', 1], ['carrier', 1], ['minelayer', 1]], true],
+  [4, -8, 'OUTER RING DEFENSE', 'WATCHER + BEHEMOTH SIEGE WALKER + BRUTES + BULWARK + RAMMER + GNATS + SHRIEKER + TETHER WRAITH', [['watcher', 1], ['behemoth', 1], ['brute', 2], ['bulwark', 1], ['rammer', 1], ['gnat', 1], ['shrieker', 1], ['tether', 1]], false],
+  [4, -38, 'EXTRACTION LAST STAND', 'HARPOONER + GOLIATH TITAN + BRUTE + MORTAR + LANCER + BOMBERS + WELDER + HATCHER + GNATS', [['harpooner', 1], ['giant', 1], ['brute', 1], ['artillery', 1], ['lancer', 1], ['bomber', 2], ['welder', 1], ['hatcher', 1], ['gnat', 1]], true],
 ];
 
+// Guaranteed district spawn points for the 10 expansion enemies: one explicit
+// trigger point per type so every new hostile appears at least once per run,
+// even if a section was pre-cleared or a normal authored wave was skipped.
+// [chunk, localZ, typeId, label]
+const EXPANSION_SPAWN_POINTS = [
+  [0, -44, 'cinder', 'CINDER WALKER'],
+  [1, 40, 'sower', 'SOWER'],
+  [1, 26, 'underminer', 'UNDERMINER'],
+  [1, 8, 'mirage', 'MIRAGE WEAVER'],
+  [1, -26, 'harpooner', 'HARPOONER'],
+  [2, 40, 'rampart', 'RAMPART ENGINEER'],
+  [2, 12, 'null', 'NULL DRONE'],
+  [2, -26, 'watcher', 'WATCHER'],
+  [3, 12, 'magcrane', 'MAGCRANE'],
+  [4, 12, 'vulture', 'VULTURE GUNSHIP'],
+];
 class Game {
   constructor() {
     this.canvas = $('game');
@@ -1477,9 +1493,39 @@ class Game {
       boss: types.some(([typeId]) => BOSS_TYPES.has(typeId)),
       done: false,
     }));
+    this.expansionSpawns = EXPANSION_SPAWN_POINTS.map(([chunk, localZ, typeId, label], idx) => ({
+      id: idx,
+      chunk,
+      z: localZ - chunk * CHUNK_LEN,
+      typeId,
+      label,
+      done: false,
+    }));
     this.bossSpawnCounts = { giant: 0, behemoth: 0, carrier: 0 };
     this.bossLastSpawnAt = { giant: -99, behemoth: -99, carrier: -99 };
     this._bossSpawnZones = [];
+  }
+
+  /** Guaranteed expansion spawn points: one authored trigger per new enemy type. */
+  _updateExpansionSpawns() {
+    if (this.state !== 'playing' || !Array.isArray(this.expansionSpawns) || !this.expansionSpawns.length) return;
+    const pz = this.player.pos.z;
+    for (const sp of this.expansionSpawns) {
+      if (sp.done) continue;
+      if (pz > sp.z) continue;
+      if (!this.world.chunks.has(sp.chunk)) continue;
+      const pos = this._pickForcedSpawn(sp.typeId);
+      if (!pos) continue;
+      const wasSuppressed = this.suppressSpawnWarnings;
+      this.suppressSpawnWarnings = true;
+      const entry = this.enemies._queueSpawn(sp.typeId, pos, 0.35, { ignoreCleared: true });
+      this.suppressSpawnWarnings = wasSuppressed;
+      if (!entry) continue;
+      sp.done = true;
+      this.hud.toast({ site: `⚠ ${sp.label}`, points: null });
+      if (this.audio.enemyAlert) this.audio.enemyAlert(sp.typeId === 'magcrane' || sp.typeId === 'vulture');
+      return; // one guaranteed spawn point per frame, never a burst
+    }
   }
 
   _scaleWaveCount(base, scale, min = 1) {
@@ -4806,6 +4852,7 @@ class Game {
     if (this.pickups) this.pickups.update(dt, this);
     this._updateWeaponSupplies(dt, active);
     this._updateEncounters();
+    this._updateExpansionSpawns();
 
     // ---- FOV --------------------------------------------------------------
     this.fovKick = Math.max(0, this.fovKick - dt * (10 + this.fovKick * 3.2));
@@ -5780,6 +5827,8 @@ class Game {
       pickupsOnGround: this.pickups ? this.pickups.pickups.length : 0,
       weaponCases: this.weaponPickups.length,
       encountersDone: this.encounters.filter((e) => e.done).length,
+      expansionSpawnsDone: this.expansionSpawns ? this.expansionSpawns.filter((s) => s.done).length : 0,
+      expansionSpawnsTotal: this.expansionSpawns ? this.expansionSpawns.length : 0,
       encountersTotal: this.encounters.length,
       enemiesAlive: this.enemies.count,
       enemyProjectiles: this.enemies.projectiles.length,
