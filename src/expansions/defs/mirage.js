@@ -1,5 +1,4 @@
-// Expansion enemy definition stub — OWNER: mirage worker.
-// Edit this file (and plugins/mirage.js) only.
+// Expansion enemy definition — MIRAGE WEAVER (air T3 hologram decoy support).
 export default {
   id: 'mirage',
   name: 'MIRAGE WEAVER',
@@ -18,6 +17,7 @@ export default {
   deathRadius: 2.4,
   deathBlockDamage: 55,
   deathPlayerDamage: 5,
+  // The real Mirage holds fire; only its holographic clones shoot weak bolts.
   fireMin: 99,
   fireMax: 99,
   shotSpeed: 0,
@@ -25,9 +25,23 @@ export default {
   shotBlockDamage: 0,
   shotPlayerDamage: 0,
   directPlayerDamage: 0,
-  // Ambient spawn table gating (set by worker).
-  pickMinDepth: 1,
-  pickWeightEarly: 0,
-  pickWeightLate: 0,
-  maxAlive: 0,
+  noShoot: true,
+  // Holo-clone projection + weak core tuning read by plugins/mirage.js
+  projectFirstT: 1.2,
+  projectMin: 6.2,
+  projectMax: 8.0,
+  projectRechargeT: 0.4,
+  cloneLife: 8.0,
+  cloneRadius: 0.9,
+  cloneBoltDamage: 3,
+  cloneBoltSpeed: 16,
+  cloneBoltMax: 8,
+  cloneFireMin: 1.5,
+  cloneFireMax: 2.2,
+  coreMult: 1.5,
+  // Ambient spawn table gating.
+  pickMinDepth: 0.28,
+  pickWeightEarly: 0.015,
+  pickWeightLate: 0.045,
+  maxAlive: 2,
 };
