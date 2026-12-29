@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ARENA, CANAL, CELL, CHUNK_LEN, DISTRICTS, ENEMIES, NUM_CHUNKS } from './config.js';
 import { mulberry32 } from './textures.js';
+import { EXPANSION_PLUGINS, EXPANSION_PLUGIN_LIST } from './expansions/index.js';
 
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
@@ -208,6 +209,7 @@ export class EnemySystem {
     this.pending = [];
     this.mines = [];
     this.nextMineId = 1;
+    this.expTargets = [];
     this.spawnTimer = ENEMIES.initialDelay;
     this.spawnCounter = 0;
     this.nextId = 1;
@@ -3948,6 +3950,21 @@ export class EnemySystem {
       // 25th type: shield projector joins from mid-route on, capped at two.
       ['projector', projectorCapped || depth <= projectorMinDepth ? 0 : projectorWeight * gate(projectorMinDepth) * 0.8],
     ];
+    // Modular expansion roster: each def carries its own depth gating, weights and cap.
+    for (const plugin of EXPANSION_PLUGIN_LIST) {
+      const id = plugin && plugin.id;
+      const expSpec = id ? ENEMIES.types[id] : null;
+      if (!expSpec) continue;
+      const early = Number(expSpec.pickWeightEarly) || 0;
+      const late = Number(expSpec.pickWeightLate) || 0;
+      if (early <= 0 && late <= 0) continue;
+      const cap = Number(expSpec.maxAlive) || 0;
+      if (cap > 0 && this._typeCapReached(id, cap)) continue;
+      const minD = Math.max(0, Number(expSpec.pickMinDepth) || 0);
+      if (depth <= minD) continue;
+      const w = lerp(early, late, depth) * gate(minD);
+      if (w > 0) weights.push([id, w]);
+    }
     let total = 0;
     for (const w of weights) if (w[1] > 0) total += w[1];
     let r = this.rand() * total;
@@ -3992,7 +4009,7 @@ export class EnemySystem {
   /** Placement profile for a type: big units spawn further out and more spaced. */
   _spawnProfile(typeId) {
     const spec = ENEMIES.types[typeId] || {};
-    const big = !!(spec.giant || spec.behemoth || spec.carrier);
+    const big = !!(spec.giant || spec.behemoth || spec.carrier || spec.spawnBig);
     return {
       big,
       minDist: big ? SPAWN_MIN_DIST_BIG : SPAWN_MIN_DIST_REGULAR,
@@ -4200,7 +4217,9 @@ export class EnemySystem {
 
     const isGnat = !!spec.gnat;
     const isCarrier = !!spec.carrier;
-    const tinted = spec.ram || spec.critter || isGnat || isCarrier || !!spec.minelayer || !!spec.projector;
+    const isExp = !!EXPANSION_PLUGINS[typeId];
+    const expBig = !!spec.spawnBig;
+    const tinted = spec.ram || spec.critter || isGnat || isCarrier || !!spec.minelayer || !!spec.projector || isExp;
     const beamColor = tinted ? spec.color : spec.ground ? 0xffc24a : 0xff5a22;
     const ringColor = tinted ? spec.color : spec.ground ? 0xffd76a : 0xff7a2a;
     const beamMat = new THREE.MeshBasicMaterial({
@@ -4212,8 +4231,8 @@ export class EnemySystem {
       side: THREE.DoubleSide,
       fog: false,
     });
-    const beamH = isGnat ? 8 : spec.giant ? 65 : isCarrier ? 42 : spec.ground ? (spec.critter ? 8 : 10) : 20;
-    const beamScale = isGnat ? 0.5 : spec.giant ? 5.25 : isCarrier ? 2.2 : spec.ground ? (spec.critter ? 0.58 : spec.ram ? 0.95 : 0.75) : 1;
+    const beamH = isGnat ? 8 : spec.giant ? 65 : isCarrier ? 42 : expBig ? 38 : spec.ground ? (spec.critter ? 8 : 10) : 20;
+    const beamScale = isGnat ? 0.5 : spec.giant ? 5.25 : isCarrier ? 2.2 : expBig ? 1.9 : spec.ground ? (spec.critter ? 0.58 : spec.ram ? 0.95 : 0.75) : 1;
     const beam = new THREE.Mesh(SPAWN_MARKER_GEO.beam, beamMat);
     beam.position.y = groundY + beamH * 0.45;
     beam.scale.set(beamScale, beamH / 18, beamScale);
@@ -4248,7 +4267,7 @@ export class EnemySystem {
     });
     const glow = new THREE.Sprite(glowMat);
     glow.position.set(0, pos.y, 0);
-    glow.scale.setScalar(isGnat ? 1.7 : spec.giant ? 13 : isCarrier ? 7.5 : spec.ground ? 2.6 : 3.2);
+    glow.scale.setScalar(isGnat ? 1.7 : spec.giant ? 13 : isCarrier ? 7.5 : expBig ? 5.2 : spec.ground ? 2.6 : 3.2);
     marker.add(glow);
 
     this.group.add(marker);
@@ -4267,8 +4286,8 @@ export class EnemySystem {
       glowMat,
       groundY,
       ground: spec.ground,
-      glowScale: isGnat ? 1.7 : spec.giant ? 13 : isCarrier ? 7.0 : spec.ground ? 2.4 : 3.0,
-      ringScale: isGnat ? 0.5 : spec.giant ? 6.5 : isCarrier ? 3.0 : 1,
+      glowScale: isGnat ? 1.7 : spec.giant ? 13 : isCarrier ? 7.0 : expBig ? 4.8 : spec.ground ? 2.4 : 3.0,
+      ringScale: isGnat ? 0.5 : spec.giant ? 6.5 : isCarrier ? 3.0 : expBig ? 1.7 : 1,
       pack: !!(opts && opts.pack),
       packIndex: (opts && opts.packIndex) || 0,
     };
@@ -4283,7 +4302,8 @@ export class EnemySystem {
         typeId === 'giant' ||
         typeId === 'behemoth' ||
         typeId === 'carrier' ||
-        typeId === 'projector';
+        typeId === 'projector' ||
+        expBig;
       this.audio.enemyAlert(heavyAlert);
     }
     return entry;
@@ -4516,8 +4536,10 @@ export class EnemySystem {
       if (!pos) return null;
     }
     const ground = !!spec.ground;
+    const expPlugin = EXPANSION_PLUGINS[typeId] || null;
     let visual;
-    if (spec.minelayer) visual = this._buildMinelayerMesh(typeId);
+    if (expPlugin && typeof expPlugin.buildMesh === 'function') visual = expPlugin.buildMesh(this, typeId);
+    else if (spec.minelayer) visual = this._buildMinelayerMesh(typeId);
     else if (spec.projector) visual = this._buildProjectorMesh(typeId);
     else if (spec.carrier) visual = this._buildCarrierMesh(typeId);
     else if (spec.behemoth) visual = this._buildBehemothMesh(typeId);
@@ -4686,6 +4708,9 @@ export class EnemySystem {
       salvoWarn: null,
       salvoWarnMat: null,
     };
+    enemy.visual = visual;
+    enemy.expPlugin = expPlugin;
+    enemy.isExpansion = !!expPlugin;
     if (spec.carrier) {
       // Condor Carrier state machine + test-visible counters. Starts in approach;
       // _setCarrierState cycles approach -> attack -> drop -> retreat -> approach.
@@ -4740,6 +4765,7 @@ export class EnemySystem {
       this._initProjectorLinks(enemy);
     }
     this._initBoss(enemy);
+    if (expPlugin && typeof expPlugin.init === 'function') expPlugin.init(this, enemy);
     if (!ground) {
       const w = this.world;
       this._airEject(enemy, 64, 1.2, 27, w.zMin + 3, w.zMax - 3);
@@ -5313,6 +5339,15 @@ export class EnemySystem {
 
   _disposeEnemyVisual(enemy) {
     if (!enemy) return;
+    if (enemy.expPlugin && typeof enemy.expPlugin.onRemove === 'function') {
+      try {
+        enemy.expPlugin.onRemove(this, enemy);
+      } catch (err) {
+        console.error('expansion onRemove failed', enemy.typeId, err);
+      }
+    }
+    enemy.expPlugin = null;
+    enemy.visual = null;
     if (enemy.root) enemy.root.visible = false;
     if (enemy.spec && enemy.spec.projector) this._clearProjectorLinks(enemy);
     if (enemy.bossMarkers) {
@@ -5442,6 +5477,16 @@ export class EnemySystem {
       p.glowMat.dispose();
     }
     this._disposeBeams();
+    for (const plugin of EXPANSION_PLUGIN_LIST) {
+      if (plugin && typeof plugin.onReset === 'function') {
+        try {
+          plugin.onReset(this);
+        } catch (err) {
+          console.error('expansion onReset failed', plugin.id, err);
+        }
+      }
+    }
+    this.expTargets.length = 0;
     this.enemies.length = 0;
     this.projectiles.length = 0;
     this.pending.length = 0;
@@ -5482,13 +5527,43 @@ export class EnemySystem {
   // Queries
   // =========================================================================
 
+  /** Register a plugin-owned destructible target (barricades, clones, etc.). */
+  registerExpTarget(target) {
+    if (!target) return target;
+    target.isExpTarget = true;
+    if (!target.alive) target.alive = true;
+    if (!this.expTargets.includes(target)) this.expTargets.push(target);
+    return target;
+  }
+
+  unregisterExpTarget(target) {
+    const i = this.expTargets.indexOf(target);
+    if (i >= 0) this.expTargets.splice(i, 1);
+    if (target) target.alive = false;
+  }
+
   projectileHit(pos, radius = 0.2) {
+    let best = null;
+    let bestD = Infinity;
     for (const e of this.enemies) {
       if (!e.alive) continue;
       const rr = e.radius * 0.95 + radius;
-      if (e.pos.distanceToSquared(pos) <= rr * rr) return e;
+      const d2 = e.pos.distanceToSquared(pos);
+      if (d2 <= rr * rr && d2 < bestD) {
+        bestD = d2;
+        best = e;
+      }
     }
-    return null;
+    for (const t of this.expTargets) {
+      if (!t || !t.alive || !t.pos) continue;
+      const rr = (t.radius || 0.5) * 0.95 + radius;
+      const d2 = t.pos.distanceToSquared(pos);
+      if (d2 <= rr * rr && d2 < bestD) {
+        bestD = d2;
+        best = t;
+      }
+    }
+    return best;
   }
 
   hitscanHit(pos, radius = 0.06) {
@@ -5512,6 +5587,15 @@ export class EnemySystem {
       if (hitD < bestD) {
         bestD = hitD;
         best = e;
+      }
+    }
+    for (const t of this.expTargets) {
+      if (!t || !t.alive || !t.pos) continue;
+      const rr = (t.radius || 0.5) * 0.98 + radius;
+      const d2 = pos.distanceToSquared(t.pos);
+      if (d2 <= rr * rr && d2 < bestD) {
+        bestD = d2;
+        best = t;
       }
     }
     if (best) return best;
@@ -6296,6 +6380,9 @@ export class EnemySystem {
       enemy.root.visible = false;
     }
     const pos = enemy.pos.clone();
+    if (enemy.expPlugin && typeof enemy.expPlugin.onDeath === 'function') {
+      enemy.expPlugin.onDeath(this, enemy, byPlayer, hitPos);
+    }
     if (enemy.salvoWarn) enemy.salvoWarn.visible = false;
     if (enemy.carrierWarn) enemy.carrierWarn.visible = false;
     // projector shield links & incoming shield-link state end immediately on death
@@ -6614,6 +6701,9 @@ export class EnemySystem {
     }
     if (this.audio.weakPointBreak) this.audio.weakPointBreak(!!wp.crit);
     this._addBossStagger(e, 0, 'break', wp);
+    if (e.expPlugin && typeof e.expPlugin.onWeakPointBreak === 'function') {
+      e.expPlugin.onWeakPointBreak(this, e, wp, pos);
+    }
   }
 
   /** Force the Condor Carrier into its grounded kill window after both thrusters break. */
@@ -6750,6 +6840,10 @@ export class EnemySystem {
           e.hp -= hpPart;
         }
       } else {
+        if (e.expPlugin && typeof e.expPlugin.modifyDamage === 'function') {
+          const mult = e.expPlugin.modifyDamage(this, e, dmg, pos, null, true);
+          if (Number.isFinite(mult) && mult > 0) dmg *= mult;
+        }
         e.hp -= dmg;
       }
       e.flash = 1;
@@ -6766,6 +6860,17 @@ export class EnemySystem {
       if (e.alive) {
         this._killEnemy(e, true);
         kills++;
+      }
+    }
+    if (this.expTargets.length) {
+      const snapshot = this.expTargets.slice();
+      for (const t of snapshot) {
+        if (!t || !t.alive || !t.pos) continue;
+        const d = Math.max(0, t.pos.distanceTo(pos) - (t.radius || 0.5) * 0.5);
+        if (d >= radius) continue;
+        const dmg = damage * Math.pow(1 - d / radius, 1.05) * scale;
+        if (dmg < 1) continue;
+        if (typeof t.takeDamage === 'function') t.takeDamage(dmg, pos, null, true);
       }
     }
     // nearby proximity mines are set off by the blast (player detonations only)
@@ -6785,6 +6890,13 @@ export class EnemySystem {
   }
 
   damageEnemy(enemy, amount, dir, hitPos) {
+    if (!enemy) return { hit: false, killed: false };
+    if (enemy.isExpTarget) {
+      if (typeof enemy.takeDamage === 'function') {
+        return enemy.takeDamage(amount, hitPos, dir) || { hit: true, killed: false };
+      }
+      return { hit: false, killed: false };
+    }
     if (!enemy.alive) return { hit: false, killed: false };
     let dmg = amount;
     let wp = null;
@@ -6821,6 +6933,10 @@ export class EnemySystem {
         }
         return { hit: true, killed: false, shieldHit: true };
       }
+    }
+    if (enemy.expPlugin && typeof enemy.expPlugin.modifyDamage === 'function') {
+      const mult = enemy.expPlugin.modifyDamage(this, enemy, dmg, hitPos, dir);
+      if (Number.isFinite(mult) && mult > 0) dmg *= mult;
     }
     enemy.hp -= dmg;
     enemy.flash = 1;
@@ -7269,7 +7385,10 @@ export class EnemySystem {
         tz = aggro.pos.z;
       }
 
-      if (e.ground) {
+      const expPlugin = e.expPlugin || EXPANSION_PLUGINS[e.typeId] || null;
+      if (expPlugin && typeof expPlugin.update === 'function') {
+        expPlugin.update(this, e, dt, playing, tx, ty, tz);
+      } else if (e.ground) {
         if (spec.behemoth) this._updateBehemoth(e, dt, playing, tx, ty, tz);
         else if (spec.giant) this._updateGiant(e, dt, playing, tx, ty, tz);
         else if (spec.minelayer) this._updateMinelayer(e, dt, playing, tx, ty, tz);
@@ -7309,6 +7428,12 @@ export class EnemySystem {
     }
 
     this._applyProjectorLinks(dt, playing);
+    if (this.expTargets.length) {
+      for (let i = this.expTargets.length - 1; i >= 0; i--) {
+        const t = this.expTargets[i];
+        if (!t || !t.alive) this.expTargets.splice(i, 1);
+      }
+    }
     this._updateMines(dt, playing);
     this._updateProjectiles(dt, playing);
     this._updateBeams(dt);

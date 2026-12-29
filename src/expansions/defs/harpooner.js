@@ -1,0 +1,33 @@
+// Expansion enemy definition stub — OWNER: harpooner worker.
+// Edit this file (and plugins/harpooner.js) only.
+export default {
+  id: 'harpooner',
+  name: 'HARPOONER',
+  ground: true,
+  hp: 145,
+  score: 230,
+  speed: 2.2,
+  accel: 6,
+  prefDist: 16,
+  hover: 0,
+  centerH: 1.35,
+  radius: 0.8,
+  scale: 1.25,
+  color: 16751164,
+  projectileColor: 16751164,
+  deathRadius: 2.6,
+  deathBlockDamage: 80,
+  deathPlayerDamage: 6,
+  fireMin: 99,
+  fireMax: 99,
+  shotSpeed: 0,
+  shotRadius: 0,
+  shotBlockDamage: 0,
+  shotPlayerDamage: 0,
+  directPlayerDamage: 0,
+  // Ambient spawn table gating (set by worker).
+  pickMinDepth: 1,
+  pickWeightEarly: 0,
+  pickWeightLate: 0,
+  maxAlive: 0,
+};

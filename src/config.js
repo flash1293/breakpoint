@@ -2,6 +2,8 @@
 // BREAKPOINT — tuning & shared constants
 // ---------------------------------------------------------------------------
 
+import { EXPANSION_TYPES } from './expansions/types.js';
+
 export const CELL = 2.4; // world metres per grid cell (grid spans c, iz in [-27, 27])
 
 export const ARENA = {
@@ -1370,6 +1372,9 @@ export const ENEMIES = {
     },
   },
 };
+
+// Modular expansion enemies (10 types) live in src/expansions/defs/*.js.
+Object.assign(ENEMIES.types, EXPANSION_TYPES);
 
 export const CHAIN_WINDOW = 4.0;
 export const MAX_CHAIN = 5;

@@ -1,0 +1,33 @@
+// Expansion enemy definition stub — OWNER: underminer worker.
+// Edit this file (and plugins/underminer.js) only.
+export default {
+  id: 'underminer',
+  name: 'UNDERMINER',
+  ground: true,
+  hp: 170,
+  score: 260,
+  speed: 3.0,
+  accel: 7,
+  prefDist: 5,
+  hover: 0,
+  centerH: 1.05,
+  radius: 0.85,
+  scale: 1.15,
+  color: 14262586,
+  projectileColor: 16760906,
+  deathRadius: 3.0,
+  deathBlockDamage: 95,
+  deathPlayerDamage: 8,
+  fireMin: 99,
+  fireMax: 99,
+  shotSpeed: 0,
+  shotRadius: 0,
+  shotBlockDamage: 0,
+  shotPlayerDamage: 0,
+  directPlayerDamage: 0,
+  // Ambient spawn table gating (set by worker).
+  pickMinDepth: 1,
+  pickWeightEarly: 0,
+  pickWeightLate: 0,
+  maxAlive: 0,
+};

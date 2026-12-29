@@ -1,0 +1,33 @@
+// Expansion enemy definition stub — OWNER: sower worker.
+// Edit this file (and plugins/sower.js) only.
+export default {
+  id: 'sower',
+  name: 'SOWER',
+  ground: false,
+  hp: 95,
+  score: 170,
+  speed: 2.6,
+  accel: 5,
+  prefDist: 14,
+  hover: 7.5,
+  centerH: 0,
+  radius: 0.85,
+  scale: 1.2,
+  color: 14215258,
+  projectileColor: 14215258,
+  deathRadius: 2.4,
+  deathBlockDamage: 60,
+  deathPlayerDamage: 6,
+  fireMin: 99,
+  fireMax: 99,
+  shotSpeed: 0,
+  shotRadius: 0,
+  shotBlockDamage: 0,
+  shotPlayerDamage: 0,
+  directPlayerDamage: 0,
+  // Ambient spawn table gating (set by worker).
+  pickMinDepth: 1,
+  pickWeightEarly: 0,
+  pickWeightLate: 0,
+  maxAlive: 0,
+};

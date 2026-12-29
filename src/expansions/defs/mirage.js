@@ -1,0 +1,33 @@
+// Expansion enemy definition stub — OWNER: mirage worker.
+// Edit this file (and plugins/mirage.js) only.
+export default {
+  id: 'mirage',
+  name: 'MIRAGE WEAVER',
+  ground: false,
+  hp: 105,
+  score: 230,
+  speed: 4.4,
+  accel: 8,
+  prefDist: 18,
+  hover: 8.5,
+  centerH: 0,
+  radius: 0.9,
+  scale: 1.3,
+  color: 6744319,
+  projectileColor: 6744319,
+  deathRadius: 2.4,
+  deathBlockDamage: 55,
+  deathPlayerDamage: 5,
+  fireMin: 99,
+  fireMax: 99,
+  shotSpeed: 0,
+  shotRadius: 0,
+  shotBlockDamage: 0,
+  shotPlayerDamage: 0,
+  directPlayerDamage: 0,
+  // Ambient spawn table gating (set by worker).
+  pickMinDepth: 1,
+  pickWeightEarly: 0,
+  pickWeightLate: 0,
+  maxAlive: 0,
+};

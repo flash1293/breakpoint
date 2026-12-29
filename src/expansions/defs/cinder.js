@@ -1,0 +1,33 @@
+// Expansion enemy definition stub — OWNER: cinder worker.
+// Edit this file (and plugins/cinder.js) only.
+export default {
+  id: 'cinder',
+  name: 'CINDER WALKER',
+  ground: true,
+  hp: 105,
+  score: 180,
+  speed: 3.1,
+  accel: 8,
+  prefDist: 9.5,
+  hover: 0,
+  centerH: 1.0,
+  radius: 0.75,
+  scale: 1.15,
+  color: 16738862,
+  projectileColor: 16738862,
+  deathRadius: 2.6,
+  deathBlockDamage: 70,
+  deathPlayerDamage: 8,
+  fireMin: 99,
+  fireMax: 99,
+  shotSpeed: 0,
+  shotRadius: 0,
+  shotBlockDamage: 0,
+  shotPlayerDamage: 0,
+  directPlayerDamage: 0,
+  // Ambient spawn table gating (set by worker).
+  pickMinDepth: 1,
+  pickWeightEarly: 0,
+  pickWeightLate: 0,
+  maxAlive: 0,
+};

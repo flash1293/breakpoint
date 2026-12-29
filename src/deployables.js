@@ -142,6 +142,11 @@ export class DeployableSystem {
         this._destroyEntity(e, { cause: 'expired' });
         continue;
       }
+      if (e.jamT > 0) {
+        e.jamT = Math.max(0, e.jamT - delta);
+        if (e.alive) this._applyFlash(e);
+        continue;
+      }
       if (e.kind === 'turret') this._updateTurret(e, delta);
       else if (e.kind === 'drone') this._updateDrone(e, delta);
       else if (e.kind === 'decoy') this._updateDecoy(e, delta);
@@ -329,7 +334,7 @@ export class DeployableSystem {
 
     for (let i = 0; i < this.list.length; i++) {
       const e = this.list[i];
-      if (!e || !e.alive) continue;
+      if (!e || !e.alive || e.jamT > 0) continue;
       const pos = e.pos;
       if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) continue;
       if (!this._inLevel(world, pos.x, pos.z)) continue;
@@ -523,6 +528,7 @@ export class DeployableSystem {
       ttl: def.ttl,
       ttlMax: def.ttl,
       flash: 0,
+      jamT: 0,
       disposed: false,
       root: null,
       materials: [],
