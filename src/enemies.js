@@ -7531,6 +7531,21 @@ export class EnemySystem {
       }
     }
 
+    if (playing && this.expTargets.length) {
+      let hasUpdaters = false;
+      for (const t of this.expTargets) {
+        if (t && t.alive && typeof t.onUpdate === 'function') {
+          hasUpdaters = true;
+          break;
+        }
+      }
+      if (hasUpdaters) {
+        const snap = this.expTargets.slice();
+        for (const t of snap) {
+          if (t && t.alive && typeof t.onUpdate === 'function') t.onUpdate(dt, playing);
+        }
+      }
+    }
     this._applyProjectorLinks(dt, playing);
     if (this.expTargets.length) {
       for (let i = this.expTargets.length - 1; i >= 0; i--) {

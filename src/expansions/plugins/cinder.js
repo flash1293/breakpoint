@@ -208,6 +208,21 @@ function _tickPatches(now) {
     _patchLastNow = 0;
     return;
   }
+  const game = _activePatches[0] && _activePatches[0].system ? _activePatches[0].system.game : null;
+  const gameState = game ? game.state : 'playing';
+  const frozenState = gameState === 'paused' || gameState === 'starting' || gameState === 'menu' || gameState === 'loading';
+  if (frozenState) {
+    // Pause freezes burn patches instead of letting their lifetimes tick away.
+    _patchLastNow = 0;
+    if (typeof requestAnimationFrame === 'function') _patchRaf = requestAnimationFrame(_tickPatches);
+    return;
+  }
+  if (gameState !== 'playing') {
+    // Cleared/victory/dying: drop active patches so they don't linger frozen.
+    while (_activePatches.length) _releasePatch(_activePatches.pop());
+    _patchLastNow = 0;
+    return;
+  }
   let dt = _patchLastNow ? (now - _patchLastNow) / 1000 : 0.016;
   if (!Number.isFinite(dt) || dt < 0) dt = 0;
   if (dt > 0.1) dt = 0.1;

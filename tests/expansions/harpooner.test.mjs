@@ -290,7 +290,8 @@ try {
     assert.equal(relA.cableVisible, false);
     assert.equal(relA.markerVisible, false);
     assert.equal(relA.tetherTarget, null);
-    assert.ok(relA.hp <= latchA.hp + 0.01, 'no extra player damage over tether');
+    assert.ok(relA.hp >= latchA.hp - 0.01, `no extra player damage over tether (${latchA.hp.toFixed(2)} -> ${relA.hp.toFixed(2)})`);
+    assert.ok(relA.hp <= 100.01, 'health stays within maximum');
   });
 
   // -----------------------------------------------------------------------

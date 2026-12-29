@@ -237,6 +237,10 @@ function fireImpact(system, enemy, imp) {
       color: spec.projectileColor,
     });
   }
+  if (typeof system._damageDeployablesArea === 'function') {
+    _fxPos.set(imp.x, imp.gy + 0.2, imp.z);
+    system._damageDeployablesArea(_fxPos, state.radius, state.playerDamage, enemy);
+  }
   const fx = system.fx;
   if (fx) {
     if (fx.impactSparks) {
@@ -434,7 +438,19 @@ function update(system, enemy, dt, playing, tx, ty, tz) {
     enemy.muzzleGlow.scale.setScalar(0.42 + strobe * 0.3);
   }
 
-  if (!playing || !enemy.alive || state.cancelled) return;
+  if (!playing) {
+    // Pause/clear/victory: release any active markers/rings so a frozen strike
+    // never lingers over the cleared/victory screen.
+    if (state.phase === 'lock' || state.phase === 'strike') {
+      releaseStateRings(system, state);
+      state.marker = null;
+      state.impacts = null;
+      state.phase = 'idle';
+      state.timer = Math.max(state.timer, 1.0);
+    }
+    return;
+  }
+  if (!enemy.alive || state.cancelled) return;
 
   // Strike interval counts from lock start; it keeps ticking while a strike resolves.
   state.timer = Math.max(0, state.timer - dt);

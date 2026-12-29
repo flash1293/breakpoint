@@ -404,6 +404,11 @@ function finalizeBarricade(system, enemy, bar) {
     takeDamage(amount, hitPos, dir, isBlast) {
       return damageBarricade(system, bar, amount, hitPos, dir, isBlast);
     },
+    onUpdate(dt, playingNow) {
+      if (bar.disposed || !bar.alive || bar.state !== 'solid') return;
+      updateBarricade(system, bar, dt);
+      if (playingNow) pushPlayerOut(system, bar);
+    },
   };
   bar.target = target;
   if (typeof system.registerExpTarget === 'function') system.registerExpTarget(target);
@@ -617,14 +622,9 @@ export default {
 
     updateBackpackWorld(enemy);
 
-    // Owned barricades: pulse/flash visuals and solid-panel player collision.
-    const owned = enemy.rampartOwned;
-    for (let i = 0; i < owned.length; i++) {
-      const bar = owned[i];
-      updateBarricade(system, bar, dt);
-      if (playing && bar.state === 'solid' && bar.alive) pushPlayerOut(system, bar);
-    }
-
+    // Solid barricade visuals + player collision are driven from the
+    // expTarget.onUpdate hook so they stay active even while the Rampart owner
+    // is stunned (the generic stun branch skips plugin.update).
     if (!playing) return;
 
     // Build telegraph: rises over BUILD_TIME then becomes solid + expTarget.

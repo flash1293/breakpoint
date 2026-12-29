@@ -132,7 +132,9 @@ function clearEnemyState(system, enemy) {
   }
   if (enemy) playerJammers.delete(enemy);
   syncOverlay();
-  clearJammedDeployables(system);
+  // Another live Null may still be covering the same deployables: only clear
+  // their jam state once no live jammers remain.
+  if (liveStates.size === 0) clearJammedDeployables(system);
 }
 
 function buildAura(system, enemy) {
