@@ -91,6 +91,7 @@ async function spawnWatcher(page, dx = 0, dz = -18, hover = 14) {
 async function suppressAmbient(page) {
   return page.evaluate(() => {
     const g = window.__BREAKPOINT__.game;
+    g.enemies._ensureLiveSectionPressure = () => {};
     g.enemies.spawnTimer = 999999;
     for (let i = g.enemies.pending.length - 1; i >= 0; i--) g.enemies._removePending(i, false);
     return true;
@@ -225,6 +226,7 @@ try {
   await page.evaluate(() => {
     window.__BREAKPOINT__.setDifficulty('medium');
     window.__BREAKPOINT__.start();
+    window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {};
   });
   await page.waitForFunction(() => window.__BREAKPOINT__.state().state === 'playing', null, { timeout: 10000 });
   await suppressAmbient(page);

@@ -50,6 +50,7 @@ try {
     b.setDifficulty('medium');
     b.start();
     const g = b.game;
+    g.enemies._ensureLiveSectionPressure = () => {};
     const ct = {
       X: -4,
       ZP: 44,

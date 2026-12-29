@@ -43,6 +43,7 @@ try {
     const b = window.__BREAKPOINT__;
     b.setDifficulty('medium');
     b.start();
+    b.game.enemies._ensureLiveSectionPressure = () => {};
   });
   await page.waitForTimeout(400);
 
@@ -526,6 +527,7 @@ try {
   // Reset cleanup: R3 + its barricade must disappear and module state must clear.
   await page.evaluate(() => {
     window.__BREAKPOINT__.start();
+    window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {};
   });
   await page.waitForTimeout(400);
   await clearAmbient();

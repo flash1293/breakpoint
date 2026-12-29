@@ -3,7 +3,9 @@
 import { chromium } from '/opt/homebrew/lib/node_modules/openclaw/node_modules/playwright-core/index.mjs';
 
 const CHROME = '/Users/joereuter/Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
-const URL = 'file:///tmp/bp_lane_gate/index.html';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+const PAGE_URL = new URL('../index.html', import.meta.url).href;
 const CHUNK_LEN = 139.2;
 const CHECKPOINT_Z = (i) => 58 - (i + 1) * CHUNK_LEN; // HARD_CHECKPOINTS[0..3]
 const CORE_CHECKPOINT_Z = -15 - 4 * CHUNK_LEN;
@@ -82,7 +84,7 @@ page.on('console', (m) => {
 try {
   // ------------------------------------------------------------------ boot
   const bootT0 = Date.now();
-  await page.goto(URL, { waitUntil: 'domcontentloaded' });
+  await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded' });
   let booted = false;
   for (let i = 0; i < 160; i++) {
     booted = await page.evaluate(() => !!(window.__BREAKPOINT__ && window.__BREAKPOINT__.state && window.__BREAKPOINT__.state().bootReady));

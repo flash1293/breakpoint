@@ -47,6 +47,7 @@ try {
     const bp = window.__BREAKPOINT__;
     bp.setDifficulty('medium');
     bp.start();
+    bp.game.enemies._ensureLiveSectionPressure = () => {};
   });
   await page.waitForFunction(() => window.__BREAKPOINT__.state().state === 'playing', null, { timeout: 10000 });
 

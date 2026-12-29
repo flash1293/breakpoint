@@ -43,6 +43,7 @@ try {
     bp.setDifficulty('medium');
     bp.start();
     const g = bp.game;
+    g.enemies._ensureLiveSectionPressure = () => {};
     g.enemies.spawnTimer = 99999;
     for (let i = g.enemies.pending.length - 1; i >= 0; i--) g.enemies._removePending(i, false);
     bp.setPlayer(0, 60, 0, 0);
@@ -544,6 +545,7 @@ try {
     const bp = window.__BREAKPOINT__;
     bp.start();
     const g = bp.game;
+    g.enemies._ensureLiveSectionPressure = () => {};
     g.enemies.spawnTimer = 99999;
     for (let i = g.enemies.pending.length - 1; i >= 0; i--) g.enemies._removePending(i, false);
   });

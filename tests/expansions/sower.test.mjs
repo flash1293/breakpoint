@@ -43,6 +43,7 @@ try {
     const B = window.__BREAKPOINT__;
     B.setDifficulty('medium');
     B.start();
+    B.game.enemies._ensureLiveSectionPressure = () => {};
   });
   await page.waitForFunction(() => window.__BREAKPOINT__.state().state === 'playing', null, {
     timeout: 10000,
@@ -53,6 +54,10 @@ try {
     const B = window.__BREAKPOINT__;
     const game = B.game;
     const en = game.enemies;
+    en._ensureLiveSectionPressure = () => {};
+    for (let i = en.enemies.length - 1; i >= 0; i--) {
+      if (en.enemies[i].typeId !== 'sower') en.enemies.splice(i, 1);
+    }
     en.pending.length = 0;
     en.spawnTimer = 999;
     const p = game.player.pos;
