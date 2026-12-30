@@ -132,6 +132,7 @@ const EXTRACTION_SEQUENCE_SECONDS = 5.0;
 const EXTRACTION_LIFT_HEIGHT = 20.5;
 const EXTRACTION_PAN_FOV = 66;
 const EXTRACTION_PAN_SETTLE_FOV = 62;
+const EXTRACTION_HORDE_FLOOR = 18;
 const EXTRACTION_HORDE_TARGET = 28;
 const EXTRACTION_HORDE_MAX = 34;
 const EXTRACTION_HORDE_TOPUP_MAX = 26;
@@ -1888,6 +1889,13 @@ class Game {
     const boss = this._isBossType(typeId);
     if (boss && !this._canQueueBoss(typeId, !!options.allowRecentBoss)) return delayBase;
     const picker = options.picker || ((t) => (boss || typeId === 'giant' || typeId === 'behemoth' ? this._pickGuaranteedSpawn(t) : enemies._pickSpawn(t)));
+    // Hold/finale waves must survive the cleared-area pending sweep so their
+    // telegraphs still materialise during the extraction pan.
+    const ignoreCleared = !!options.ignoreCleared;
+    const markIgnoreCleared = (from) => {
+      if (!ignoreCleared) return;
+      for (let k = from; k < enemies.pending.length; k++) enemies.pending[k].ignoreCleared = true;
+    };
     // Pack types scale both pack count and pack size; single elites keep their
     // flavour (never spawn 0 of them, never multiply artillery/bulwark packs).
     const packs = this._scaleWaveCount(count, scale);
@@ -1903,11 +1911,13 @@ class Game {
         const want = Math.min(critterPack, r);
         const pos = picker('critter');
         if (pos) {
+          const before = enemies.pending.length;
           if (typeof enemies._queueCritterPack === 'function') {
             enemies._queueCritterPack(pos, delay, want);
           } else {
-            for (let c = 0; c < want; c++) enemies._queueSpawn('critter', pos, delay + c * 0.08);
+            for (let c = 0; c < want; c++) enemies._queueSpawn('critter', pos, delay + c * 0.08, { ignoreCleared });
           }
+          markIgnoreCleared(before);
           delay += 0.45;
         }
       } else if (typeId === 'gnat') {
@@ -1916,11 +1926,13 @@ class Game {
         const want = Math.min(gnatPack, r);
         const pos = picker('gnat');
         if (pos) {
+          const before = enemies.pending.length;
           if (typeof enemies._queueGnatPack === 'function') {
             enemies._queueGnatPack(pos, delay, want);
           } else {
-            for (let c = 0; c < want; c++) enemies._queueSpawn('gnat', pos, delay + c * 0.08);
+            for (let c = 0; c < want; c++) enemies._queueSpawn('gnat', pos, delay + c * 0.08, { ignoreCleared });
           }
+          markIgnoreCleared(before);
           delay += 0.45;
         }
       } else {
@@ -1928,7 +1940,7 @@ class Game {
         if (boss) this._installHoldSpawnOverride();
         const pos = picker(typeId);
         if (pos) {
-          const entry = enemies._queueSpawn(typeId, pos, delay);
+          const entry = enemies._queueSpawn(typeId, pos, delay, ignoreCleared ? { ignoreCleared: true } : undefined);
           if (boss) {
             queuedBoss = true;
             if (entry) this._bossSpawnZones.push({ x: pos.x, z: pos.z, typeId });
@@ -2244,6 +2256,7 @@ class Game {
         cap: totalCap,
         picker: (t) => this._pickHoldSpawn(t),
         allowRecentBoss: true,
+        ignoreCleared: true,
       });
       const added = Math.max(0, enemies.pending.length - before);
       if (added > 0) {
@@ -2273,7 +2286,7 @@ class Game {
               z: base.z + Math.sin(ang) * 1.4,
               groundY: base.groundY,
             };
-            enemies._queueSpawn('gnat', pos, Math.min(0.45, lastDelay + 0.08 + c * 0.04), { suppressWarning: true });
+            enemies._queueSpawn('gnat', pos, Math.min(0.45, lastDelay + 0.08 + c * 0.04), { ignoreCleared: true, suppressWarning: true });
           }
         }
       } else {
@@ -2281,6 +2294,7 @@ class Game {
           scale: packScale,
           cap: totalCap,
           picker: (t) => this._pickHoldSpawn(t),
+          ignoreCleared: true,
         });
       }
       const added = Math.max(0, enemies.pending.length - before);
@@ -2366,6 +2380,7 @@ class Game {
         cap,
         picker: (t) => this._pickHoldSpawn(t),
         allowRecentBoss,
+        ignoreCleared: true,
       });
       delay += 0.22;
     }
@@ -4710,9 +4725,23 @@ class Game {
     const baseY = Math.max(0, this.world.groundHeightAt(t.x, t.z));
     const p = this.player;
     const enemies = this.enemies;
-    const existing = enemies ? enemies.count + enemies.pending.length : 0;
+    // Markers already telegraphed around the Core finish materialising right
+    // as the pan opens, so a pending-heavy hold finish starts with an actual
+    // crowd on screen instead of markers that the cleared-area sweep culls.
+    if (enemies && Array.isArray(enemies.pending)) {
+      for (let i = enemies.pending.length - 1; i >= 0; i--) {
+        const marker = enemies.pending[i];
+        if (!marker || !marker.pos) continue;
+        if (Math.hypot(marker.pos.x - t.x, marker.pos.z - t.z) > 92) continue;
+        if (typeof enemies._removePending === 'function') enemies._removePending(i, true);
+        else marker.timer = 0;
+      }
+    }
+    // Only living enemies count as present; pending markers can still be culled
+    // or fail to materialise before the pan begins.
+    const existingAlive = enemies ? enemies.count : 0;
     const need = clamp(
-      Math.min(EXTRACTION_HORDE_TARGET - existing, EXTRACTION_HORDE_MAX - existing),
+      Math.min(EXTRACTION_HORDE_TARGET - existingAlive, EXTRACTION_HORDE_MAX - existingAlive),
       0,
       EXTRACTION_HORDE_TOPUP_MAX,
     );
@@ -4737,13 +4766,40 @@ class Game {
       lookZ: t.z,
       topUpRemaining: need,
       topUpCursor: 0,
-      topUpT: startDist > 12 ? 0.64 : 0.05,
+      topUpT: startDist > 12 ? 0.64 : 0.04,
+      topUpRecheckT: 0.32,
       topUpQueued: 0,
       topUpTypes: {},
       fxDustT: 0.05,
       fxPulseT: 0.2,
-      hordeAlive: existing,
+      hordeAlive: existingAlive,
     };
+    // Guarantee a visible crowd (>=18) from the very first pan frame; the
+    // remaining top-up still drips in over the opening second.
+    const ex = this._extraction;
+    if (enemies && startDist <= 16 && existingAlive < EXTRACTION_HORDE_FLOOR && ex.topUpRemaining > 0) {
+      const wasSuppressed = this.suppressSpawnWarnings;
+      this.suppressSpawnWarnings = true;
+      const shortfall = EXTRACTION_HORDE_FLOOR - existingAlive;
+      for (let i = 0; i < shortfall && ex.topUpRemaining > 0; i++) {
+        if (enemies.count + enemies.pending.length >= EXTRACTION_HORDE_MAX) break;
+        if (ex.topUpQueued >= EXTRACTION_HORDE_TOPUP_MAX) break;
+        const typeId = this._nextExtractionTopUpType(ex);
+        if (!typeId) break;
+        const pos = this._pickHoldSpawn(typeId);
+        if (!pos) {
+          ex.topUpRemaining--;
+          continue;
+        }
+        const entry = enemies._queueSpawn(typeId, pos, 0, { ignoreCleared: true, suppressWarning: true });
+        ex.topUpRemaining--;
+        if (entry) {
+          ex.topUpQueued++;
+          ex.topUpTypes[typeId] = (ex.topUpTypes[typeId] || 0) + 1;
+        }
+      }
+      this.suppressSpawnWarnings = wasSuppressed;
+    }
     this._extractFxT = 0;
     p.aiming = false;
     p.dead = false;
@@ -4870,7 +4926,26 @@ class Game {
   /** Drip-feed extra perimeter units over the first part of the cleared cinematic. */
   _updateExtractionTopUp(dt, ex) {
     const enemies = this.enemies;
-    if (!enemies || ex.topUpRemaining <= 0) return;
+    if (!enemies) return;
+    if (ex.topUpRemaining <= 0) {
+      // Re-arm after the initial drip if the live horde is still thin
+      // (e.g. pending markers were culled before they could materialise).
+      if (ex.topUpQueued >= EXTRACTION_HORDE_TOPUP_MAX) return;
+      if (this.clearTimer > 2.4) return;
+      ex.topUpRecheckT = (ex.topUpRecheckT ?? 0.32) - dt;
+      if (ex.topUpRecheckT > 0) return;
+      ex.topUpRecheckT = 0.32;
+      const alive = enemies.count;
+      if (alive >= EXTRACTION_HORDE_TARGET) return;
+      const total = alive + enemies.pending.length;
+      const stillNeeded = Math.min(
+        EXTRACTION_HORDE_TARGET - alive,
+        EXTRACTION_HORDE_MAX - total,
+        EXTRACTION_HORDE_TOPUP_MAX - ex.topUpQueued,
+      );
+      if (stillNeeded <= 0) return;
+      ex.topUpRemaining = stillNeeded;
+    }
     ex.topUpT -= dt;
     if (ex.topUpT > 0) return;
     ex.topUpT = 0.07;
@@ -4893,7 +4968,7 @@ class Game {
         burst++;
         continue;
       }
-      const delay = 0.12 + (ex.topUpQueued % 4) * 0.05;
+      const delay = 0.06 + (ex.topUpQueued % 4) * 0.04;
       const entry = enemies._queueSpawn(typeId, pos, delay, { ignoreCleared: true, suppressWarning: true });
       ex.topUpRemaining--;
       burst++;
@@ -4939,8 +5014,12 @@ class Game {
         const targetY = gy + (e.spec.centerH || 0.7);
         e.pos.y += (targetY - e.pos.y) * Math.min(1, 10 * dt);
       } else {
+        // Air AI keeps steering toward the lifted player's altitude, so pull
+        // air units back into the low 4-10 m showcase band every frame.
         const targetY = clamp(4.5 + (id % 5) * 1.1, 4, 10);
-        e.pos.y += (targetY - e.pos.y) * Math.min(1, 2.4 * dt);
+        e.pos.y += (targetY - e.pos.y) * Math.min(1, 9 * dt);
+        e.pos.y = clamp(e.pos.y, 4.0, 10.4);
+        if (e.vel) e.vel.y = 0;
       }
       dx = ex.targetX - e.pos.x;
       dz = ex.targetZ - e.pos.z;

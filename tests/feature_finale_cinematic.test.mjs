@@ -619,6 +619,200 @@ try {
     `before=${JSON.stringify(beforeRestart)} after=${JSON.stringify(afterRestart)}`,
   );
 
+  // ======================================================================
+  // 4. Regression: pending-heavy low-alive hold finish with Core cleared
+  // ======================================================================
+  await startMode(page, 'medium');
+  await isolateField(page);
+  const clearedSetup = await page.evaluate(() => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const t = g.world.target;
+    const area = g.enemies.areaAtZ(t.z);
+    if (area) area.cleared = true;
+    bp.setPlayer(0, t.z, 0, 0);
+    return { coreCleared: !!(area && area.cleared) };
+  });
+  const clearedHold = await pollEval(page, () => {
+    const g = window.__BREAKPOINT__.game;
+    return { ok: g.hold.active && g.state === 'playing', active: g.hold.active, state: g.state };
+  }, 1500);
+  const pendingBefore = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const en = g.enemies;
+    bp.setHoldProgress(0.9);
+    await new Promise((r) => setTimeout(r, 260));
+    for (const e of [...en.enemies]) if (e.alive) en._despawnEnemy(e);
+    en.enemies.length = 0;
+    // Keep a heavy but bounded set of pending markers (the defect scenario had
+    // only alive counts low while pending markers carried the horde).
+    while (en.pending.length > 12) en._removePending(en.pending.length - 1, false);
+    const types = [
+      'trooper', 'scout', 'rammer', 'brute', 'bomber', 'cinder',
+      'mirage', 'watcher', 'vulture', 'underminer', 'harpooner', 'gnat',
+    ];
+    for (let i = 0; i < 80 && en.pending.length < 12; i++) {
+      const type = types[i % types.length];
+      const pos = g._pickHoldSpawn(type);
+      if (!pos) continue;
+      en._queueSpawn(type, pos, 0.42, { suppressWarning: true });
+    }
+    const out = {
+      alive: en.count,
+      pending: en.pending.length,
+      coreCleared: !!en.areaAtZ(g.world.target.z)?.cleared,
+    };
+    bp.setHoldProgress(1);
+    return out;
+  });
+  const pendingPan = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const en = g.enemies;
+    let guard = 0;
+    while (g.state !== 'cleared' && guard < 300) {
+      await new Promise((r) => setTimeout(r, 5));
+      guard++;
+    }
+    if (g.state !== 'cleared') return { error: 'not-cleared', state: g.state, samples: [] };
+    const samples = [];
+    const t0 = performance.now();
+    while (g.state === 'cleared' && performance.now() - t0 < 5600) {
+      samples.push({
+        t: +g.clearTimer.toFixed(2),
+        alive: en.count,
+        pending: en.pending.length,
+        total: en.count + en.pending.length,
+        topUpQueued: g._extraction ? g._extraction.topUpQueued : 0,
+      });
+      await new Promise((r) => setTimeout(r, 90));
+    }
+    const ov = document.getElementById('overlay-victory');
+    return { samples, endState: g.state, overlay: !!ov && ov.classList.contains('active') };
+  });
+  const pendingSamples = pendingPan.samples || [];
+  const pendingMinAlive = pendingSamples.length ? Math.min(...pendingSamples.map((s) => s.alive)) : 0;
+  const pendingMaxTotal = pendingSamples.length ? Math.max(...pendingSamples.map((s) => s.total)) : 0;
+  const pendingMaxQueued = pendingSamples.length ? Math.max(...pendingSamples.map((s) => s.topUpQueued)) : 0;
+  check(
+    'regression: Core cleared + pending-heavy low-alive hold finish starts with horde alive >=18',
+    clearedSetup.coreCleared &&
+      clearedHold.ok &&
+      pendingBefore.coreCleared &&
+      pendingBefore.alive <= 4 &&
+      pendingBefore.pending >= 12 &&
+      pendingMinAlive >= 18,
+    `core=${clearedSetup.coreCleared} hold=${clearedHold.ok} before=${JSON.stringify(pendingBefore)} minAlive=${pendingMinAlive}`,
+  );
+  check(
+    'regression: pending-heavy pan stays >=18 alive, bounded, and reaches victory',
+    pendingSamples.length >= 15 &&
+      pendingMinAlive >= 18 &&
+      pendingMaxTotal <= 40 &&
+      pendingMaxQueued <= 26 &&
+      pendingPan.endState === 'victory' &&
+      pendingPan.overlay,
+    `samples=${pendingSamples.length} minAlive=${pendingMinAlive} maxTotal=${pendingMaxTotal} queued=${pendingMaxQueued} end=${pendingPan.endState} overlay=${pendingPan.overlay}`,
+  );
+
+  // ======================================================================
+  // 5. Regression: late-pan air enemies settle into the low 4-11m band
+  // ======================================================================
+  await startMode(page, 'medium');
+  await isolateField(page);
+  const airPan = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const en = g.enemies;
+    const t = g.world.target;
+    bp.setPlayer(0, t.z, 0, 0);
+    bp.forceWin();
+    if (g.state !== 'cleared') return { error: 'forceWin failed', state: g.state };
+    while (g.state === 'cleared' && g.clearTimer < 1.25) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    if (g.state !== 'cleared') return { error: 'pan ended early', state: g.state };
+    const types = ['mirage', 'watcher', 'vulture', 'carrier', 'null', 'sower'];
+    const spawned = [];
+    for (let i = 0; i < types.length; i++) {
+      const type = types[i];
+      const ang = (i / types.length) * Math.PI * 2 + 0.4;
+      const x = t.x + Math.cos(ang) * 22;
+      const z = t.z + Math.sin(ang) * 22;
+      const id = bp.spawnEnemy(type, x, 22, z);
+      if (id != null) spawned.push({ id, type });
+    }
+    await new Promise((r) => setTimeout(r, 90));
+    const samples = [];
+    const t0 = performance.now();
+    while (g.state === 'cleared' && performance.now() - t0 < 3200) {
+      const air = [];
+      for (const e of en.enemies) {
+        if (!e.alive) continue;
+        const sp = spawned.find((s) => s.id === e.id);
+        if (!sp) continue;
+        const dx = e.pos.x - t.x;
+        const dz = e.pos.z - t.z;
+        const len = Math.hypot(dx, dz);
+        const fx = -Math.sin(e.yaw);
+        const fz = -Math.cos(e.yaw);
+        air.push({
+          id: e.id,
+          type: e.typeId,
+          y: +e.pos.y.toFixed(2),
+          d: +len.toFixed(2),
+          face: len > 0.5 ? (fx * -dx + fz * -dz) / len : 1,
+          finite: Number.isFinite(e.pos.x) && Number.isFinite(e.pos.y) && Number.isFinite(e.pos.z),
+        });
+      }
+      samples.push({ t: +g.clearTimer.toFixed(2), air });
+      await new Promise((r) => setTimeout(r, 90));
+    }
+    return { samples, spawned, endState: g.state };
+  });
+  const airSamples = airPan.samples || [];
+  const airYs = airSamples.flatMap((s) => s.air.map((a) => a.y));
+  const airFaces = airSamples.flatMap((s) => s.air.map((a) => a.face));
+  const airFinite = airSamples.every((s) => s.air.every((a) => a.finite));
+  const airTypesSeen = new Set(airSamples.flatMap((s) => s.air.map((a) => a.type)));
+  const airFirst = airSamples[0] ? airSamples[0].air : [];
+  const airLast = airSamples[airSamples.length - 1] ? airSamples[airSamples.length - 1].air : [];
+  const airLastById = Object.fromEntries(airLast.map((a) => [a.id, a]));
+  let airMatched = 0;
+  let airEarlier = 0;
+  let airLater = 0;
+  let airDecreased = 0;
+  for (const a of airFirst) {
+    const b = airLastById[a.id];
+    if (!b) continue;
+    airMatched++;
+    airEarlier += a.d;
+    airLater += b.d;
+    if (b.d < a.d - 0.2) airDecreased++;
+  }
+  const airMeanFace = airFaces.length ? airFaces.reduce((a, b) => a + b, 0) / airFaces.length : 0;
+  check(
+    'regression: late-pan air enemies settle within the 4-11m band',
+    airPan.spawned &&
+      airPan.spawned.length === 6 &&
+      airSamples.length >= 8 &&
+      airYs.length > 0 &&
+      Math.min(...airYs) >= 3.5 &&
+      Math.max(...airYs) <= 11 &&
+      airFinite &&
+      airTypesSeen.size === 6,
+    `samples=${airSamples.length} y=[${airYs.length ? Math.min(...airYs).toFixed(2) : 'n/a'}, ${airYs.length ? Math.max(...airYs).toFixed(2) : 'n/a'}] types=${[...airTypesSeen].join(',')} finite=${airFinite}`,
+  );
+  check(
+    'regression: late-pan air enemies face the beacon and converge inward',
+    airMatched >= 6 &&
+      airLater / Math.max(1, airMatched) < airEarlier / Math.max(1, airMatched) - 1.0 &&
+      airDecreased === airMatched &&
+      airMeanFace > 0.8,
+    `matched=${airMatched} mean ${(airEarlier / Math.max(1, airMatched)).toFixed(1)}m -> ${(airLater / Math.max(1, airMatched)).toFixed(1)}m decreased=${airDecreased}/${airMatched} faceDot=${airMeanFace.toFixed(2)}`,
+  );
+
   const tuning = await page.evaluate(() => {
     const bp = window.__BREAKPOINT__;
     const g = bp.game;
