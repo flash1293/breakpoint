@@ -39,6 +39,7 @@ try {
     bp.setDifficulty('medium');
     bp.start();
     bp.game.enemies._ensureLiveSectionPressure = () => {};
+    if (bp.game.districts) bp.game.districts.setEnabled(false);
     return true;
   });
   assert.equal(started, true);

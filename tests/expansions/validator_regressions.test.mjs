@@ -29,6 +29,7 @@ async function fresh() {
     bp.start();
     const g = bp.game, en = g.enemies;
     en._ensureLiveSectionPressure = () => {};
+    if (g.districts) g.districts.setEnabled(false);
     g._updateEncounters = () => {};
     g._updateWeaponSupplies = () => {};
     for (let i = en.pending.length - 1; i >= 0; i--) en._removePending(i, false);

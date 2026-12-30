@@ -44,6 +44,7 @@ try {
     B.setDifficulty('medium');
     B.start();
     B.game.enemies._ensureLiveSectionPressure = () => {};
+    if (B.game.districts) B.game.districts.setEnabled(false);
   });
   await page.waitForFunction(() => window.__BREAKPOINT__.state().state === 'playing', null, {
     timeout: 10000,

@@ -67,6 +67,7 @@ try {
     bp.setDifficulty('medium');
     bp.start();
     bp.game.enemies._ensureLiveSectionPressure = () => {};
+    if (bp.game.districts) bp.game.districts.setEnabled(false);
     const es = g.enemies;
     for (let i = es.pending.length - 1; i >= 0; i--) es._removePending(i, false);
     es.spawnTimer = 1e9;

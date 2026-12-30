@@ -44,6 +44,7 @@ try {
     bp.start();
     const g = bp.game;
     g.enemies._ensureLiveSectionPressure = () => {};
+    if (g.districts) g.districts.setEnabled(false);
     g.enemies.spawnTimer = 99999;
     for (let i = g.enemies.pending.length - 1; i >= 0; i--) g.enemies._removePending(i, false);
     bp.setPlayer(0, 60, 0, 0);
@@ -546,6 +547,7 @@ try {
     bp.start();
     const g = bp.game;
     g.enemies._ensureLiveSectionPressure = () => {};
+    if (g.districts) g.districts.setEnabled(false);
     g.enemies.spawnTimer = 99999;
     for (let i = g.enemies.pending.length - 1; i >= 0; i--) g.enemies._removePending(i, false);
   });

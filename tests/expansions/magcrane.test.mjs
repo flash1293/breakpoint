@@ -163,7 +163,7 @@ try {
   await page.goto(URL);
   await waitFor(() => window.__BREAKPOINT__ && window.__BREAKPOINT__.state().bootReady, null, 30000, 'bootReady');
   await page.evaluate(() => window.__BREAKPOINT__.setDifficulty('medium'));
-  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; });
+  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; if (window.__BREAKPOINT__.game.districts) window.__BREAKPOINT__.game.districts.setEnabled(false); });
   await waitFor(() => window.__BREAKPOINT__.state().state === 'playing', null, 8000, 'playing');
   await suppressAmbient();
   log('booted medium run');
@@ -767,7 +767,7 @@ try {
   log('death cleanup removes fx group and props (killed while standoff idle)');
 
   // Reset while a fresh lock/prop/beam is active.
-  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; });
+  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; if (window.__BREAKPOINT__.game.districts) window.__BREAKPOINT__.game.districts.setEnabled(false); });
   await waitFor(() => window.__BREAKPOINT__.state().state === 'playing', null, 5000, 'playing after reset 1');
   await suppressAmbient();
   const p5c = await page.evaluate(() => {
@@ -808,7 +808,7 @@ try {
   assert.equal(p5e.fxParent, false, 'death removes beam/ring fx group');
   log('death during lock cleans held prop + beams/ring');
 
-  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; });
+  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; if (window.__BREAKPOINT__.game.districts) window.__BREAKPOINT__.game.districts.setEnabled(false); });
   await waitFor(() => window.__BREAKPOINT__.state().state === 'playing', null, 5000, 'playing after reset 2');
   await suppressAmbient();
   const p5f = await page.evaluate(() => {
@@ -827,7 +827,7 @@ try {
   }, p5f.id, 2000, 'lock before reset mid-attack');
   const beforeReset = await fxSnapshot();
   assert.ok(beforeReset.propVisible === 1 && beforeReset.fxVisible >= 4, 'active prop/beam present before reset');
-  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; });
+  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; if (window.__BREAKPOINT__.game.districts) window.__BREAKPOINT__.game.districts.setEnabled(false); });
   await waitFor(() => window.__BREAKPOINT__.state().state === 'playing', null, 5000, 'playing after reset 3');
   await suppressAmbient();
   const afterReset = await page.evaluate(() => {
@@ -866,7 +866,7 @@ try {
   log('post-reset pool recreation verified');
 
   // ---- phase 6: thrown prop damages deployables via blast/direct hit -----
-  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; });
+  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; if (window.__BREAKPOINT__.game.districts) window.__BREAKPOINT__.game.districts.setEnabled(false); });
   await waitFor(() => window.__BREAKPOINT__.state().state === 'playing', null, 5000, 'playing for deployable test');
   await suppressAmbient();
   const depSetup = await page.evaluate(() => {
@@ -906,7 +906,7 @@ try {
   log(`thrown prop blast damaged deployable turret (${depSetup.turretHp} -> ${depPost.hp})`);
 
   // Finish: clean up and verify zero console/page errors.
-  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; });
+  await page.evaluate(() => { window.__BREAKPOINT__.start(); window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {}; if (window.__BREAKPOINT__.game.districts) window.__BREAKPOINT__.game.districts.setEnabled(false); });
   await waitFor(() => window.__BREAKPOINT__.state().state === 'playing', null, 5000, 'final reset');
   await page.waitForTimeout(120);
   assert.deepEqual(consoleErrors, [], `no console/page errors: ${consoleErrors.join(' | ')}`);

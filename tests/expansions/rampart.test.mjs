@@ -44,6 +44,7 @@ try {
     b.setDifficulty('medium');
     b.start();
     b.game.enemies._ensureLiveSectionPressure = () => {};
+    if (b.game.districts) b.game.districts.setEnabled(false);
   });
   await page.waitForTimeout(400);
 
@@ -528,6 +529,7 @@ try {
   await page.evaluate(() => {
     window.__BREAKPOINT__.start();
     window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {};
+    if (window.__BREAKPOINT__.game.districts) window.__BREAKPOINT__.game.districts.setEnabled(false);
   });
   await page.waitForTimeout(400);
   await clearAmbient();

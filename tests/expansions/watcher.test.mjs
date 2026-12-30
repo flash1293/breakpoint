@@ -92,6 +92,7 @@ async function suppressAmbient(page) {
   return page.evaluate(() => {
     const g = window.__BREAKPOINT__.game;
     g.enemies._ensureLiveSectionPressure = () => {};
+    if (g.districts) g.districts.setEnabled(false);
     g.enemies.spawnTimer = 999999;
     for (let i = g.enemies.pending.length - 1; i >= 0; i--) g.enemies._removePending(i, false);
     return true;
@@ -227,6 +228,7 @@ try {
     window.__BREAKPOINT__.setDifficulty('medium');
     window.__BREAKPOINT__.start();
     window.__BREAKPOINT__.game.enemies._ensureLiveSectionPressure = () => {};
+    if (window.__BREAKPOINT__.game.districts) window.__BREAKPOINT__.game.districts.setEnabled(false);
   });
   await page.waitForFunction(() => window.__BREAKPOINT__.state().state === 'playing', null, { timeout: 10000 });
   await suppressAmbient(page);

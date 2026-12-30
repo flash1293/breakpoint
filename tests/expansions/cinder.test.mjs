@@ -51,6 +51,7 @@ try {
     b.start();
     const g = b.game;
     g.enemies._ensureLiveSectionPressure = () => {};
+    if (g.districts) g.districts.setEnabled(false);
     const ct = {
       X: -4,
       ZP: 44,
