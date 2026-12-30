@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SUPPORT, SUPPORT_ORDER, CELL, ARENA } from './config.js';
+import { getPropTextures } from './prop_materials.js';
 
 // ---------------------------------------------------------------------------
 // Deployable support powerups: sentry turret, wasp escort drone, holo decoy.
@@ -602,34 +603,67 @@ export class DeployableSystem {
       return m;
     };
     const basicMat = (params) => track(new THREE.MeshBasicMaterial(params));
+    const T = getPropTextures();
+    const metalMaps = {
+      map: T.metal,
+      bumpMap: T.metalBump,
+      bumpScale: 0.014,
+      roughnessMap: T.metalRough,
+      metalnessMap: T.metalRough,
+    };
 
     const armor = standardMat({
-      color: 0x343c45,
-      roughness: 0.42,
-      metalness: 0.62,
+      ...metalMaps,
+      color: 0x5c6773,
+      roughness: 0.56,
+      metalness: 0.68,
       emissive: 0x0d141a,
       emissiveIntensity: 0.55,
     });
     const dark = standardMat({
-      color: 0x171c22,
-      roughness: 0.52,
-      metalness: 0.55,
+      ...metalMaps,
+      color: 0x2f363e,
+      roughness: 0.6,
+      metalness: 0.62,
       emissive: 0x04070a,
       emissiveIntensity: 0.5,
     });
     const accent = standardMat({
+      ...metalMaps,
       color: def.color,
-      roughness: 0.32,
-      metalness: 0.35,
+      roughness: 0.36,
+      metalness: 0.42,
       emissive: def.color,
       emissiveIntensity: 1.7,
     });
     const glow = standardMat({
       color: 0xffffff,
+      map: T.light,
+      emissiveMap: T.light,
       roughness: 0.2,
       metalness: 0.1,
       emissive: def.accent,
       emissiveIntensity: 2.8,
+    });
+    const hazardMat = standardMat({
+      ...metalMaps,
+      color: 0xffffff,
+      map: T.hazard,
+      roughness: 0.58,
+      metalness: 0.34,
+    });
+    const plateMat = standardMat({
+      color: 0xffffff,
+      map: T.turret,
+      bumpMap: T.metalBump,
+      bumpScale: 0.01,
+      roughnessMap: T.metalRough,
+      metalnessMap: T.metalRough,
+      roughness: 0.54,
+      metalness: 0.28,
+      emissiveMap: T.turret,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.55,
     });
     const flashMat = makeFlashMat(track);
     const ringMat = basicMat({
@@ -653,6 +687,9 @@ export class DeployableSystem {
     addPart(root, G.cyl, armor, 0.26, 0.22, 0.26, 0, 0.56, 0, 0, 0, 0, true);
     addPart(root, G.cyl, dark, 0.17, 0.44, 0.17, 0, 0.84, 0, 0, 0, 0, true);
     addPart(root, G.cyl, accent, 0.21, 0.06, 0.21, 0, 0.64, 0);
+    // hazard collar + riveted identification plate on the base housing
+    addPart(root, G.cyl, hazardMat, 0.272, 0.045, 0.272, 0, 0.48, 0);
+    addPart(root, G.box, plateMat, 0.34, 0.22, 0.035, 0, 0.575, 0.262);
     const baseRing = addPart(root, G.ring, ringMat, 0.72, 1, 0.72, 0, 0.04, 0);
     entity.baseRing = baseRing;
     entity.baseRingMat = ringMat;
@@ -710,34 +747,67 @@ export class DeployableSystem {
       return m;
     };
     const basicMat = (params) => track(new THREE.MeshBasicMaterial(params));
+    const T = getPropTextures();
+    const metalMaps = {
+      map: T.metal,
+      bumpMap: T.metalBump,
+      bumpScale: 0.014,
+      roughnessMap: T.metalRough,
+      metalnessMap: T.metalRough,
+    };
 
     const shell = standardMat({
-      color: 0x232e2c,
-      roughness: 0.36,
-      metalness: 0.62,
+      ...metalMaps,
+      color: 0x445c56,
+      roughness: 0.52,
+      metalness: 0.66,
       emissive: 0x0a1c1a,
       emissiveIntensity: 0.6,
     });
     const dark = standardMat({
-      color: 0x11191a,
-      roughness: 0.5,
-      metalness: 0.55,
+      ...metalMaps,
+      color: 0x2a3436,
+      roughness: 0.58,
+      metalness: 0.62,
       emissive: 0x030708,
       emissiveIntensity: 0.5,
     });
     const accent = standardMat({
+      ...metalMaps,
       color: def.color,
-      roughness: 0.3,
-      metalness: 0.35,
+      roughness: 0.34,
+      metalness: 0.42,
       emissive: def.color,
       emissiveIntensity: 1.6,
     });
     const glow = standardMat({
       color: 0xffffff,
+      map: T.light,
+      emissiveMap: T.light,
       roughness: 0.2,
       metalness: 0.1,
       emissive: def.accent,
       emissiveIntensity: 2.9,
+    });
+    const hazardMat = standardMat({
+      ...metalMaps,
+      color: 0xffffff,
+      map: T.hazard,
+      roughness: 0.58,
+      metalness: 0.34,
+    });
+    const plateMat = standardMat({
+      color: 0xffffff,
+      map: T.drone,
+      bumpMap: T.metalBump,
+      bumpScale: 0.01,
+      roughnessMap: T.metalRough,
+      metalnessMap: T.metalRough,
+      roughness: 0.54,
+      metalness: 0.28,
+      emissiveMap: T.drone,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.55,
     });
     const flashMat = makeFlashMat(track);
     const thrusterMat = basicMat({
@@ -779,6 +849,9 @@ export class DeployableSystem {
     }
     addPart(visual, G.cyl, dark, 0.032, 0.46, 0.032, -0.12, -0.1, 0.32, Math.PI / 2, 0, 0);
     addPart(visual, G.cyl, dark, 0.032, 0.46, 0.032, 0.12, -0.1, 0.32, Math.PI / 2, 0, 0);
+    // underslung sensor pod with stencilled WASP plate + wing hazard stripe
+    addPart(visual, G.box, plateMat, 0.32, 0.19, 0.14, 0, -0.17, 0.02, 0, 0, 0, true);
+    addPart(visual, G.box, hazardMat, 0.2, 0.018, 0.055, 0, 0.078, 0.11);
     const thruster = addPart(visual, G.cone, thrusterMat, 0.13, 0.26, 0.13, 0, -0.22, 0, Math.PI, 0, 0);
     entity.thruster = thruster;
     entity.thrusterMat = thrusterMat;
@@ -827,26 +900,58 @@ export class DeployableSystem {
       return m;
     };
 
+    const T = getPropTextures();
+    const metalMaps = {
+      map: T.metal,
+      bumpMap: T.metalBump,
+      bumpScale: 0.014,
+      roughnessMap: T.metalRough,
+      metalnessMap: T.metalRough,
+    };
     const baseMat = standardMat({
-      color: 0x251a2f,
-      roughness: 0.48,
-      metalness: 0.55,
+      ...metalMaps,
+      color: 0x4b365f,
+      roughness: 0.56,
+      metalness: 0.62,
       emissive: 0x120818,
       emissiveIntensity: 0.6,
     });
     const emitterMat = standardMat({
+      ...metalMaps,
       color: def.accent,
-      roughness: 0.28,
-      metalness: 0.35,
+      roughness: 0.34,
+      metalness: 0.42,
       emissive: def.accent,
       emissiveIntensity: 2.1,
     });
     const coreMat = standardMat({
       color: 0xffffff,
+      map: T.light,
+      emissiveMap: T.light,
       roughness: 0.2,
       metalness: 0.1,
       emissive: def.color,
       emissiveIntensity: 2.9,
+    });
+    const hazardMat = standardMat({
+      ...metalMaps,
+      color: 0xffffff,
+      map: T.hazard,
+      roughness: 0.58,
+      metalness: 0.34,
+    });
+    const plateMat = standardMat({
+      color: 0xffffff,
+      map: T.decoy,
+      bumpMap: T.metalBump,
+      bumpScale: 0.01,
+      roughnessMap: T.metalRough,
+      metalnessMap: T.metalRough,
+      roughness: 0.54,
+      metalness: 0.28,
+      emissiveMap: T.decoy,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.55,
     });
     const holo = holoMat(def.color, 0.62);
     const holoGold = holoMat(def.accent, 0.82);
@@ -858,6 +963,8 @@ export class DeployableSystem {
       addPart(root, G.box, baseMat, 0.2, 0.07, 0.34, Math.cos(a) * 0.36, 0.035, Math.sin(a) * 0.36, 0, -a, 0, true);
     }
     addPart(root, G.cyl, baseMat, 0.42, 0.12, 0.42, 0, 0.06, 0, 0, 0, 0, true);
+    addPart(root, G.cyl, hazardMat, 0.432, 0.042, 0.432, 0, 0.095, 0);
+    addPart(root, G.box, plateMat, 0.36, 0.22, 0.035, 0, 0.075, 0.405);
     addPart(root, G.cyl, emitterMat, 0.34, 0.07, 0.34, 0, 0.15, 0);
     addPart(root, G.cone, baseMat, 0.38, 0.3, 0.38, 0, 0.32, 0);
     addPart(root, G.octa, coreMat, 0.16, 0.2, 0.16, 0, 0.56, 0);

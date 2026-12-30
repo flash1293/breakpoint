@@ -34,6 +34,7 @@ import { GravitySystem } from './gravity.js';
 import { EnemySystem } from './enemies.js';
 import { PickupSystem, PICKUP_TYPES, PICKUP_ORDER } from './pickups.js';
 import { DeployableSystem } from './deployables.js';
+import { getPropKit, getWeaponCaseMaterials } from './prop_materials.js';
 import { Visor } from './visor.js';
 import { LensFX } from './lens_fx.js';
 import { MovementFX } from './movement_fx.js';
@@ -1206,11 +1207,30 @@ class Game {
     this.scene.add(this.weaponPickupGroup);
     this.weaponPickupTemplates = {};
     const std = (opts) => new THREE.MeshStandardMaterial({ ...opts });
+    const propKit = getPropKit();
+    const PT = propKit.textures;
+    const caseKit = getWeaponCaseMaterials();
+    const metalMaps = {
+      map: PT.metal,
+      bumpMap: PT.metalBump,
+      bumpScale: 0.014,
+      roughnessMap: PT.metalRough,
+      metalnessMap: PT.metalRough,
+    };
     const mats = {
-      dark: std({ color: 0x20242a, roughness: 0.45, metalness: 0.55 }),
-      steel: std({ color: 0x9aa3ab, roughness: 0.34, metalness: 0.7 }),
-      body: std({ color: 0x394238, roughness: 0.5, metalness: 0.3 }),
-      rubber: std({ color: 0x141518, roughness: 0.92 }),
+      dark: std({ ...metalMaps, color: 0x495159, roughness: 0.62, metalness: 0.7 }),
+      steel: std({ ...metalMaps, color: 0xc2cad1, roughness: 0.44, metalness: 0.9 }),
+      body: std({ ...metalMaps, color: 0x59655b, roughness: 0.62, metalness: 0.5 }),
+      rubber: std({
+        map: PT.tire,
+        bumpMap: PT.tire,
+        bumpScale: 0.02,
+        roughnessMap: PT.metalRough,
+        metalnessMap: PT.metalRough,
+        color: 0x4c5158,
+        roughness: 0.94,
+        metalness: 0.08,
+      }),
     };
     const geo = {
       box: new THREE.BoxGeometry(1, 1, 1),
@@ -1278,12 +1298,44 @@ class Game {
       glow.position.y = 1.55;
       glow.scale.setScalar(2.6);
       root.add(glow);
+      // Prop-kit materials: armoured sci-fi weapon crate with panel seams,
+      // hazard band, corner braces, latches, emissive accents and a name decal.
+      const labelTex = this._makeWeaponLabelTexture(def.name, color);
+      const accent = caseKit.accentFor(color);
+      const crate = new THREE.Group();
+      crate.name = 'weapon-crate';
+      root.add(crate);
+      addBox(crate, caseKit.body, 0.94, 0.36, 0.62, 0, 0.23, 0);
+      addBox(crate, caseKit.lid, 1.0, 0.085, 0.67, 0, 0.4525, 0);
+      addBox(crate, mats.dark, 0.72, 0.02, 0.44, 0, 0.505, 0);
+      addBox(crate, caseKit.hazard, 0.95, 0.075, 0.635, 0, 0.345, 0);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addBox(crate, mats.steel, 0.075, 0.4, 0.075, sx * 0.455, 0.23, sz * 0.295);
+        }
+      }
+      for (const sx of [-1, 1]) {
+        addBox(crate, mats.dark, 0.12, 0.1, 0.05, sx * 0.26, 0.45, 0.325);
+        addBox(crate, mats.steel, 0.07, 0.045, 0.056, sx * 0.26, 0.45, 0.33);
+        addBox(crate, accent, 0.022, 0.07, 0.48, sx * 0.478, 0.23, 0);
+      }
+      addBox(crate, accent, 0.32, 0.025, 0.016, 0, 0.455, 0.339);
+      addBox(crate, accent, 0.34, 0.012, 0.03, 0, 0.519, 0.16);
+      const decalMat = new THREE.MeshStandardMaterial({
+        map: labelTex,
+        emissiveMap: labelTex,
+        emissive: 0xffffff,
+        emissiveIntensity: 0.38,
+        alphaTest: 0.1,
+        roughness: 0.48,
+        metalness: 0.18,
+      });
+      addBox(crate, decalMat, 0.6, 0.168, 0.008, 0, 0.215, 0.3145);
       // floating weapon silhouette
       const spin = new THREE.Group();
       spin.name = 'pickup-spin';
       spin.position.y = 1.55;
       root.add(spin);
-      const accent = std({ color, roughness: 0.4, metalness: 0.3, emissive: color, emissiveIntensity: 1.4 });
       if (id === 'nailer') {
         addBox(spin, mats.body, 0.2, 0.24, 1.05, 0, 0, 0);
         addBox(spin, mats.dark, 0.12, 0.08, 1.15, 0, 0.15, -0.05);
@@ -1347,7 +1399,7 @@ class Game {
         addCyl(spin, accent, 0.11, 0.3, 0, 0.34, 0.2);
       }
       // floating name plate
-      const labelMat = new THREE.SpriteMaterial({ map: this._makeWeaponLabelTexture(def.name, color), transparent: true, depthWrite: false, depthTest: true, fog: false });
+      const labelMat = new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthWrite: false, depthTest: true, fog: false });
       const label = new THREE.Sprite(labelMat);
       label.position.y = 2.72;
       label.scale.set(4.9, 1.38, 1);

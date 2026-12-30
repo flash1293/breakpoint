@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ARENA, CANAL, CAR, CELL, DECK_Y } from './config.js';
 import { mulberry32 } from './textures.js';
+import { getCarPaintMaterial, getPropTextures } from './prop_materials.js';
 
 const HALF = CELL / 2;
 const GRAVITY = 23;
@@ -282,17 +283,106 @@ export class CarSystem {
     this.poolGeo.rotateX(-Math.PI / 2);
     this.windowGeo = new THREE.PlaneGeometry(1, 1);
 
+    // Shared procedural prop textures (cached, GPU-bounded) drive panel detail,
+    // clearcoat variation, glass reflections, treads and emissive lamp lenses.
+    const T = getPropTextures();
     this.mats = {
-      trim: new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.78, metalness: 0.25 }),
-      tire: new THREE.MeshStandardMaterial({ color: 0x151618, roughness: 0.93, metalness: 0.02 }),
-      glass: new THREE.MeshStandardMaterial({ color: 0x284a60, roughness: 0.14, metalness: 0.5 }),
-      chrome: new THREE.MeshStandardMaterial({ color: 0xc7ced2, roughness: 0.28, metalness: 0.72 }),
-      light: new THREE.MeshStandardMaterial({ color: 0xfff8e4, roughness: 0.3, emissive: 0xfff1c8, emissiveIntensity: 1.25 }),
-      tail: new THREE.MeshStandardMaterial({ color: 0xb81d15, roughness: 0.35, emissive: 0x8e0f08, emissiveIntensity: 0.95 }),
-      amber: new THREE.MeshStandardMaterial({ color: 0xffb03a, roughness: 0.32, emissive: 0xff8a14, emissiveIntensity: 1.5 }),
-      taxiSign: new THREE.MeshStandardMaterial({ color: 0xffd45a, roughness: 0.35, emissive: 0xffb320, emissiveIntensity: 1.7 }),
-      policeRed: new THREE.MeshStandardMaterial({ color: 0xd62828, roughness: 0.3, emissive: 0xff1a1a, emissiveIntensity: 1.1 }),
-      policeBlue: new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.3, emissive: 0x1a4cff, emissiveIntensity: 1.1 }),
+      trim: new THREE.MeshStandardMaterial({
+        color: 0x4d535b,
+        map: T.metal,
+        bumpMap: T.metalBump,
+        bumpScale: 0.012,
+        roughnessMap: T.metalRough,
+        metalnessMap: T.metalRough,
+        roughness: 0.72,
+        metalness: 0.62,
+      }),
+      tire: new THREE.MeshStandardMaterial({
+        color: 0x596067,
+        map: T.tire,
+        bumpMap: T.tire,
+        bumpScale: 0.028,
+        roughnessMap: T.metalRough,
+        metalnessMap: T.metalRough,
+        roughness: 0.94,
+        metalness: 0.08,
+      }),
+      glass: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: T.glass,
+        roughnessMap: T.paintRough,
+        metalnessMap: T.paintRough,
+        roughness: 0.46,
+        metalness: 0.5,
+      }),
+      chrome: new THREE.MeshStandardMaterial({
+        color: 0xd6dde2,
+        map: T.metal,
+        bumpMap: T.metalBump,
+        bumpScale: 0.012,
+        roughnessMap: T.metalRough,
+        metalnessMap: T.metalRough,
+        roughness: 0.42,
+        metalness: 0.92,
+      }),
+      rim: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: T.rim,
+        bumpMap: T.rim,
+        bumpScale: 0.016,
+        roughnessMap: T.metalRough,
+        metalnessMap: T.metalRough,
+        roughness: 0.46,
+        metalness: 0.72,
+      }),
+      light: new THREE.MeshStandardMaterial({
+        color: 0xfff8e4,
+        map: T.light,
+        emissiveMap: T.light,
+        roughness: 0.3,
+        emissive: 0xfff1c8,
+        emissiveIntensity: 1.5,
+      }),
+      tail: new THREE.MeshStandardMaterial({
+        color: 0xc2221a,
+        map: T.light,
+        emissiveMap: T.light,
+        roughness: 0.35,
+        emissive: 0x8e0f08,
+        emissiveIntensity: 1.2,
+      }),
+      amber: new THREE.MeshStandardMaterial({
+        color: 0xffb03a,
+        map: T.light,
+        emissiveMap: T.light,
+        roughness: 0.32,
+        emissive: 0xff8a14,
+        emissiveIntensity: 1.8,
+      }),
+      taxiSign: new THREE.MeshStandardMaterial({
+        color: 0xffd45a,
+        map: T.light,
+        emissiveMap: T.light,
+        roughness: 0.35,
+        emissive: 0xffb320,
+        emissiveIntensity: 2.0,
+      }),
+      policeRed: new THREE.MeshStandardMaterial({
+        color: 0xd62828,
+        map: T.light,
+        emissiveMap: T.light,
+        roughness: 0.3,
+        emissive: 0xff1a1a,
+        emissiveIntensity: 1.35,
+      }),
+      policeBlue: new THREE.MeshStandardMaterial({
+        color: 0x1d4ed8,
+        map: T.light,
+        emissiveMap: T.light,
+        roughness: 0.3,
+        emissive: 0x1a4cff,
+        emissiveIntensity: 1.35,
+      }),
     };
 
     // Shared night-light resources: every glow sprite / pool reuses a handful
@@ -355,7 +445,8 @@ export class CarSystem {
   _paint(color) {
     let m = this.paintCache.get(color);
     if (!m) {
-      m = new THREE.MeshStandardMaterial({ color, roughness: 0.34, metalness: 0.22 });
+      // Shared per-colour clearcoat-like paint material from the prop kit.
+      m = getCarPaintMaterial(color);
       this.paintCache.set(color, m);
     }
     return m;
@@ -645,7 +736,7 @@ export class CarSystem {
   }
 
   _visualHelpers(root, paint, accent) {
-    const { trim, tire, glass, chrome, light, tail, amber } = this.mats;
+    const { trim, tire, glass, chrome, rim, light, tail, amber } = this.mats;
     const addBox = (mat, sx, sy, sz, x, y, z, rx = 0, ry = 0, rz = 0) => {
       const m = new THREE.Mesh(this.unitBox, mat);
       m.scale.set(sx, sy, sz);
@@ -670,7 +761,7 @@ export class CarSystem {
       t.position.set(x, y, z);
       t.castShadow = true;
       root.add(t);
-      const hub = new THREE.Mesh(this.unitWheel, chrome);
+      const hub = new THREE.Mesh(this.unitWheel, rim);
       hub.scale.set(width + 0.02, r * 0.56, r * 0.56);
       hub.position.set(x, y, z);
       root.add(hub);
@@ -813,7 +904,7 @@ export class CarSystem {
     const root = new THREE.Group();
     const paint = this._paint(paintColor);
     const accent = this._paint(accentColor);
-    const { trim, tire, glass, chrome, light, tail, policeRed, policeBlue, taxiSign } = this.mats;
+    const { trim, tire, glass, chrome, rim, light, tail, policeRed, policeBlue, taxiSign } = this.mats;
 
     const addBox = (mat, sx, sy, sz, x, y, z, rx = 0, ry = 0, rz = 0) => {
       const m = new THREE.Mesh(this.unitBox, mat);
@@ -884,7 +975,7 @@ export class CarSystem {
         t.position.set(wx, wy, wz);
         t.castShadow = true;
         root.add(t);
-        const hub = new THREE.Mesh(this.unitWheel, chrome);
+        const hub = new THREE.Mesh(this.unitWheel, rim);
         hub.scale.set(tireW + 0.02, wheelR * 0.56, wheelR * 0.56);
         hub.position.set(wx, wy, wz);
         root.add(hub);

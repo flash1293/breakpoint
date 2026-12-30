@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mulberry32 } from './textures.js';
 import { CANAL, CELL, CHUNK_CELLS, CHUNK_LEN, NUM_CHUNKS, SUPPORT } from './config.js';
+import { getPropTextures } from './prop_materials.js';
 
 // ---------------------------------------------------------------------------
 // Pickup definitions (shared with HUD / reward logic via PICKUP_TYPES)
@@ -257,6 +258,7 @@ const GEO = {
   medkit: new THREE.BoxGeometry(0.66, 0.46, 0.3),
   crossV: new THREE.BoxGeometry(0.15, 0.36, 0.34),
   crossH: new THREE.BoxGeometry(0.36, 0.15, 0.34),
+  medkitHandle: new THREE.BoxGeometry(0.3, 0.055, 0.09),
 
   ammoCrate: new THREE.BoxGeometry(0.64, 0.4, 0.42),
   ammoBand: new THREE.BoxGeometry(0.68, 0.1, 0.46),
@@ -269,6 +271,8 @@ const GEO = {
 
   hex: new THREE.CylinderGeometry(0.42, 0.42, 0.16, 6),
   core: new THREE.OctahedronGeometry(0.22, 0),
+  cellBack: new THREE.BoxGeometry(0.5, 0.62, 0.11),
+  badgePlate: new THREE.BoxGeometry(0.5, 0.5, 0.035),
 
   cacheCrate: new THREE.BoxGeometry(0.78, 0.54, 0.58),
   cacheTrim: new THREE.BoxGeometry(0.84, 0.12, 0.64),
@@ -996,52 +1000,92 @@ export class PickupSystem {
       return mesh;
     };
     const standard = (params) => track(new THREE.MeshStandardMaterial(params));
+    const T = getPropTextures();
+    // Shared metal detail maps for plastic/metal pickup bodies.
+    const metalDetail = {
+      map: T.metal,
+      bumpMap: T.metalBump,
+      bumpScale: 0.012,
+      roughnessMap: T.metalRough,
+      metalnessMap: T.metalRough,
+    };
+    const badgeMat = (tex, glow = 0xffffff, intensity = 0.62) => standard({
+      color: 0xffffff,
+      map: tex,
+      bumpMap: T.metalBump,
+      bumpScale: 0.008,
+      roughnessMap: T.metalRough,
+      metalnessMap: T.metalRough,
+      roughness: 0.55,
+      metalness: 0.22,
+      emissiveMap: tex,
+      emissive: glow,
+      emissiveIntensity: intensity,
+    });
 
     if (def.icon === 'medkit') {
+      // White trauma case with printed medical cross/label, metal detail maps
+      // and a glowing 3D cross + carry handle.
       const caseMat = standard({
-        color: 0xf2fff6,
-        roughness: 0.32,
-        metalness: 0.15,
-        emissive: 0x3cff8c,
-        emissiveIntensity: 0.8,
+        ...metalDetail,
+        color: 0xffffff,
+        map: T.medkit,
+        bumpScale: 0.01,
+        roughness: 0.62,
+        metalness: 0.22,
+        emissive: 0x1e4630,
+        emissiveIntensity: 0.45,
       });
       const crossMat = standard({
-        color: 0x35ff8a,
+        color: 0x3dff92,
         roughness: 0.28,
         metalness: 0.1,
         emissive: 0x12ff72,
         emissiveIntensity: 2.8,
       });
+      const handleMat = standard({
+        ...metalDetail,
+        color: 0x5b6b62,
+        roughness: 0.58,
+        metalness: 0.35,
+      });
       addMesh(GEO.medkit, caseMat);
       addMesh(GEO.crossV, crossMat);
       addMesh(GEO.crossH, crossMat);
+      addMesh(GEO.medkitHandle, handleMat, 0, 0.258, 0);
       return [
-        { mat: caseMat, base: 0.8 },
+        { mat: caseMat, base: 0.45 },
         { mat: crossMat, base: 2.8 },
       ];
     }
 
     if (def.icon === 'bullets') {
+      // Stencilled ammo crate with hazard band and polished brass rounds.
       const crateMat = standard({
-        color: 0x3a3024,
-        roughness: 0.62,
-        metalness: 0.35,
-        emissive: 0x7a3a08,
-        emissiveIntensity: 0.55,
+        ...metalDetail,
+        color: 0xffffff,
+        map: T.ammo,
+        roughness: 0.74,
+        metalness: 0.32,
+        emissive: 0x3a1a06,
+        emissiveIntensity: 0.35,
       });
       const bandMat = standard({
-        color: 0xffa32e,
-        roughness: 0.4,
+        ...metalDetail,
+        color: 0xffffff,
+        map: T.hazard,
+        roughness: 0.55,
         metalness: 0.3,
-        emissive: 0xff7a14,
-        emissiveIntensity: 1.8,
+        emissive: 0x5a2a04,
+        emissiveIntensity: 0.7,
       });
       const bulletMat = standard({
-        color: 0xffe0a0,
-        roughness: 0.28,
-        metalness: 0.25,
+        ...metalDetail,
+        color: 0xffe6aa,
+        roughness: 0.36,
+        metalness: 0.85,
         emissive: 0xff8a18,
-        emissiveIntensity: 2.6,
+        emissiveIntensity: 2.0,
       });
       addMesh(GEO.ammoCrate, crateMat, 0, -0.06, 0);
       addMesh(GEO.ammoBand, bandMat, 0, -0.02, 0);
@@ -1050,46 +1094,67 @@ export class PickupSystem {
         addMesh(GEO.bulletTip, bulletMat, i * 0.19, 0.33, 0);
       }
       return [
-        { mat: crateMat, base: 0.55 },
-        { mat: bandMat, base: 1.8 },
-        { mat: bulletMat, base: 2.6 },
+        { mat: crateMat, base: 0.35 },
+        { mat: bandMat, base: 0.7 },
+        { mat: bulletMat, base: 2.0 },
       ];
     }
 
     if (def.icon === 'bolt') {
+      // Overdrive energy cell: labelled backing cell with a glowing bolt.
+      const cellMat = standard({
+        ...metalDetail,
+        color: 0xffffff,
+        map: T.overdrive,
+        roughness: 0.56,
+        metalness: 0.42,
+        emissiveMap: T.overdrive,
+        emissive: 0x7a2a64,
+        emissiveIntensity: 0.8,
+      });
       const boltMat = standard({
+        ...metalDetail,
         color: 0xfff4a8,
-        roughness: 0.24,
-        metalness: 0.15,
+        roughness: 0.28,
+        metalness: 0.4,
         emissive: 0xff2a6a,
         emissiveIntensity: 3.2,
       });
-      addMesh(GEO.boltTop, boltMat, -0.01, 0.27, 0, 0, 0, -0.485);
-      addMesh(GEO.boltMid, boltMat, 0, 0.05, 0, 0, 0, -0.2);
-      addMesh(GEO.boltLow, boltMat, 0, -0.22, 0, 0, 0, -0.395);
-      return [{ mat: boltMat, base: 3.2 }];
+      addMesh(GEO.cellBack, cellMat, 0, 0.04, -0.14);
+      addMesh(GEO.boltTop, boltMat, -0.01, 0.27, 0.01, 0, 0, -0.485);
+      addMesh(GEO.boltMid, boltMat, 0, 0.05, 0.01, 0, 0, -0.2);
+      addMesh(GEO.boltLow, boltMat, 0, -0.22, 0.01, 0, 0, -0.395);
+      return [
+        { mat: cellMat, base: 0.8 },
+        { mat: boltMat, base: 3.2 },
+      ];
     }
 
     if (def.icon === 'cache') {
       // Rooftop cache: armoured supply crate, gold trim, glowing cyan core
       // and a little beacon mast so it reads from street level.
       const crateMat = standard({
-        color: 0x27384a,
-        roughness: 0.38,
-        metalness: 0.55,
+        ...metalDetail,
+        color: 0xffffff,
+        map: T.cache,
+        roughness: 0.58,
+        metalness: 0.5,
         emissive: 0x0a3040,
-        emissiveIntensity: 0.7,
+        emissiveIntensity: 0.65,
       });
       const trimMat = standard({
-        color: 0xffd45e,
-        roughness: 0.32,
-        metalness: 0.4,
+        ...metalDetail,
+        color: 0xffe07a,
+        roughness: 0.38,
+        metalness: 0.55,
         emissive: 0xffa41c,
         emissiveIntensity: 1.9,
       });
       const coreMat = standard({
-        color: 0xdfffff,
-        roughness: 0.2,
+        color: 0xe8fdff,
+        map: T.light,
+        emissiveMap: T.light,
+        roughness: 0.22,
         metalness: 0.2,
         emissive: 0x3fe4ff,
         emissiveIntensity: 3.0,
@@ -1103,35 +1168,40 @@ export class PickupSystem {
       addMesh(GEO.cacheAntenna, crateMat, 0.28, 0.46, -0.16);
       addMesh(GEO.cacheBeacon, coreMat, 0.28, 0.7, -0.16);
       return [
-        { mat: crateMat, base: 0.7 },
+        { mat: crateMat, base: 0.65 },
         { mat: trimMat, base: 1.9 },
         { mat: coreMat, base: 3.0 },
       ];
     }
 
     if (def.icon === 'turret') {
-      // SENTRY TURRET: mini tripod with amber-headed twin-barrel gun.
+      // SENTRY TURRET: mini tripod with amber-headed twin-barrel gun, badge plate.
       const bodyMat = standard({
-        color: 0x3a444f,
-        roughness: 0.4,
-        metalness: 0.62,
+        ...metalDetail,
+        color: 0x606c79,
+        roughness: 0.55,
+        metalness: 0.68,
         emissive: 0x1b2733,
         emissiveIntensity: 0.9,
       });
       const amberMat = standard({
+        ...metalDetail,
         color: 0xffc24a,
-        roughness: 0.3,
-        metalness: 0.35,
+        roughness: 0.36,
+        metalness: 0.45,
         emissive: 0xffb02e,
         emissiveIntensity: 2.3,
       });
       const eyeMat = standard({
         color: 0xffffff,
+        map: T.light,
+        emissiveMap: T.light,
         roughness: 0.2,
         metalness: 0.1,
         emissive: 0x8fe7e0,
         emissiveIntensity: 3.1,
       });
+      const plateMat = badgeMat(T.turret, 0xffffff, 0.62);
       addMesh(GEO.turretBase, bodyMat, 0, -0.34, 0);
       for (let i = 0; i < 3; i++) {
         const a = i * ((Math.PI * 2) / 3) + Math.PI / 6;
@@ -1144,36 +1214,43 @@ export class PickupSystem {
       addMesh(GEO.turretBarrel, bodyMat, 0.11, 0.07, 0.33, Math.PI / 2, 0, 0);
       addMesh(GEO.turretEye, eyeMat, -0.08, 0.13, 0.22);
       addMesh(GEO.turretEye, eyeMat, 0.08, 0.13, 0.22);
+      addMesh(GEO.badgePlate, plateMat, 0, -0.66, 0);
       return [
         { mat: bodyMat, base: 0.9 },
         { mat: amberMat, base: 2.3 },
         { mat: eyeMat, base: 3.1 },
+        { mat: plateMat, base: 0.62 },
       ];
     }
 
     if (def.icon === 'drone') {
-      // WASP ESCORT: sleek quad-rotor diamond body with mint rotors.
+      // WASP ESCORT: sleek quad-rotor diamond body with mint rotors + badge.
       const shellMat = standard({
-        color: 0x223632,
-        roughness: 0.36,
-        metalness: 0.62,
+        ...metalDetail,
+        color: 0x3f5a54,
+        roughness: 0.5,
+        metalness: 0.66,
         emissive: 0x0b2723,
         emissiveIntensity: 0.9,
       });
       const mintMat = standard({
+        ...metalDetail,
         color: 0x78ffd0,
-        roughness: 0.3,
-        metalness: 0.35,
+        roughness: 0.32,
+        metalness: 0.4,
         emissive: 0x4cffc0,
         emissiveIntensity: 2.2,
       });
       const eyeMat = standard({
         color: 0xffffff,
+        map: T.light,
+        emissiveMap: T.light,
         roughness: 0.2,
         metalness: 0.1,
         emissive: 0x8fe7e0,
         emissiveIntensity: 3.1,
       });
+      const plateMat = badgeMat(T.drone, 0xffffff, 0.62);
       const body = addMesh(GEO.droneBody, shellMat, 0, 0.02, 0);
       body.scale.set(0.95, 0.72, 1.35);
       addMesh(GEO.droneWing, shellMat, 0, 0.05, 0.11, 0, 0, 0);
@@ -1185,26 +1262,32 @@ export class PickupSystem {
       addMesh(GEO.droneStinger, mintMat, 0, 0.02, -0.34, -Math.PI / 2, 0, 0);
       addMesh(GEO.droneEye, eyeMat, -0.09, 0.08, 0.27);
       addMesh(GEO.droneEye, eyeMat, 0.09, 0.08, 0.27);
+      addMesh(GEO.badgePlate, plateMat, 0, -0.56, 0);
       return [
         { mat: shellMat, base: 0.9 },
         { mat: mintMat, base: 2.2 },
         { mat: eyeMat, base: 3.1 },
+        { mat: plateMat, base: 0.62 },
       ];
     }
 
     if (def.icon === 'decoy') {
       // HOLO DECOY: projector base, magenta hologram bust and holo rings.
+      // Additive hologram parts stay untextured; only the hard projector body
+      // gets metal detail maps + a glowing badge.
       const baseMat = standard({
-        color: 0x2a1d36,
-        roughness: 0.46,
-        metalness: 0.56,
+        ...metalDetail,
+        color: 0x4b3560,
+        roughness: 0.54,
+        metalness: 0.6,
         emissive: 0x160b20,
         emissiveIntensity: 0.9,
       });
       const goldMat = standard({
+        ...metalDetail,
         color: 0xffe35a,
-        roughness: 0.28,
-        metalness: 0.3,
+        roughness: 0.32,
+        metalness: 0.42,
         emissive: 0xffd23a,
         emissiveIntensity: 2.4,
       });
@@ -1217,6 +1300,7 @@ export class PickupSystem {
         transparent: true,
         opacity: 0.88,
       });
+      const plateMat = badgeMat(T.decoy, 0xffffff, 0.62);
       addMesh(GEO.decoyBase, baseMat, 0, -0.34, 0);
       addMesh(GEO.decoyEmitter, goldMat, 0, -0.21, 0);
       addMesh(GEO.decoyCore, holoMat, 0, -0.04, 0);
@@ -1224,32 +1308,41 @@ export class PickupSystem {
       addMesh(GEO.decoyHead, holoMat, 0, 0.35, 0);
       addMesh(GEO.decoyRing, holoMat, 0, 0.04, 0, Math.PI / 2, 0, 0);
       addMesh(GEO.decoyRing, goldMat, 0, -0.13, 0, Math.PI / 2, 0, 0);
+      addMesh(GEO.badgePlate, plateMat, 0, -0.66, 0);
       return [
         { mat: baseMat, base: 0.9 },
         { mat: goldMat, base: 2.4 },
         { mat: holoMat, base: 2.3 },
+        { mat: plateMat, base: 0.62 },
       ];
     }
 
-    // AEGIS: hex badge with a bright crystal core
+    // AEGIS: shield badge plate + glowing hex badge + bright crystal core
+    const badgeMatShield = badgeMat(T.shield, 0xffffff, 0.72);
     const hexMat = standard({
-      color: 0x28dcff,
-      roughness: 0.28,
-      metalness: 0.35,
+      ...metalDetail,
+      color: 0x4be8ff,
+      roughness: 0.34,
+      metalness: 0.5,
       emissive: 0x12b8ff,
       emissiveIntensity: 2.2,
     });
     const coreMat = standard({
       color: 0xe8fdff,
+      map: T.light,
+      emissiveMap: T.light,
       roughness: 0.22,
       metalness: 0.15,
       emissive: 0x8ff4ff,
       emissiveIntensity: 3.1,
     });
+    const plate = addMesh(GEO.badgePlate, badgeMatShield, 0, 0, -0.12);
+    plate.scale.set(1.6, 1.6, 1);
     addMesh(GEO.hex, hexMat);
     const core = addMesh(GEO.core, coreMat);
     core.scale.set(1, 1.25, 0.9);
     return [
+      { mat: badgeMatShield, base: 0.72 },
       { mat: hexMat, base: 2.2 },
       { mat: coreMat, base: 3.1 },
     ];

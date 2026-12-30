@@ -38,6 +38,7 @@ import {
 import { CACHE_ROUTES, STATIC_SPOTS } from './pickups.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CarSystem } from './cars.js';
+import { getBarrelMaterials } from './prop_materials.js';
 
 const keyOf = (c, iy, iz) => `${c},${iy},${iz}`;
 const HALF = CELL / 2;
@@ -6459,13 +6460,9 @@ export class World {
       rim: new THREE.TorusGeometry(BARREL.radius - 0.02, 0.035, 8, 26),
       beacon: new THREE.SphereGeometry(0.085, 12, 10),
     };
-    this.barrelMats = {
-      body: new THREE.MeshStandardMaterial({ color: 0xd33020, roughness: 0.46, metalness: 0.2, emissive: 0x2a0400, emissiveIntensity: 0.3 }),
-      band: new THREE.MeshStandardMaterial({ map: createHazardBandTexture(), roughness: 0.6, metalness: 0.08 }),
-      metal: new THREE.MeshStandardMaterial({ color: 0x34383d, roughness: 0.44, metalness: 0.5 }),
-      lid: new THREE.MeshStandardMaterial({ color: 0x9a1e14, roughness: 0.52, metalness: 0.25 }),
-      beacon: new THREE.MeshStandardMaterial({ color: 0x4a0600, emissive: 0xff3b12, emissiveIntensity: 1.8 }),
-    };
+    // Shared procedural kit materials: red hazard drum wrap with warning labels,
+    // textured lid, hazard band and metal ribs/rim. Cached across resets.
+    this.barrelMats = getBarrelMaterials();
   }
 
   _makeBarrel(x, zLocal) {
