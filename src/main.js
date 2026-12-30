@@ -56,6 +56,10 @@ const _vPoint = new THREE.Vector3();
 const _vBeamDir = new THREE.Vector3();
 const _vBeamFrom = new THREE.Vector3();
 const _vSpawnTest = new THREE.Vector3();
+const _vExtractCam = new THREE.Vector3();
+const _vExtractLook = new THREE.Vector3();
+const _vExtractFx = new THREE.Vector3();
+const _qExtractLook = new THREE.Quaternion();
 const _upVec = new THREE.Vector3(0, 1, 0);
 
 // Extraction hold finale: the player must defend the beacon courtyard after
@@ -97,12 +101,43 @@ const HOLD_WAVE_PLAN = [
   },
 ];
 
+// Finale surge: the last seconds of the uplink hold flood the courtyard with
+// a dense mixed horde (all expansion types, heavies and critter/gnat packs).
+const FINALE_HORDE_SECONDS = { easy: 9.5, medium: 10.5, hard: 11.0 };
+const FINALE_HORDE_CAPS = { easy: 24, medium: 28, hard: 32 };
+const FINALE_HORDE_TOTAL_CAP = 38;
+const FINALE_HORDE_MAX_PENDING = 12;
+const FINALE_SURGE_TYPES = [
+  // Expansion roster first so every new type shows up early in the surge.
+  'cinder', 'magcrane', 'sower', 'underminer', 'harpooner', 'vulture', 'rampart', 'mirage', 'null', 'watcher',
+  // Mid/heavy pressure mixed through the surge.
+  'brute', 'bomber', 'rocketeer', 'tesla', 'bulwark', 'artillery', 'lancer', 'splitter', 'tether', 'welder',
+  'shrieker', 'overseer', 'minelayer', 'projector', 'hatcher',
+  // Fast surge bodies.
+  'scout', 'trooper', 'leaper', 'rammer', 'hornet',
+];
+const FINALE_SURGE_FALLBACK_TYPES = ['trooper', 'scout', 'rammer', 'leaper', 'hornet', 'bomber', 'brute'];
+const FINALE_SURGE_PACK_TYPES = ['critter', 'gnat'];
+
 // Kill screen / redeploy countdown before checkpoint respawn or defeat debrief.
 const DEATH_SCREEN_SECONDS = 5.0;
 const DEATH_SCREEN_INTRO = 0.42; // camera-collapse beat before the kill screen fades in
-// Extraction finale: tractor-beam pull + lift before the victory debrief.
-const EXTRACTION_SEQUENCE_SECONDS = 3.7;
+// Extraction finale: tractor-beam pull + lift + map pan before the victory debrief.
+const EXTRACTION_SEQUENCE_SECONDS = 5.0;
 const EXTRACTION_LIFT_HEIGHT = 20.5;
+const EXTRACTION_PAN_FOV = 66;
+const EXTRACTION_PAN_SETTLE_FOV = 62;
+const EXTRACTION_HORDE_TARGET = 28;
+const EXTRACTION_HORDE_MAX = 34;
+const EXTRACTION_HORDE_TOPUP_MAX = 26;
+const EXTRACTION_HORDE_MAX_PENDING = 12;
+const EXTRACTION_TOPUP_TYPES = [
+  // New expansion types first, then heavies/mid, then fast bodies.
+  'cinder', 'sower', 'underminer', 'harpooner', 'rampart', 'magcrane', 'mirage', 'null', 'watcher', 'vulture',
+  'brute', 'bulwark', 'bomber', 'rocketeer', 'tesla', 'artillery', 'lancer', 'splitter', 'tether', 'welder',
+  'shrieker', 'overseer', 'minelayer', 'projector', 'hatcher',
+  'trooper', 'scout', 'rammer', 'leaper', 'hornet', 'critter', 'gnat',
+];
 
 const BOSS_TYPES = new Set(['giant', 'behemoth', 'carrier']);
 const BOSS_RECENT_COOLDOWN = 2.5;
@@ -848,6 +883,9 @@ class Game {
   resetRun() {
     this.applyDifficulty(this.difficulty);
     this._resetHold();
+    this._hideExtractionBeam(true);
+    this._extraction = null;
+    this._extractFxT = 0;
     this.world.reset();
     this.player.reset();
     this.launcher.reset();
@@ -1573,7 +1611,38 @@ class Game {
     return Math.max(4, presetMax != null ? presetMax : ENEMIES.maxAlive);
   }
 
+  _finaleHordeSeconds() {
+    return FINALE_HORDE_SECONDS[this.difficulty] ?? FINALE_HORDE_SECONDS.hard;
+  }
+
+  _finaleHordeCap() {
+    return FINALE_HORDE_CAPS[this.difficulty] ?? FINALE_HORDE_CAPS.hard;
+  }
+
+  /** Per-type live+pending cap for horde mixers (expansion caps, bosses, support elites). */
+  _hordeTypeCap(typeId) {
+    const spec = ENEMIES.types[typeId];
+    if (!spec) return 0;
+    if (typeId === 'giant' || typeId === 'behemoth' || typeId === 'carrier') return 1;
+    if (Number.isFinite(spec.maxAlive) && spec.maxAlive > 0) return spec.maxAlive;
+    if (typeId === 'minelayer') return spec.minelayerMaxAlive ?? 2;
+    if (typeId === 'projector') return spec.projectorMaxAlive ?? 2;
+    return 0;
+  }
+
+  _hordeTypeAtCap(typeId) {
+    const cap = this._hordeTypeCap(typeId);
+    if (!(cap > 0)) return false;
+    const enemies = this.enemies;
+    if (!enemies) return false;
+    if (typeof enemies._typeCapReached === 'function') return enemies._typeCapReached(typeId, cap);
+    return this._bossOnField(typeId);
+  }
+
   _holdWaveCap() {
+    if (this.hold && this.hold.active && this.hold.timeLeft <= this._finaleHordeSeconds() + 1e-6) {
+      return Math.min(this._finaleHordeCap(), FINALE_HORDE_TOTAL_CAP);
+    }
     return Math.min(24, Math.max(8, this._waveCap() + 3));
   }
 
@@ -1879,6 +1948,13 @@ class Game {
       outsideWarnT: 0,
       hostilesLeft: 0,
       kills: 0,
+      finaleSurge: false,
+      finaleTriggered: false,
+      finaleSpawnT: 0,
+      finaleCycle: 0,
+      finaleBatch: 0,
+      finaleSpawned: 0,
+      finaleTypesSeen: {},
     };
   }
 
@@ -1934,6 +2010,13 @@ class Game {
       outsideWarnT: 0,
       hostilesLeft: 0,
       kills: 0,
+      finaleSurge: false,
+      finaleTriggered: false,
+      finaleSpawnT: 0,
+      finaleCycle: 0,
+      finaleBatch: 0,
+      finaleSpawned: 0,
+      finaleTypesSeen: {},
     };
     this._installHoldSpawnOverride();
     // The directive switches to DEFEND THE UPLINK and wave 1's alert fires in
@@ -1992,6 +2075,140 @@ class Game {
       hold.wavesDone++;
       hold.nextWave++;
     }
+    this._updateFinaleHorde(dt, inside);
+  }
+
+  _announceFinaleSurge() {
+    this.hud.toast({
+      site: '⚠ FINAL SURGE',
+      sub: [{ text: 'ALL HOSTILES INBOUND · HOLD THE UPLINK', hot: true }],
+      points: null,
+    });
+    if (this.audio.checkpointAlarm) this.audio.checkpointAlarm();
+    else if (this.audio.enemyAlert) this.audio.enemyAlert(true);
+    this.screenFlash = Math.max(this.screenFlash, 0.42);
+    this._rumble(0.85, 0.62, 280);
+    const t = this.world && this.world.target;
+    if (this.fx && this.fx.sonicRing && t) {
+      const gy = Math.max(0, this.world.groundHeightAt(t.x, t.z));
+      _vExtractFx.set(t.x, gy + 0.25, t.z);
+      this.fx.sonicRing(_vExtractFx, 7.5, 0xff5a2a);
+    }
+  }
+
+  /** Continuously queue dense mixed batches from the finale threshold to hold completion. */
+  _updateFinaleHorde(dt, inside) {
+    const hold = this.hold;
+    const enemies = this.enemies;
+    if (!hold.active || !enemies) return;
+    if (!hold.finaleTriggered && hold.timeLeft <= this._finaleHordeSeconds() + 1e-6) {
+      hold.finaleTriggered = true;
+      hold.finaleSurge = true;
+      hold.finaleSpawnT = 0.15;
+      hold.finaleCycle = 0;
+      hold.finaleBatch = 0;
+      hold.finaleSpawned = 0;
+      hold.finaleTypesSeen = {};
+      this._announceFinaleSurge();
+    }
+    if (!hold.finaleSurge) return;
+    // The uplink pauses while the ward is outside the hold zone; pause the surge too.
+    if (!inside) return;
+    hold.finaleSpawnT -= dt;
+    if (hold.finaleSpawnT > 0) return;
+    const totalCap = Math.min(this._finaleHordeCap(), FINALE_HORDE_TOTAL_CAP);
+    if (enemies.count + enemies.pending.length >= totalCap) {
+      hold.finaleSpawnT = 0.2;
+      return;
+    }
+    if (enemies.pending.length >= FINALE_HORDE_MAX_PENDING) {
+      hold.finaleSpawnT = 0.14;
+      return;
+    }
+    const preset = this.difficultyPreset || {};
+    const packScale = Number.isFinite(preset.holdWaveScale) ? preset.holdWaveScale : 1;
+    const maxBatch = this.difficulty === 'hard' ? 5 : this.difficulty === 'medium' ? 4 : 3;
+    const batchSize = 2 + Math.floor(Math.random() * (maxBatch - 1));
+    const wasSuppressed = this.suppressSpawnWarnings;
+    this.suppressSpawnWarnings = true;
+    let lastDelay = 0.26;
+    for (let i = 0; i < batchSize; i++) {
+      if (enemies.count + enemies.pending.length >= totalCap) break;
+      if (enemies.pending.length >= FINALE_HORDE_MAX_PENDING) break;
+      const typeId = this._nextFinaleType(hold);
+      if (!typeId) break;
+      const delay = Math.min(0.44, 0.26 + i * 0.05);
+      const before = enemies.pending.length;
+      this._queueCritterWave(typeId, 1, delay, {
+        scale: 1,
+        cap: totalCap,
+        picker: (t) => this._pickHoldSpawn(t),
+        allowRecentBoss: true,
+      });
+      const added = Math.max(0, enemies.pending.length - before);
+      if (added > 0) {
+        hold.finaleSpawned += added;
+        hold.finaleTypesSeen[typeId] = (hold.finaleTypesSeen[typeId] || 0) + added;
+      }
+      lastDelay = delay;
+    }
+    // Occasional critter/gnat pack every third batch while marker room remains.
+    hold.finaleBatch++;
+    if (hold.finaleBatch % 3 === 0 && enemies.pending.length <= FINALE_HORDE_MAX_PENDING - 6) {
+      const packType = FINALE_SURGE_PACK_TYPES[hold.finaleBatch % FINALE_SURGE_PACK_TYPES.length];
+      const before = enemies.pending.length;
+      if (packType === 'gnat') {
+        // Gnat packs use an ambient maxAlive guard internally, so queue the
+        // finale swarm directly to keep it present above the raised finale cap.
+        const base = this._pickHoldSpawn('gnat');
+        if (base) {
+          const want = Math.max(2, Math.round(5 * packScale));
+          const totalRoom = totalCap - (enemies.count + enemies.pending.length);
+          const count = Math.max(0, Math.min(want, FINALE_HORDE_MAX_PENDING - enemies.pending.length, totalRoom));
+          for (let c = 0; c < count; c++) {
+            const ang = c * 2.4;
+            const pos = {
+              x: base.x + Math.cos(ang) * 1.4,
+              y: base.y,
+              z: base.z + Math.sin(ang) * 1.4,
+              groundY: base.groundY,
+            };
+            enemies._queueSpawn('gnat', pos, Math.min(0.45, lastDelay + 0.08 + c * 0.04), { suppressWarning: true });
+          }
+        }
+      } else {
+        this._queueCritterWave(packType, 1, Math.min(0.45, lastDelay + 0.08), {
+          scale: packScale,
+          cap: totalCap,
+          picker: (t) => this._pickHoldSpawn(t),
+        });
+      }
+      const added = Math.max(0, enemies.pending.length - before);
+      if (added > 0) {
+        hold.finaleSpawned += added;
+        hold.finaleTypesSeen[packType] = (hold.finaleTypesSeen[packType] || 0) + added;
+      }
+    }
+    this.suppressSpawnWarnings = wasSuppressed;
+    hold.finaleSpawnT = this._randRange(0.45, 0.72);
+  }
+
+  _nextFinaleType(hold) {
+    const list = FINALE_SURGE_TYPES;
+    for (let i = 0; i < list.length; i++) {
+      const typeId = list[hold.finaleCycle % list.length];
+      hold.finaleCycle = (hold.finaleCycle + 1) % list.length;
+      if (!this._hordeTypeAtCap(typeId)) return typeId;
+    }
+    const fallback = FINALE_SURGE_FALLBACK_TYPES;
+    for (let i = 0; i < fallback.length; i++) {
+      const typeId = fallback[(hold.finaleCycle + i) % fallback.length];
+      if (!this._hordeTypeAtCap(typeId)) {
+        hold.finaleCycle = (hold.finaleCycle + i + 1) % list.length;
+        return typeId;
+      }
+    }
+    return null;
   }
 
   _holdWaveTypes(index) {
@@ -2017,6 +2234,14 @@ class Game {
         types.splice(bossIdx, 1);
       }
     }
+    if (plan.bossWave) {
+      // Never duplicate an expansion elite the finale surge already queued.
+      for (let i = types.length - 1; i >= 0; i--) {
+        const typeId = types[i][0];
+        if (typeId === 'giant' || typeId === 'behemoth' || typeId === 'carrier') continue;
+        if (this._hordeTypeAtCap(typeId)) types.splice(i, 1);
+      }
+    }
     return types;
   }
 
@@ -2027,7 +2252,10 @@ class Game {
     if (!types.length) return;
     const preset = this.difficultyPreset || {};
     const scale = Number.isFinite(preset.holdWaveScale) ? preset.holdWaveScale : this.difficulty === 'hard' ? 1 : 0.55;
-    const cap = this._holdWaveCap();
+    // The last push gets a small room boost so its elites still show up when
+    // the finale surge has already filled the courtyard (still bounded ~40).
+    const baseCap = this._holdWaveCap();
+    const cap = plan.bossWave ? Math.min(FINALE_HORDE_TOTAL_CAP - 1, baseCap + 2) : baseCap;
     const wasSuppressed = this.suppressSpawnWarnings;
     this.suppressSpawnWarnings = true;
     let delay = 0.2;
@@ -2059,6 +2287,7 @@ class Game {
   _finishHold() {
     const hold = this.hold;
     hold.active = false;
+    hold.finaleSurge = false;
     hold.playerInside = false;
     hold.progress = 1;
     hold.timeLeft = 0;
@@ -4000,14 +4229,42 @@ class Game {
     const t = this.world.target;
     const baseY = Math.max(0, this.world.groundHeightAt(t.x, t.z));
     const p = this.player;
+    const enemies = this.enemies;
+    const existing = enemies ? enemies.count + enemies.pending.length : 0;
+    const need = clamp(
+      Math.min(EXTRACTION_HORDE_TARGET - existing, EXTRACTION_HORDE_MAX - existing),
+      0,
+      EXTRACTION_HORDE_TOPUP_MAX,
+    );
+    // If the cleared transition started far from the beacon (debug forceWin),
+    // wait for the 0.6s pull so the perimeter markers are not culled as too far.
+    const startDist = Math.hypot(p.pos.x - t.x, p.pos.z - t.z);
     this._extraction = {
       startPos: p.pos.clone(),
+      startCam: this.camera.position.clone(),
+      startQuat: this.camera.quaternion.clone(),
       startYaw: p.yaw,
       startPitch: p.pitch,
       targetX: t.x,
       targetZ: t.z,
       baseY,
+      panAngle: -0.95,
+      panX: this.camera.position.x,
+      panY: this.camera.position.y,
+      panZ: this.camera.position.z,
+      lookX: t.x,
+      lookY: baseY + 2.2,
+      lookZ: t.z,
+      topUpRemaining: need,
+      topUpCursor: 0,
+      topUpT: startDist > 12 ? 0.64 : 0.05,
+      topUpQueued: 0,
+      topUpTypes: {},
+      fxDustT: 0.05,
+      fxPulseT: 0.2,
+      hordeAlive: existing,
     };
+    this._extractFxT = 0;
     p.aiming = false;
     p.dead = false;
     p.vel.set(0, 0, 0);
@@ -4120,6 +4377,156 @@ class Game {
     }
   }
 
+  _nextExtractionTopUpType(ex) {
+    const list = EXTRACTION_TOPUP_TYPES;
+    for (let i = 0; i < list.length; i++) {
+      const typeId = list[ex.topUpCursor % list.length];
+      ex.topUpCursor = (ex.topUpCursor + 1) % list.length;
+      if (!this._hordeTypeAtCap(typeId)) return typeId;
+    }
+    return null;
+  }
+
+  /** Drip-feed extra perimeter units over the first part of the cleared cinematic. */
+  _updateExtractionTopUp(dt, ex) {
+    const enemies = this.enemies;
+    if (!enemies || ex.topUpRemaining <= 0) return;
+    ex.topUpT -= dt;
+    if (ex.topUpT > 0) return;
+    ex.topUpT = 0.07;
+    let burst = 0;
+    while (ex.topUpRemaining > 0 && burst < 4) {
+      const total = enemies.count + enemies.pending.length;
+      if (total >= EXTRACTION_HORDE_MAX) {
+        ex.topUpRemaining = 0;
+        break;
+      }
+      if (enemies.pending.length >= EXTRACTION_HORDE_MAX_PENDING) break;
+      const typeId = this._nextExtractionTopUpType(ex);
+      if (!typeId) {
+        ex.topUpRemaining = 0;
+        break;
+      }
+      const pos = this._pickHoldSpawn(typeId);
+      if (!pos) {
+        ex.topUpRemaining--;
+        burst++;
+        continue;
+      }
+      const delay = 0.12 + (ex.topUpQueued % 4) * 0.05;
+      const entry = enemies._queueSpawn(typeId, pos, delay, { ignoreCleared: true, suppressWarning: true });
+      ex.topUpRemaining--;
+      burst++;
+      if (entry) {
+        ex.topUpQueued++;
+        ex.topUpTypes[typeId] = (ex.topUpTypes[typeId] || 0) + 1;
+      }
+    }
+  }
+
+  /** Stream every living enemy toward a tightening ring around the beacon. */
+  _updateExtractionConvergence(dt, ex) {
+    const enemies = this.enemies;
+    if (!enemies) return;
+    const world = this.world;
+    const u = clamp(this.clearTimer / EXTRACTION_SEQUENCE_SECONDS, 0, 1);
+    const ease = u * u * (3 - 2 * u);
+    const ringBase = 11.0 - 6.8 * ease;
+    let alive = 0;
+    for (const e of enemies.enemies) {
+      if (!e.alive) continue;
+      alive++;
+      const id = e.id || 0;
+      const big = !!(e.spec && (e.spec.giant || e.spec.behemoth || e.spec.carrier));
+      const stopR = ringBase + (id % 5) * 0.28 + (big ? 4.5 : 0);
+      let dx = ex.targetX - e.pos.x;
+      let dz = ex.targetZ - e.pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 1e-4 && dist > stopR) {
+        const speed = ((e.spec && e.spec.speed) || 4) * 2.1 + 4.5;
+        const step = Math.min(dist - stopR, speed * dt);
+        const nx = e.pos.x + (dx / dist) * step;
+        const nz = e.pos.z + (dz / dist) * step;
+        if (world.isLoadedAt(nx, nz)) {
+          e.pos.x = nx;
+          e.pos.z = nz;
+        }
+      }
+      e.pos.x = clamp(e.pos.x, -62, 62);
+      e.pos.z = clamp(e.pos.z, world.zMin + 2, world.zMax - 2);
+      if (e.ground) {
+        const gy = world.groundHeightAt(e.pos.x, e.pos.z);
+        const targetY = gy + (e.spec.centerH || 0.7);
+        e.pos.y += (targetY - e.pos.y) * Math.min(1, 10 * dt);
+      } else {
+        const targetY = clamp(4.5 + (id % 5) * 1.1, 4, 10);
+        e.pos.y += (targetY - e.pos.y) * Math.min(1, 2.4 * dt);
+      }
+      dx = ex.targetX - e.pos.x;
+      dz = ex.targetZ - e.pos.z;
+      if (Math.abs(dx) > 1e-4 || Math.abs(dz) > 1e-4) {
+        e.yaw = Math.atan2(-dx, -dz);
+      }
+      if (e.root) {
+        e.root.position.copy(e.pos);
+        if (!e.spawning) e.root.rotation.y = e.yaw;
+      }
+    }
+    ex.hordeAlive = alive;
+  }
+
+  /** Bounded-rate dust, spark and light-pulse spectacle along the approach. */
+  _updateExtractionPanFx(dt, ex, t, dur, p) {
+    const fx = this.fx;
+    const world = this.world;
+    if (!fx || !world) return;
+    this._extractFxT = (this._extractFxT || 0) - dt;
+    if (this._extractFxT <= 0 && t < dur - 0.35) {
+      this._extractFxT = 0.34;
+      const a = Math.random() * Math.PI * 2;
+      const rad = 1.2 + Math.random() * 1.2;
+      const y = ex.baseY + 0.6 + Math.random() * Math.max(1, p.pos.y - ex.baseY);
+      _vExtractFx.set(ex.targetX + Math.cos(a) * rad, y, ex.targetZ + Math.sin(a) * rad);
+      if (fx.enemyLightPulse) fx.enemyLightPulse(_vExtractFx, '#66f0ff', 1.0, 0.26);
+    }
+    ex.fxDustT = (ex.fxDustT || 0) - dt;
+    if (ex.fxDustT <= 0) {
+      ex.fxDustT = 0.16 + Math.random() * 0.1;
+      let px = null;
+      let pz = null;
+      const list = this.enemies ? this.enemies.enemies : null;
+      if (list && list.length) {
+        ex.fxIdx = ((ex.fxIdx || 0) + 1) % list.length;
+        const e = list[ex.fxIdx];
+        if (e && e.alive) {
+          px = e.pos.x;
+          pz = e.pos.z;
+        }
+      }
+      if (px === null) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 16 + Math.random() * 14;
+        px = ex.targetX + Math.cos(a) * r;
+        pz = ex.targetZ + Math.sin(a) * r;
+      }
+      const gy = Math.max(0, world.groundHeightAt(px, pz));
+      _vExtractFx.set(px, gy + 0.12, pz);
+      if (fx.dustPuff) fx.dustPuff(_vExtractFx, 0.55);
+    }
+    ex.fxPulseT = (ex.fxPulseT == null ? 0.25 : ex.fxPulseT) - dt;
+    if (ex.fxPulseT <= 0) {
+      ex.fxPulseT = 0.55 + Math.random() * 0.35;
+      const a = Math.random() * Math.PI * 2;
+      const r = 16 + Math.random() * 16;
+      const px = ex.targetX + Math.cos(a) * r;
+      const pz = ex.targetZ + Math.sin(a) * r;
+      const gy = Math.max(0, world.groundHeightAt(px, pz));
+      _vExtractFx.set(px, gy + 0.55, pz);
+      if (fx.enemyLightPulse) fx.enemyLightPulse(_vExtractFx, Math.random() < 0.5 ? '#ff8a3a' : '#ffd27a', 1.4, 0.28);
+      if (fx.impactSparks) fx.impactSparks(_vExtractFx, '#ffb060', 0.9);
+    }
+  }
+
   _updateExtractionCinematic(dt) {
     const ex = this._extraction;
     if (!ex) return;
@@ -4145,34 +4552,63 @@ class Game {
     p.jetActive = false;
     p.slamActive = false;
     p.dead = false;
-
-    // Swing smoothly to face down the Core avenue (north) and look slightly down
-    // over the city while rising.
-    const dyaw = Math.atan2(Math.sin(-ex.startYaw), Math.cos(-ex.startYaw));
-    const yawK = smooth((t - 0.12) / 1.35);
-    p.yaw = ex.startYaw + dyaw * yawK;
-    const pitchK = smooth((t - 0.3) / 1.5);
-    p.pitch = ex.startPitch + (-0.16 - ex.startPitch) * pitchK;
+    // Keep the player's own orientation untouched; the camera pan below owns the view.
     p.syncCamera();
-    this.camera.rotation.z += Math.sin(t * 2.3) * 0.016 * liftK;
 
-    // FOV pulls in as the beam lifts, then settles at victory.
-    const fovGoal = WEAPON.fovHip - 7 * smooth((t - 0.5) / 2.4);
-    this.camera.fov += (fovGoal - this.camera.fov) * (1 - Math.exp(-4.5 * dt));
+    // Cinematic pan: rise and pull back from the beam, then sweep from the west
+    // flank across the Core avenue to an elevated east/overhead 3/4 view that
+    // keeps the beacon, beam, compound and converging horde in frame.
+    const sweep = smooth((t - 0.15) / (dur - 0.6));
+    const pullBack = smooth(t / 1.7);
+    const settle = smooth((t - (dur - 1.25)) / 1.1);
+    const az = -0.95 + 2.0 * sweep;
+    const radius = 6.0 + 21.0 * pullBack - 9.5 * settle;
+    const height = ex.baseY + 3.0 + 18.0 * smooth((t - 0.1) / 1.9) + 5.0 * settle;
+    const panX = ex.targetX + Math.sin(az) * radius;
+    const panZ = ex.targetZ + Math.cos(az) * radius;
+    const panY = height;
+    const lookK = smooth(t / (dur * 0.7));
+    const lookX = ex.targetX;
+    const lookY = ex.baseY + 2.2 + 8.3 * lookK;
+    const lookZ = ex.targetZ;
+    const camBlend = smooth(t / 0.75);
+    _vExtractCam.set(
+      ex.startCam.x + (panX - ex.startCam.x) * camBlend,
+      ex.startCam.y + (panY - ex.startCam.y) * camBlend,
+      ex.startCam.z + (panZ - ex.startCam.z) * camBlend,
+    );
+    this.camera.position.copy(_vExtractCam);
+    _vExtractLook.set(lookX, lookY, lookZ);
+    this.camera.lookAt(_vExtractLook);
+    _qExtractLook.copy(this.camera.quaternion);
+    if (camBlend < 1) {
+      this.camera.quaternion.copy(ex.startQuat).slerp(_qExtractLook, camBlend);
+    }
+    this.camera.rotateZ(Math.sin(t * 1.9) * 0.015 * (1 - 0.6 * settle));
+    ex.panAngle = az;
+    ex.panX = this.camera.position.x;
+    ex.panY = this.camera.position.y;
+    ex.panZ = this.camera.position.z;
+    ex.lookX = lookX;
+    ex.lookY = lookY;
+    ex.lookZ = lookZ;
+
+    // Aerial lens: widen to 66 degrees through the sweep, settle at 62. Set it
+    // directly because stepSimulation's hip-FOV pass runs before this override.
+    const fovGoal =
+      EXTRACTION_PAN_FOV - (EXTRACTION_PAN_FOV - EXTRACTION_PAN_SETTLE_FOV) * smooth((t - (dur - 0.9)) / 0.9);
+    this.fov = fovGoal;
+    this.camera.fov = fovGoal;
     this.camera.updateProjectionMatrix();
 
     const rampOn = smooth(t / 0.28);
     const fadeOut = 1 - 0.55 * smooth((t - (dur - 0.5)) / 0.5);
     this._updateExtractionBeam(t, rampOn * fadeOut, p.pos.y);
 
-    // Rising energy crackle: pooled rings + cyan light pulses around the player.
-    if (this.fx && this.fx.ring) {
-      this._extractFxT = (this._extractFxT || 0) - dt;
-      if (this._extractFxT <= 0 && t < dur - 0.35) {
-        this._extractFxT = 0.28;
-        this.fx.ring(p.pos.clone(), 2.0 + Math.random() * 1.4, { color: 0x66f0ff, life: 0.45, opacity: 0.65 });
-      }
-    }
+    this._updateExtractionTopUp(dt, ex);
+    this._updateExtractionConvergence(dt, ex);
+    this._updateExtractionPanFx(dt, ex, t, dur, p);
+
     this.screenFlash = Math.max(this.screenFlash, 0.05 * rampOn + 0.16 * smooth((t - (dur - 0.35)) / 0.35));
     this.hud.setLowHealthFx(0, 0);
   }
@@ -4252,9 +4688,11 @@ class Game {
     this.deathTimer = 0;
     this._hideExtractionBeam(true);
     this._extraction = null;
+    this._extractFxT = 0;
     this.fov = WEAPON.fovHip;
     this.camera.fov = this.fov;
     this.camera.updateProjectionMatrix();
+    this.player.syncCamera();
 
     const rank = this.rankFor(this.finishTime, this.player.health);
     const isNewBest = !this.best || this.score > this.best.score;
@@ -5720,6 +6158,11 @@ class Game {
       holdDuration: this.hold.duration,
       holdHostilesLeft: this.hold.hostilesLeft || 0,
       holdKills: this.hold.kills || 0,
+      holdFinaleSurge: !!this.hold.finaleSurge,
+      holdFinaleTriggered: !!this.hold.finaleTriggered,
+      holdFinaleSpawned: this.hold.finaleSpawned || 0,
+      holdFinaleCap: this._finaleHordeCap(),
+      holdFinaleTypesSeen: { ...(this.hold.finaleTypesSeen || {}) },
       hardObjectiveIndex: this.hardObjectiveIndex,
       hardObjectiveTitle: this._hardObjectivesEnabled() && hardInfo ? hardInfo.title : null,
       hardObjectiveProgress: this._hardObjectivesEnabled() && hardInfo ? hardInfo.progressText : '',
@@ -5762,6 +6205,30 @@ class Game {
       bossKills: this.bossKills || 0,
       extractionT: +this.clearTimer.toFixed(2),
       extractionActive: !!this._extraction,
+      extractionPan: this._extraction
+        ? {
+            t: +this.clearTimer.toFixed(2),
+            angle: +Number(this._extraction.panAngle ?? 0).toFixed(3),
+            x: +this.camera.position.x.toFixed(2),
+            y: +this.camera.position.y.toFixed(2),
+            z: +this.camera.position.z.toFixed(2),
+            targetX: +Number(this._extraction.lookX ?? this._extraction.targetX).toFixed(2),
+            targetY: +Number(this._extraction.lookY ?? this._extraction.baseY).toFixed(2),
+            targetZ: +Number(this._extraction.lookZ ?? this._extraction.targetZ).toFixed(2),
+            fov: +this.camera.fov.toFixed(2),
+            topUpRemaining: this._extraction.topUpRemaining || 0,
+            topUpQueued: this._extraction.topUpQueued || 0,
+          }
+        : null,
+      extractionHorde: this._extraction
+        ? {
+            alive: this.enemies.count,
+            pending: this.enemies.pending.length,
+            total: this.enemies.count + this.enemies.pending.length,
+            topUpQueued: this._extraction.topUpQueued || 0,
+            topUpTypes: { ...(this._extraction.topUpTypes || {}) },
+          }
+        : null,
       tractorBeamVisible: !!(this._tractor && this._tractor.group.visible),
       playerPos: [+this.player.pos.x.toFixed(2), +this.player.pos.y.toFixed(2), +this.player.pos.z.toFixed(2)],
       giantsSpawned: this.bossSpawnCounts.giant || 0,
