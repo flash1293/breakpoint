@@ -24,6 +24,14 @@ const MUSIC_DELAY_FEEDBACK = 0.26;
 const MUSIC_TRANSITION_GAP = 0.11; // old theme is silent, new theme downbeat lands
 const MUSIC_FADE_OUT = 0.035; // old generation bus fade before hard dispose
 
+// Gameplay SFX voice budget: stacked cinematic explosions degrade optional
+// layers once the pool gets busy instead of growing nodes without bound.
+const SFX_MAX_VOICES = 128;
+const SFX_SECONDARY_CAP = Math.floor(SFX_MAX_VOICES * 0.9);
+const SFX_DETAIL_CAP = Math.floor(SFX_MAX_VOICES * 0.72);
+const SFX_MAX_LONG_TAILS = 20;
+const SFX_CROWD_WINDOW = 0.22; // seconds used for blast crowd detection
+const SFX_CROWD_FREE = 3; // blasts inside the window before detail scales down
 const DISTRICT_THEMES = ['harbor', 'ironworks', 'oldtown', 'civic', 'core'];
 const DEFAULT_MUSIC_THEME = 'harbor';
 
@@ -1095,13 +1103,28 @@ for (const [themeId, theme] of Object.entries(MUSIC_THEMES)) {
 }
 
 export class AudioEngine {
-  constructor() {
+  constructor(options = {}) {
+    const opts = options && typeof options === 'object' ? options : {};
     this.ctx = null;
     this.master = null;
     this.musicGain = null;
     this.noiseBuffer = null;
     this.muted = false;
     this.lastBreak = 0;
+    // Optional injected context (OfflineAudioContext harness for tests).
+    this._injectedContext = opts.context || null;
+    this._offlineRender = !!(this._injectedContext && typeof this._injectedContext.startRendering === 'function');
+    this._masterComp = null;
+    this._masterLimiter = null;
+    this._masterOut = null;
+    // Tracked SFX voice pool + cap stats.
+    this._sfxSources = new Set();
+    this._sfxTailSources = new Set();
+    this._sfxBlastTimes = [];
+    this._sfxCurves = {};
+    this._sfxPruneAt = -1;
+    this._sfxStats = { created: 0, dropped: 0, blasts: 0, peakActive: 0 };
+    this._debugAnalyserSinks = [];
 
     // Music state
     this.musicIntensity = 0.6;
@@ -1143,16 +1166,18 @@ export class AudioEngine {
   }
 
   get ready() {
-    return !!(this.ctx && this.master) && this.ctx.state === 'running';
+    if (!(this.ctx && this.master)) return false;
+    if (this._offlineRender) return true;
+    return this.ctx.state === 'running';
   }
 
   init() {
     if (this.ctx) return;
-    if (typeof window === 'undefined') return;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
+    if (!this._injectedContext && typeof window === 'undefined') return;
+    const AC = this._injectedContext ? null : (window.AudioContext || window.webkitAudioContext);
+    if (!this._injectedContext && !AC) return;
     try {
-      this.ctx = new AC();
+      this.ctx = this._injectedContext || new AC();
       const ctx = this.ctx;
 
       this.master = ctx.createGain();
@@ -1168,9 +1193,34 @@ export class AudioEngine {
           compressor.release.value = 0.22;
           masterOut.connect(compressor);
           masterOut = compressor;
+          this._masterComp = compressor;
         }
-      } catch (err) {}
+      } catch (err) {
+        this._masterComp = null;
+      }
+      // Soft-clip safety limiter after the master compressor: normal levels
+      // stay linear while stacked blast layers can never hard-clip the output.
+      try {
+        if (typeof ctx.createWaveShaper === 'function' && typeof Float32Array === 'function') {
+          const limiter = ctx.createWaveShaper();
+          const n = 2048;
+          const curve = new Float32Array(n);
+          const drive = 1.05;
+          for (let i = 0; i < n; i++) {
+            const x = ((i / (n - 1)) * 2 - 1) * drive;
+            curve[i] = Math.tanh(x) / drive;
+          }
+          limiter.curve = curve;
+          if ('oversample' in limiter) limiter.oversample = '2x';
+          masterOut.connect(limiter);
+          masterOut = limiter;
+          this._masterLimiter = limiter;
+        }
+      } catch (err) {
+        this._masterLimiter = null;
+      }
       masterOut.connect(ctx.destination);
+      this._masterOut = masterOut;
 
       // Dedicated music bus routed through master so mute applies globally.
       // Chain: musicGain (duckable) -> gentle soft-clip -> music compressor ->
@@ -1247,6 +1297,9 @@ export class AudioEngine {
       this._themeGens.clear();
       this._deadGens.clear();
       this._oldThemeBuses.clear();
+      this._masterComp = null;
+      this._masterLimiter = null;
+      this._masterOut = null;
     }
   }
 
@@ -2877,6 +2930,391 @@ export class AudioEngine {
     }
   }
 
+  // ---- cinematic SFX voice layer ------------------------------------------
+  // Tracked, capped synth voices with saturation and reverse-swell envelopes.
+  // Tier 0 = core impact, 1 = secondary, 2 = fine debris detail.
+
+  _sfxCurve(drive = 2.4) {
+    if (!this._sfxCurves) this._sfxCurves = {};
+    const key = Math.round(drive * 100) / 100;
+    if (this._sfxCurves[key]) return this._sfxCurves[key];
+    const n = 1024;
+    const curve = new Float32Array(n);
+    const k = Math.max(0.4, drive);
+    const norm = Math.tanh(k) || 1;
+    for (let i = 0; i < n; i++) {
+      const x = (i / (n - 1)) * 2 - 1;
+      curve[i] = Math.tanh(x * k) / norm;
+    }
+    this._sfxCurves[key] = curve;
+    return curve;
+  }
+
+  _sfxPrune() {
+    if (!this.ctx || !this._sfxSources || this._sfxSources.size === 0) return;
+    const now = this.ctx.currentTime;
+    this._sfxPruneAt = now;
+    for (const src of Array.from(this._sfxSources)) {
+      if (!src || !src._sfxStopAt || src._sfxStopAt >= now - 0.05) continue;
+      this._sfxSources.delete(src);
+      if (this._sfxTailSources) this._sfxTailSources.delete(src);
+      try { src.onended = null; } catch (err) {}
+      try { src.stop(now); } catch (err) {}
+      try { src.disconnect(); } catch (err) {}
+      const nodes = src._sfxNodes;
+      if (nodes) {
+        for (const node of nodes) {
+          try { node.disconnect(); } catch (err) {}
+        }
+        src._sfxNodes = null;
+      }
+    }
+  }
+
+  _sfxAllow(tier = 0, tail = false) {
+    if (!this.ctx || !this._sfxSources) return false;
+    const now = this.ctx.currentTime;
+    if (this._sfxSources.size > 0 && now - (this._sfxPruneAt ?? -1) > 0.5) this._sfxPrune();
+    const active = this._sfxSources.size;
+    const stats = this._sfxStats;
+    if (active >= SFX_MAX_VOICES) {
+      if (stats) stats.dropped++;
+      return false;
+    }
+    if (tier >= 2 && active >= SFX_DETAIL_CAP) {
+      if (stats) stats.dropped++;
+      return false;
+    }
+    if (tier >= 1 && active >= SFX_SECONDARY_CAP) {
+      if (stats) stats.dropped++;
+      return false;
+    }
+    if (tail && this._sfxTailSources && this._sfxTailSources.size >= SFX_MAX_LONG_TAILS) {
+      if (stats) stats.dropped++;
+      return false;
+    }
+    return true;
+  }
+
+  _sfxTrack(src, nodes, stopAt, tail) {
+    if (!src) return;
+    src._sfxStopAt = stopAt;
+    src._sfxNodes = nodes;
+    if (this._sfxSources) this._sfxSources.add(src);
+    if (tail && this._sfxTailSources) this._sfxTailSources.add(src);
+    const stats = this._sfxStats;
+    if (stats) {
+      stats.created++;
+      if (this._sfxSources && this._sfxSources.size > stats.peakActive) stats.peakActive = this._sfxSources.size;
+    }
+    src.onended = () => {
+      if (this._sfxSources) this._sfxSources.delete(src);
+      if (this._sfxTailSources) this._sfxTailSources.delete(src);
+      try { src.onended = null; } catch (err) {}
+      try { src.disconnect(); } catch (err) {}
+      const list = src._sfxNodes;
+      src._sfxNodes = null;
+      if (list) {
+        for (const node of list) {
+          if (!node) continue;
+          try { node.disconnect(); } catch (err) {}
+        }
+      }
+    };
+  }
+
+  _sfxNoise(o = {}) {
+    if (!this.ready || !this.ctx) return null;
+    const tier = o.tier ?? 0;
+    const tail = !!o.tail;
+    if (!this._sfxAllow(tier, tail)) return null;
+    const ctx = this.ctx;
+    const now = o.t ?? ctx.currentTime;
+    const dur = Math.max(0.012, o.dur ?? 0.3);
+    const attack = Math.max(0.0005, Math.min(dur * 0.9, o.attack ?? 0.004));
+    const gain = Math.max(0.0002, o.gain ?? 0.3);
+    const f0 = Math.max(20, o.f0 ?? 1200);
+    const f1 = Math.max(20, o.f1 ?? 200);
+    const q = Math.max(0.01, o.q ?? 0.7);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+    if (o.rate) src.playbackRate.value = Math.max(0.25, Math.min(2, o.rate));
+    const filter = ctx.createBiquadFilter();
+    filter.type = o.type || 'lowpass';
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(f0, now);
+    filter.frequency.exponentialRampToValueAtTime(f1, now + dur);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    if (o.reverse) {
+      env.gain.exponentialRampToValueAtTime(gain, now + dur * 0.92);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    } else {
+      env.gain.exponentialRampToValueAtTime(gain, now + attack);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    }
+    src.connect(filter);
+    const nodes = [filter, env];
+    let last = filter;
+    if (o.drive) {
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = this._sfxCurve(o.drive);
+      if ('oversample' in shaper) shaper.oversample = o.oversample || 'none';
+      last.connect(shaper);
+      last = shaper;
+      nodes.push(shaper);
+    }
+    if (o.pan && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, o.pan));
+      last.connect(panner);
+      last = panner;
+      nodes.push(panner);
+    }
+    last.connect(env);
+    env.connect(o.bus || this.master);
+    const stopAt = now + dur + 0.06;
+    src.start(now, Math.random() * 1.7);
+    src.stop(stopAt);
+    this._sfxTrack(src, nodes, stopAt, tail);
+    return src;
+  }
+
+  _sfxOsc(o = {}) {
+    if (!this.ready || !this.ctx) return null;
+    const tier = o.tier ?? 0;
+    const tail = !!o.tail;
+    if (!this._sfxAllow(tier, tail)) return null;
+    const ctx = this.ctx;
+    const now = o.t ?? ctx.currentTime;
+    const dur = Math.max(0.012, o.dur ?? 0.4);
+    const attack = Math.max(0.0005, Math.min(dur * 0.9, o.attack ?? 0.004));
+    const gain = Math.max(0.0002, o.gain ?? 0.3);
+    const f0 = Math.max(8, o.f0 ?? 120);
+    const f1 = Math.max(8, o.f1 ?? 40);
+    const pitchDur = Math.max(0.008, Math.min(dur, o.pitchDur ?? dur));
+    const osc = ctx.createOscillator();
+    osc.type = o.type || 'sine';
+    osc.frequency.setValueAtTime(f0, now);
+    if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(f1, now + pitchDur);
+    if (o.detune) osc.detune.value = o.detune;
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    if (o.reverse) {
+      env.gain.exponentialRampToValueAtTime(gain, now + dur * 0.92);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    } else {
+      env.gain.exponentialRampToValueAtTime(gain, now + attack);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    }
+    const nodes = [env];
+    let last = osc;
+    if (o.drive) {
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = this._sfxCurve(o.drive);
+      if ('oversample' in shaper) shaper.oversample = o.oversample || 'none';
+      last.connect(shaper);
+      last = shaper;
+      nodes.push(shaper);
+    }
+    if (o.pan && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, o.pan));
+      last.connect(panner);
+      last = panner;
+      nodes.push(panner);
+    }
+    last.connect(env);
+    env.connect(o.bus || this.master);
+    const stopAt = now + dur + 0.05;
+    osc.start(now);
+    osc.stop(stopAt);
+    this._sfxTrack(osc, nodes, stopAt, tail);
+    return osc;
+  }
+
+  _sfxNoteBlast() {
+    if (!this.ctx) return 0;
+    const now = this.ctx.currentTime;
+    if (!this._sfxBlastTimes) this._sfxBlastTimes = [];
+    const arr = this._sfxBlastTimes;
+    while (arr.length && now - arr[0] > SFX_CROWD_WINDOW) arr.shift();
+    const crowd = Math.max(0, Math.min(1, (arr.length - SFX_CROWD_FREE) / 8));
+    arr.push(now);
+    if (arr.length > 64) arr.shift();
+    if (this._sfxStats) this._sfxStats.blasts++;
+    return crowd;
+  }
+
+  _explosionFlavor(kind, sz, str) {
+    if (typeof kind === 'string' && kind) return kind;
+    if (Math.abs(sz - 1.4) < 0.025 && Math.abs(str - 1.24) < 0.021) return 'car';
+    if (Math.abs(sz - 1.3) < 0.025 && Math.abs(str - 1.16) < 0.021) return 'barrel';
+    if (Math.abs(sz - 1.5) < 0.025 && Math.abs(str - 1.3) < 0.021) return 'grenade';
+    if (Math.abs(sz - 1.12) < 0.02 && Math.abs(str - 1.02) < 0.021) return 'cluster';
+    if (Math.abs(sz - 1.12) < 0.02 && Math.abs(str - 1.12) < 0.021) return 'seeker';
+    return 'generic';
+  }
+
+  _sfxTinkles(o = {}) {
+    if (!this.ready) return;
+    const t = o.t ?? this.ctx.currentTime;
+    const span = Math.max(0.05, o.span ?? 0.8);
+    let count = Math.max(0, Math.round(o.count ?? 5));
+    if (!count) return;
+    const size = this._sfxSources ? this._sfxSources.size : 0;
+    if (size >= SFX_DETAIL_CAP) return;
+    if (size > SFX_DETAIL_CAP - 8) count = Math.min(count, 2);
+    const gain = Math.max(0.01, o.gain ?? 0.12);
+    const glass = Math.max(0, Math.min(1, o.glass ?? 0.25));
+    const metal = Math.max(0, Math.min(1, o.metal ?? 0.2));
+    const spread = Math.max(0, Math.min(1, o.panSpread ?? 0.55));
+    for (let i = 0; i < count; i++) {
+      const tt = t + Math.pow(Math.random(), o.bias ?? 1.1) * span;
+      const r = Math.random();
+      const pan = (Math.random() * 2 - 1) * spread;
+      if (r < glass) {
+        const f = 3600 + Math.random() * 3800;
+        this._sfxNoise({
+          t: tt,
+          dur: 0.018 + Math.random() * 0.04,
+          gain: gain * (0.35 + Math.random() * 0.55),
+          type: 'highpass',
+          f0: f,
+          f1: f * 0.72,
+          q: 1.1,
+          attack: 0.001,
+          pan,
+          tier: 2,
+        });
+      } else if (r < glass + metal) {
+        const f = 620 + Math.random() * 1900;
+        this._sfxNoise({
+          t: tt,
+          dur: 0.06 + Math.random() * 0.16,
+          gain: gain * (0.32 + Math.random() * 0.5),
+          type: 'bandpass',
+          f0: f,
+          f1: f * (0.55 + Math.random() * 0.3),
+          q: 4 + Math.random() * 4,
+          attack: 0.002,
+          pan,
+          tier: 2,
+        });
+      } else {
+        const f = 700 + Math.random() * 2300;
+        this._sfxNoise({
+          t: tt,
+          dur: 0.025 + Math.random() * 0.065,
+          gain: gain * (0.35 + Math.random() * 0.55),
+          type: 'bandpass',
+          f0: f,
+          f1: f * 0.4,
+          q: 1.4 + Math.random() * 1.8,
+          attack: 0.0015,
+          pan,
+          tier: 2,
+        });
+      }
+    }
+  }
+
+  _sfxDebrisTail(o = {}) {
+    if (!this.ready) return;
+    const t = o.t ?? this.ctx.currentTime;
+    const bigK = Math.max(0, Math.min(1, o.bigK ?? 0));
+    const gain = Math.max(0.02, o.gain ?? 0.25);
+    const near = Math.max(0.2, Math.min(1, o.near ?? 1));
+    const dur = Math.max(0.6, o.dur ?? 1.0 + 1.9 * bigK);
+    const tinkles = o.tinkles ?? Math.round(4 + 6 * bigK);
+    const crackles = o.crackles ?? Math.round(2 + 3 * bigK);
+    const glass = o.glass ?? 0.18;
+    const metal = o.metal ?? 0.18;
+    const rumbleStart = t + 0.1 + Math.random() * 0.08;
+    this._sfxNoise({
+      t: rumbleStart,
+      dur,
+      gain: Math.min(0.48, gain * (0.95 + 0.25 * bigK) * near),
+      type: 'lowpass',
+      f0: 260 + 220 * Math.random() + 120 * bigK,
+      f1: 42 + 12 * Math.random(),
+      q: 0.6 + 0.2 * Math.random(),
+      attack: 0.12 + 0.1 * Math.random(),
+      rate: 0.62 + 0.35 * Math.random(),
+      tier: 1,
+      tail: true,
+    });
+    this._sfxTinkles({
+      t: t + 0.14 + Math.random() * 0.1,
+      span: Math.max(0.15, dur * 0.68),
+      count: tinkles,
+      gain: gain * 0.52 * (0.75 + 0.35 * bigK) * near,
+      glass,
+      metal,
+      panSpread: 0.6,
+    });
+    const crackleCount = Math.max(0, Math.round(crackles));
+    for (let i = 0; i < crackleCount; i++) {
+      const tt = t + 0.18 + Math.random() * Math.max(0.1, dur * 0.55);
+      const f = 900 + Math.random() * 2100;
+      this._sfxNoise({
+        t: tt,
+        dur: 0.05 + Math.random() * 0.13,
+        gain: gain * (0.25 + Math.random() * 0.35) * near,
+        type: i % 3 === 0 ? 'highpass' : 'bandpass',
+        f0: f,
+        f1: f * (0.25 + Math.random() * 0.25),
+        q: 1.3 + Math.random() * 1.5,
+        attack: 0.004,
+        pan: (Math.random() * 2 - 1) * 0.55,
+        tier: 2,
+      });
+    }
+  }
+
+  /** Debug snapshot of SFX voice pool, context and master state. */
+  getDebugStats() {
+    return {
+      ready: this.ready,
+      contextState: this.ctx ? this.ctx.state : 'none',
+      muted: this.muted,
+      masterGain: this.master && this.master.gain ? this.master.gain.value : 0,
+      musicPlaying: this.musicPlaying,
+      activeSfx: this._sfxSources ? this._sfxSources.size : 0,
+      activeTails: this._sfxTailSources ? this._sfxTailSources.size : 0,
+      peakActiveSfx: this._sfxStats ? this._sfxStats.peakActive : 0,
+      createdSfx: this._sfxStats ? this._sfxStats.created : 0,
+      droppedSfx: this._sfxStats ? this._sfxStats.dropped : 0,
+      blastEvents: this._sfxStats ? this._sfxStats.blasts : 0,
+      recentBlasts: this._sfxBlastTimes ? this._sfxBlastTimes.length : 0,
+      hasLimiter: !!this._masterLimiter,
+      hasCompressor: !!this._masterComp,
+    };
+  }
+
+  /**
+   * Tap the final master output with an AnalyserNode (with a zero-gain sink so
+   * the graph pulls it). Returns null before audio init.
+   */
+  createOutputAnalyser(fftSize = 2048) {
+    if (!this.ready || !this.ctx) return null;
+    const ctx = this.ctx;
+    if (typeof ctx.createAnalyser !== 'function') return null;
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = Math.max(256, Math.min(32768, fftSize | 0));
+    const out = this._masterOut || this._masterComp || this.master;
+    if (out && typeof out.connect === 'function') out.connect(analyser);
+    if (typeof ctx.createGain === 'function') {
+      const sink = ctx.createGain();
+      sink.gain.value = 0;
+      analyser.connect(sink);
+      sink.connect(ctx.destination);
+      this._debugAnalyserSinks.push(sink);
+    }
+    return analyser;
+  }
+
   // ---- low level voices ---------------------------------------------------
 
   _noise({ t, dur = 0.4, gain = 0.4, type = 'lowpass', f0 = 1200, f1 = 200, q = 0.7, attack = 0.008, bus = null }) {
@@ -2933,158 +3371,630 @@ export class AudioEngine {
 
   fire() {
     if (!this.ready) return;
-    const t = this.ctx.currentTime;
-    this._noise({ t, dur: 0.34, gain: 0.38, type: 'bandpass', f0: 1700, f1: 260, q: 0.8 });
-    this._noise({ t, dur: 0.09, gain: 0.2, type: 'highpass', f0: 3200, f1: 900, q: 0.6, attack: 0.002 });
-    this._osc({ t, type: 'sine', f0: 165, f1: 42, dur: 0.3, gain: 0.55 });
-    this._osc({ t, type: 'square', f0: 92, f1: 58, dur: 0.11, gain: 0.07 });
-    // tail whoosh
-    this._noise({ t: t + 0.07, dur: 0.55, gain: 0.12, type: 'lowpass', f0: 1000, f1: 160, q: 0.5, attack: 0.06 });
+    const t = this.ctx.currentTime + Math.random() * 0.002;
+    const rf = 0.94 + Math.random() * 0.12;
+    // Ignition crack + launcher tube clack.
+    this._sfxNoise({ t, dur: 0.055 + Math.random() * 0.02, gain: 0.42, type: 'bandpass', f0: 2900 * rf, f1: 820, q: 0.7, attack: 0.001, tier: 0 });
+    this._sfxNoise({ t, dur: 0.035, gain: 0.22, type: 'highpass', f0: 4800, f1: 2200, q: 0.6, attack: 0.001, tier: 1 });
+    // Backblast thump: sub drop + mid body + gritty saw.
+    this._sfxOsc({ t, type: 'sine', f0: 158 * rf, f1: 38, dur: 0.34, pitchDur: 0.075, gain: 0.64, attack: 0.002, tier: 0 });
+    this._sfxOsc({ t: t + 0.003, type: 'triangle', f0: 84 * rf, f1: 30, dur: 0.42, pitchDur: 0.1, gain: 0.3, attack: 0.004, tier: 1 });
+    this._sfxOsc({ t, type: 'square', f0: 92 * rf, f1: 52, dur: 0.1, gain: 0.06, attack: 0.003, drive: 1.5, tier: 2 });
+    // Shaped rocket-motor blast wave.
+    this._sfxNoise({ t: t + 0.004, dur: 0.52 + Math.random() * 0.08, gain: 0.5, type: 'lowpass', f0: 1900 * rf, f1: 210, q: 0.55, attack: 0.005, drive: 1.9, rate: 0.75 + Math.random() * 0.35, tier: 0 });
+    // Propellant whoosh as the rocket leaves the tube.
+    this._sfxNoise({ t: t + 0.02, dur: 0.4, gain: 0.18, type: 'bandpass', f0: 620, f1: 2500, q: 0.65, attack: 0.035, pan: -0.12, tier: 1 });
+    // Exhaust tail.
+    this._sfxNoise({ t: t + 0.08, dur: 0.85, gain: 0.13, type: 'lowpass', f0: 1050, f1: 120, q: 0.5, attack: 0.09, rate: 0.8, pan: 0.1, tier: 1, tail: true });
+    this._sfxNoise({ t: t + 0.06, dur: 0.5, gain: 0.075, type: 'highpass', f0: 3200, f1: 1100, q: 0.6, attack: 0.07, tier: 2 });
   }
 
   /**
-   * Regular blast. `size` (default 1) layers in a longer/wider body, a sawtooth
-   * sub drop and crackle/debris tail for car / barrel / grenade-scale blasts.
-   * With `size = 1` the voice stays identical to the original two-arg call.
+   * Layered cinematic explosion. `size` 1 is a rocket/grenade-scale blast and
+   * scales up to 2.4 for giants, barrels, cars and boss blasts. `kind` is an
+   * optional flavor hint (`'barrel'`, `'car'`, `'grenade'`, `'cluster'`,
+   * `'seeker'`, `'rocket'`, `'impact'`); when omitted, the common call-site
+   * size/strength pairs still add the matching metal/glass/fuel/frag layers.
    */
-  explosion(distance = 0, strength = 1, size = 1) {
+  explosion(distance = 0, strength = 1, size = 1, kind = null) {
     if (!this.ready) return;
     const dist = Number.isFinite(distance) && distance > 0 ? distance : 0;
-    const str = Number.isFinite(strength) && strength > 0 ? strength : 1;
-    const sz = Number.isFinite(size) && size > 0 ? Math.min(2.4, size) : 1;
+    const str = Number.isFinite(strength) && strength > 0 ? Math.min(1.8, strength) : 1;
+    const sz = Number.isFinite(size) && size > 0 ? Math.max(0.7, Math.min(2.4, size)) : 1;
+    const flavor = this._explosionFlavor(kind, sz, str);
     const prox = 1 / (1 + dist * dist * 0.011);
-    const vol = Math.min(1, prox * str) * Math.min(1.24, 0.88 + 0.12 * sz);
-    if (vol < 0.02) return;
-    const g = Math.min(1.12, vol);
-    const t = this.ctx.currentTime + Math.min(0.09, dist * 0.004);
+    const near = 1 / (1 + dist * 0.028); // distance high-frequency absorption
+    const muffle = 0.3 + 0.7 * near;
+    const g = Math.min(1.08, Math.min(1, prox * str) * (0.88 + 0.15 * sz) * (flavor === 'cluster' ? 0.82 : 1));
+    if (g < 0.02) return;
     const big = Math.max(0, sz - 1);
-    // crack
-    this._noise({
+    const bigK = Math.min(1, big / 1.2);
+    const t = this.ctx.currentTime + Math.min(0.18, dist * 0.0045) + Math.random() * 0.004;
+    const crowd = this._sfxNoteBlast();
+    const detail = Math.max(0.25, 1 - crowd * 0.65);
+    const rf = 0.92 + Math.random() * 0.16;
+
+    // 1) Supersonic transient crack / snap at t=0.
+    const crackCut = 2200 + 1800 * near + 350 * Math.random();
+    this._sfxNoise({
       t,
-      dur: 0.1 + 0.03 * big,
-      gain: Math.min(0.62, (0.5 + 0.08 * big) * g),
+      dur: 0.022 + 0.016 * bigK + Math.random() * 0.01,
+      gain: Math.min(0.72, 0.52 * g * (0.35 + 0.65 * near)),
       type: 'bandpass',
-      f0: 2200 + 400 * big,
-      f1: 700,
+      f0: Math.min(9000, crackCut * 1.9),
+      f1: Math.max(320, crackCut * 0.55),
+      q: 0.45 + Math.random() * 0.25,
+      attack: 0.0007,
+      pan: (Math.random() * 2 - 1) * 0.12,
+      tier: 0,
+    });
+    this._sfxNoise({
+      t: t + 0.001,
+      dur: 0.05 + 0.03 * bigK,
+      gain: Math.min(0.5, 0.34 * g * (0.35 + 0.65 * near)),
+      type: 'highpass',
+      f0: Math.min(8000, 2600 * muffle + 900),
+      f1: 1200,
       q: 0.6,
-      attack: 0.002,
+      attack: 0.0008,
+      tier: 0,
     });
-    // body — wider and longer as `size` grows
-    this._noise({
+    this._sfxOsc({
       t,
-      dur: 0.72 + 0.26 * big,
-      gain: Math.min(1, (0.85 + 0.08 * big) * g),
-      type: 'lowpass',
-      f0: 1750 + 400 * big,
-      f1: 80 - 28 * Math.min(1, big),
-      q: 0.5,
+      type: 'triangle',
+      f0: (2400 + Math.random() * 800) * (0.7 + 0.3 * near),
+      f1: 420,
+      dur: 0.018 + Math.random() * 0.01,
+      gain: Math.min(0.22, 0.14 * g * (0.4 + 0.6 * near)),
+      attack: 0.0008,
+      pitchDur: 0.012,
+      tier: 0,
     });
-    // sub thump
-    this._osc({
+
+    // 2) Huge compressed low-end boom: sub sine + triangle + mid-bass body.
+    const subF0 = (88 + Math.random() * 12) * rf * (1 + 0.05 * bigK);
+    const subF1 = Math.max(17, (29 - 8 * bigK) * (0.94 + Math.random() * 0.12));
+    const boomDur = 0.86 + 0.62 * bigK + Math.random() * 0.08;
+    this._sfxOsc({
       t,
       type: 'sine',
-      f0: 108 + 16 * big,
-      f1: 31 - 6 * Math.min(1, big),
-      dur: 0.72 + 0.22 * big,
-      gain: Math.min(1, (0.85 + 0.06 * big) * g),
+      f0: subF0,
+      f1: subF1,
+      dur: boomDur,
+      pitchDur: 0.085 + 0.05 * bigK + Math.random() * 0.025,
+      gain: Math.min(0.95, 0.84 * g + 0.04 * bigK),
+      attack: 0.0025,
+      tier: 0,
     });
-    this._osc({ t, type: 'triangle', f0: 66, f1: 26 - 2 * Math.min(1, big), dur: 0.95 + 0.28 * big, gain: Math.min(0.55, 0.36 * g) });
-    // tumbling debris
-    this._noise({
-      t: t + 0.16,
-      dur: 0.55 + 0.25 * big,
-      gain: Math.min(0.4, 0.22 * g),
+    this._sfxOsc({
+      t: t + 0.004,
+      type: 'triangle',
+      f0: subF0 * 0.74,
+      f1: subF1 * (0.92 + Math.random() * 0.08),
+      dur: boomDur * 1.18,
+      pitchDur: 0.11 + 0.06 * bigK,
+      gain: Math.min(0.6, 0.46 * g + 0.04 * bigK),
+      attack: 0.004,
+      tier: 0,
+    });
+    this._sfxOsc({
+      t: t + 0.005,
+      type: 'triangle',
+      f0: (170 + Math.random() * 34) * rf,
+      f1: 54 + Math.random() * 10,
+      dur: 0.24 + 0.14 * bigK,
+      pitchDur: 0.1 + 0.04 * bigK,
+      gain: Math.min(0.46, 0.34 * g),
+      attack: 0.003,
+      tier: 1,
+    });
+    this._sfxOsc({
+      t: t + 0.002,
+      type: 'sawtooth',
+      f0: (106 + Math.random() * 22) * rf,
+      f1: 32 + Math.random() * 6,
+      dur: 0.4 + 0.25 * bigK,
+      pitchDur: 0.12 + 0.05 * bigK,
+      gain: Math.min(0.24, 0.16 * g + 0.03 * bigK),
+      attack: 0.006,
+      drive: 1.8,
+      tier: 1,
+    });
+
+    // 3) Broadband blast wave: lowpass noise sweep saturated for grit.
+    this._sfxNoise({
+      t: t + 0.002,
+      dur: 0.86 + 0.72 * bigK + Math.random() * 0.1,
+      gain: Math.min(0.95, (0.78 + 0.1 * bigK) * g),
+      type: 'lowpass',
+      f0: (1650 + 850 * bigK) * (0.4 + 0.6 * near) + Math.random() * 180,
+      f1: Math.max(32, (68 - 16 * bigK) * (0.62 + 0.38 * near)),
+      q: 0.55 + Math.random() * 0.15,
+      attack: 0.0035,
+      drive: 2.1 + 1.1 * bigK,
+      oversample: '2x',
+      rate: 0.72 + Math.random() * 0.45,
+      tier: 0,
+      tail: bigK > 0.5,
+    });
+    this._sfxNoise({
+      t: t + 0.025,
+      dur: 1.05 + 0.95 * bigK + Math.random() * 0.12,
+      gain: Math.min(0.55, (0.4 + 0.08 * bigK) * g),
+      type: 'lowpass',
+      f0: (520 + 180 * Math.random()) * (0.5 + 0.5 * near),
+      f1: 34 + Math.random() * 8,
+      q: 0.7,
+      attack: 0.02 + 0.015 * bigK,
+      drive: 1.5 + 0.5 * bigK,
+      rate: 0.55 + Math.random() * 0.35,
+      tier: 1,
+      tail: true,
+    });
+
+    // 4) Short midrange punch.
+    this._sfxNoise({
+      t: t + 0.004,
+      dur: 0.12 + 0.09 * bigK,
+      gain: Math.min(0.4, 0.28 * g + 0.04 * bigK),
       type: 'bandpass',
-      f0: 900,
-      f1: 170,
-      q: 0.9,
-      attack: 0.03,
+      f0: (820 + Math.random() * 520) * (0.55 + 0.45 * near),
+      f1: 165 + Math.random() * 60,
+      q: 0.9 + Math.random() * 0.4,
+      attack: 0.0015,
+      pan: (Math.random() * 2 - 1) * 0.1,
+      tier: 0,
     });
-    // layered punch for bigger blasts
-    if (sz > 1.12) {
-      const k = Math.min(1, (sz - 1) / 1.2);
-      this._osc({ t: t + 0.02, type: 'sawtooth', f0: 94, f1: 26, dur: 0.55 + 0.2 * k, gain: Math.min(0.34, 0.24 * g), attack: 0.008 });
-      this._noise({ t: t + 0.05, dur: 1.0 + 0.3 * k, gain: Math.min(0.44, 0.3 * g), type: 'lowpass', f0: 900, f1: 46, q: 0.6, attack: 0.024 });
-      this._noise({ t: t + 0.28 + 0.1 * k, dur: 0.72, gain: Math.min(0.26, 0.17 * g), type: 'bandpass', f0: 540, f1: 120, q: 0.85, attack: 0.06 });
-      for (let i = 0; i < 2 + Math.round(k * 2); i++) {
-        this._noise({
-          t: t + 0.4 + i * 0.11 + Math.random() * 0.05,
-          dur: 0.07 + Math.random() * 0.08,
-          gain: Math.min(0.2, (0.1 + Math.random() * 0.08) * g),
-          type: i % 2 === 0 ? 'bandpass' : 'highpass',
-          f0: 1100 + Math.random() * 1800,
-          f1: 240,
-          q: 1.1,
-          attack: 0.002,
+    this._sfxOsc({
+      t: t + 0.003,
+      type: 'square',
+      f0: (130 + Math.random() * 30) * rf,
+      f1: 58 + Math.random() * 10,
+      dur: 0.075 + 0.03 * bigK,
+      gain: Math.min(0.14, 0.1 * g),
+      attack: 0.0015,
+      drive: 1.4,
+      tier: 1,
+    });
+
+    // 5) Secondary detonation / echo / slapback taps (60-220 ms).
+    const taps = bigK > 0.08 ? 1 + (bigK > 0.5 && Math.random() < 0.7 ? 1 : 0) : 0;
+    const tapCount = Math.max(0, Math.round(taps * detail));
+    for (let i = 0; i < tapCount; i++) {
+      const dt = i === 0 ? 0.06 + Math.random() * 0.07 : 0.15 + Math.random() * 0.08;
+      const tt = t + dt;
+      const tapGain = g * (0.34 + 0.22 * bigK) * (i === 0 ? 1 : 0.7) * (0.92 + Math.random() * 0.16);
+      const pan = (i === 0 ? 1 : -1) * (0.18 + Math.random() * 0.3);
+      this._sfxNoise({
+        t: tt,
+        dur: 0.4 + 0.35 * bigK + Math.random() * 0.08,
+        gain: Math.min(0.55, tapGain),
+        type: 'lowpass',
+        f0: (860 + 520 * Math.random()) * (0.4 + 0.6 * near),
+        f1: 46 + Math.random() * 18,
+        q: 0.65,
+        attack: 0.006,
+        drive: 1.7 + 0.6 * bigK,
+        pan,
+        tier: 1,
+      });
+      this._sfxOsc({
+        t: tt,
+        type: 'sine',
+        f0: (72 + Math.random() * 20) * rf,
+        f1: 26 + Math.random() * 10,
+        dur: 0.35 + 0.25 * bigK,
+        pitchDur: 0.09,
+        gain: Math.min(0.44, tapGain * 0.85),
+        attack: 0.004,
+        pan,
+        tier: 1,
+      });
+      this._sfxNoise({
+        t: tt + 0.002,
+        dur: 0.09 + Math.random() * 0.06,
+        gain: Math.min(0.22, tapGain * 0.42),
+        type: 'bandpass',
+        f0: 1200 + Math.random() * 1300,
+        f1: 240,
+        q: 0.9,
+        attack: 0.002,
+        pan,
+        tier: 2,
+      });
+    }
+
+    // 6) Flavor layers: cluster sub-bomblets, seeker shriek, barrel/car metal
+    //    + fuel + glass, grenade fragmentation.
+    if (flavor === 'cluster') {
+      const subCount = Math.max(2, Math.round((2 + Math.random() * 2) * detail));
+      for (let i = 0; i < subCount; i++) {
+        const dt = 0.07 + i * (0.07 + Math.random() * 0.04);
+        const tt = t + dt;
+        const pan = (Math.random() * 2 - 1) * 0.55;
+        const sg = g * (0.5 + Math.random() * 0.15);
+        this._sfxNoise({
+          t: tt,
+          dur: 0.34 + Math.random() * 0.18,
+          gain: Math.min(0.44, sg * 0.72),
+          type: 'lowpass',
+          f0: 1400 + Math.random() * 600,
+          f1: 60,
+          q: 0.6,
+          attack: 0.004,
+          drive: 1.6,
+          pan,
+          tier: 1,
+        });
+        this._sfxOsc({
+          t: tt,
+          type: 'sine',
+          f0: (84 + Math.random() * 16) * rf,
+          f1: 34 + Math.random() * 8,
+          dur: 0.3 + Math.random() * 0.14,
+          pitchDur: 0.08,
+          gain: Math.min(0.4, sg * 0.7),
+          attack: 0.003,
+          pan,
+          tier: 1,
+        });
+        this._sfxNoise({
+          t: tt,
+          dur: 0.03,
+          gain: Math.min(0.22, sg * 0.35),
+          type: 'bandpass',
+          f0: 2200 + Math.random() * 1200,
+          f1: 700,
+          q: 0.8,
+          attack: 0.001,
+          pan,
+          tier: 2,
+        });
+      }
+    } else if (flavor === 'seeker') {
+      this._sfxOsc({
+        t,
+        type: 'sawtooth',
+        f0: 880 + Math.random() * 180,
+        f1: 180,
+        dur: 0.2,
+        pitchDur: 0.12,
+        gain: Math.min(0.2, 0.14 * g),
+        attack: 0.002,
+        drive: 1.5,
+        tier: 1,
+      });
+      this._sfxNoise({
+        t: t + 0.01,
+        dur: 0.32,
+        gain: Math.min(0.34, 0.24 * g),
+        type: 'bandpass',
+        f0: 2600,
+        f1: 420,
+        q: 1.5,
+        attack: 0.002,
+        pan: 0.15,
+        tier: 1,
+      });
+    } else if (flavor === 'barrel') {
+      this._sfxNoise({ t, dur: 0.36 + Math.random() * 0.1, gain: Math.min(0.34, 0.25 * g), type: 'bandpass', f0: 540 * rf, f1: 170, q: 4.2, attack: 0.002, pan: -0.2, tier: 1 });
+      this._sfxOsc({ t, type: 'triangle', f0: 244 * rf, f1: 108, dur: 0.52 + Math.random() * 0.16, pitchDur: 0.24, gain: Math.min(0.28, 0.2 * g), attack: 0.002, pan: -0.2, tier: 1 });
+      this._sfxNoise({ t: t + 0.02, dur: 0.45, gain: Math.min(0.3, 0.21 * g), type: 'bandpass', f0: 360, f1: 1900, q: 0.7, attack: 0.045, pan: 0.25, tier: 1 });
+      this._sfxNoise({ t: t + 0.04, dur: 0.55, gain: Math.min(0.26, 0.18 * g), type: 'lowpass', f0: 1700, f1: 130, q: 0.6, attack: 0.03, pan: 0.25, tier: 1 });
+    } else if (flavor === 'car') {
+      this._sfxNoise({ t, dur: 0.42 + Math.random() * 0.12, gain: Math.min(0.36, 0.26 * g), type: 'bandpass', f0: 420 * rf, f1: 140, q: 3.6, attack: 0.002, pan: -0.22, tier: 1 });
+      this._sfxOsc({ t, type: 'triangle', f0: 210 * rf, f1: 92, dur: 0.58, pitchDur: 0.28, gain: Math.min(0.26, 0.18 * g), attack: 0.003, pan: -0.22, tier: 1 });
+      this._sfxOsc({ t: t + 0.01, type: 'sawtooth', f0: 168 * rf, f1: 70, dur: 0.34, gain: Math.min(0.12, 0.08 * g), attack: 0.006, drive: 1.6, pan: -0.15, tier: 2 });
+      this._sfxNoise({ t: t + 0.005, dur: 0.6, gain: Math.min(0.32, 0.23 * g), type: 'bandpass', f0: 320, f1: 2100, q: 0.6, attack: 0.05, pan: 0.25, tier: 1 });
+      this._sfxNoise({ t: t + 0.02, dur: 0.5, gain: Math.min(0.24, 0.17 * g), type: 'lowpass', f0: 2000, f1: 120, q: 0.55, attack: 0.03, pan: 0.25, tier: 1 });
+      this._sfxNoise({ t: t + 0.015, dur: 0.2, gain: Math.min(0.26, 0.19 * g * near), type: 'highpass', f0: 3800 * muffle + 800, f1: 2400, q: 0.85, attack: 0.002, pan: 0.35, tier: 1 });
+    } else if (flavor === 'grenade') {
+      this._sfxNoise({ t: t + 0.005, dur: 0.3, gain: Math.min(0.32, 0.22 * g * near), type: 'bandpass', f0: 3000, f1: 800, q: 2.6, attack: 0.002, pan: -0.2, tier: 1 });
+      this._sfxNoise({ t: t + 0.02, dur: 0.38, gain: Math.min(0.2, 0.14 * g * near), type: 'highpass', f0: 5200, f1: 1800, q: 1.1, attack: 0.004, pan: 0.2, tier: 2 });
+      for (let i = 0; i < Math.round(3 * detail); i++) {
+        this._sfxNoise({
+          t: t + 0.03 + Math.random() * 0.18,
+          dur: 0.022 + Math.random() * 0.02,
+          gain: Math.min(0.2, 0.13 * g * near),
+          type: 'bandpass',
+          f0: 2600 + Math.random() * 2600,
+          f1: 900,
+          q: 1.4,
+          attack: 0.001,
+          pan: (Math.random() * 2 - 1) * 0.5,
+          tier: 2,
         });
       }
     }
+
+    // 7) Debris tail: rolling rumble, gravel/glass/metal tinkles + crackle.
+    const tailGain = g * (0.72 + 0.25 * bigK) * (0.5 + 0.5 * near);
+    const tailDur = 1.0 + 1.9 * bigK;
+    const glassChance = flavor === 'car' ? 0.42 : flavor === 'barrel' ? 0.12 : flavor === 'grenade' ? 0.22 : 0.16;
+    const metalChance = flavor === 'barrel' ? 0.45 : flavor === 'car' ? 0.36 : flavor === 'cluster' ? 0.18 : 0.22;
+    this._sfxDebrisTail({
+      t: t + 0.08,
+      dur: tailDur,
+      bigK,
+      gain: Math.min(0.42, tailGain * 0.62),
+      near,
+      tinkles: Math.max(3, Math.round((5 + 7 * bigK) * detail)),
+      crackles: Math.max(1, Math.round((2 + 4 * bigK) * detail)),
+      glass: glassChance,
+      metal: metalChance,
+    });
   }
 
   /**
-   * Goliath / Behemoth death finale: staged sub-bass drops, thunderous low
-   * noise body, delayed secondary booms, crackle and a long debris rumble tail
-   * (~3.2 s total). Layered through the master compressor so it hits hard
-   * without clipping the rest of the mix.
+   * Goliath / Behemoth / Carrier finale: earth-shaking multi-stage event with
+   * repeated cracks, massive sub-bass drops, shockwave sweeps, delayed secondary
+   * booms, metallic groans/tearing, debris rain/crackle and a long rolling tail
+   * (~3.6 s). Bounded node count, layered through master compressor + limiter.
    */
   megaExplosion(distance = 0, strength = 1) {
     if (!this.ready) return;
     const dist = Number.isFinite(distance) && distance > 0 ? distance : 0;
-    const str = Number.isFinite(strength) && strength > 0 ? strength : 1;
-    const vol = Math.min(1, (1 / (1 + dist * dist * 0.008)) * str);
-    if (vol < 0.02) return;
-    const v = Math.min(1.04, vol);
-    const t = this.ctx.currentTime + Math.min(0.1, dist * 0.004);
+    const str = Number.isFinite(strength) && strength > 0 ? Math.min(1.8, strength) : 1;
+    const prox = 1 / (1 + dist * dist * 0.008);
+    const near = 1 / (1 + dist * 0.024);
+    const muffle = 0.3 + 0.7 * near;
+    const v = Math.min(1.05, Math.min(1, prox * str));
+    if (v < 0.02) return;
+    const t = this.ctx.currentTime + Math.min(0.18, dist * 0.0045);
+    const rf = 0.94 + Math.random() * 0.12;
+    this._sfxNoteBlast();
 
-    // Stage 1 — initial shockwave: sharp crack, huge low body, first sub drop
-    this._noise({ t, dur: 0.17, gain: 0.6 * v, type: 'bandpass', f0: 3000, f1: 520, q: 0.6, attack: 0.0015 });
-    this._noise({ t, dur: 1.65, gain: 0.95 * v, type: 'lowpass', f0: 2400, f1: 38, q: 0.5, attack: 0.004 });
-    this._osc({ t, type: 'sine', f0: 132, f1: 23, dur: 1.0, gain: 0.92 * v, attack: 0.004 });
-    this._osc({ t, type: 'triangle', f0: 76, f1: 21, dur: 1.45, gain: 0.52 * v, attack: 0.006 });
-    this._osc({ t, type: 'sawtooth', f0: 58, f1: 18, dur: 1.75, gain: 0.26 * v, attack: 0.02 });
-    this._noise({ t: t + 0.03, dur: 0.95, gain: 0.36 * v, type: 'highpass', f0: 3600, f1: 1100, q: 0.7, attack: 0.002 });
-
-    // Stage 2 — delayed secondary boom with its own sub drop
-    const t2 = t + 0.24;
-    this._noise({ t: t2, dur: 1.3, gain: 0.66 * v, type: 'lowpass', f0: 1250, f1: 34, q: 0.6, attack: 0.008 });
-    this._osc({ t: t2, type: 'sine', f0: 96, f1: 20, dur: 1.15, gain: 0.66 * v, attack: 0.005 });
-    this._noise({ t: t2 + 0.02, dur: 0.5, gain: 0.34 * v, type: 'bandpass', f0: 950, f1: 170, q: 0.9, attack: 0.01 });
-
-    // Stage 3 — rolling deep rumble + third sub drop
-    const t3 = t + 0.55;
-    this._osc({ t: t3, type: 'sine', f0: 72, f1: 16, dur: 1.35, gain: 0.48 * v, attack: 0.02 });
-    this._noise({ t: t3, dur: 1.75, gain: 0.42 * v, type: 'lowpass', f0: 650, f1: 28, q: 0.65, attack: 0.06 });
-
-    // Stage 4 — crackle / ore-burst stutter flying out of the blast
-    for (let i = 0; i < 10; i++) {
-      const dt = 0.22 + i * 0.16 + Math.random() * 0.07;
-      this._noise({
-        t: t + dt,
-        dur: 0.06 + Math.random() * 0.1,
-        gain: Math.min(0.24, (0.1 + Math.random() * 0.13) * v),
-        type: i % 3 === 0 ? 'highpass' : 'bandpass',
-        f0: 1100 + Math.random() * 2400,
-        f1: 180 + Math.random() * 320,
-        q: 1.2,
-        attack: 0.002,
+    // Stage 0 — stuttering initial cracks + first massive sub drop.
+    for (let i = 0; i < 3; i++) {
+      const tt = t + i * (0.016 + Math.random() * 0.02);
+      this._sfxNoise({
+        t: tt,
+        dur: 0.03 + Math.random() * 0.02,
+        gain: Math.min(0.72, (0.55 - i * 0.11) * v * (0.3 + 0.7 * near)),
+        type: 'bandpass',
+        f0: (3600 + Math.random() * 2800) * (0.45 + 0.55 * near),
+        f1: 700 + Math.random() * 500,
+        q: 0.45 + Math.random() * 0.3,
+        attack: 0.0008,
+        pan: (i - 1) * 0.35,
+        tier: 0,
       });
     }
+    this._sfxOsc({ t, type: 'triangle', f0: 2800 * rf, f1: 520, dur: 0.03, pitchDur: 0.02, gain: 0.2 * v * near, attack: 0.001, tier: 0 });
+    this._sfxOsc({ t, type: 'sine', f0: 124 * rf, f1: 20, dur: 1.35, pitchDur: 0.12, gain: 0.95 * v, attack: 0.003, tier: 0 });
+    this._sfxOsc({ t: t + 0.003, type: 'triangle', f0: 82 * rf, f1: 19, dur: 1.65, pitchDur: 0.16, gain: 0.55 * v, attack: 0.005, tier: 0 });
+    this._sfxOsc({ t: t + 0.004, type: 'sawtooth', f0: 58 * rf, f1: 17, dur: 1.5, pitchDur: 0.2, gain: 0.25 * v, attack: 0.008, drive: 1.9, tier: 1 });
+    this._sfxNoise({
+      t: t + 0.002,
+      dur: 1.95,
+      gain: Math.min(0.98, 0.88 * v),
+      type: 'lowpass',
+      f0: 2500 * (0.4 + 0.6 * near),
+      f1: 28,
+      q: 0.5,
+      attack: 0.003,
+      drive: 2.8,
+      oversample: '2x',
+      rate: 0.68 + Math.random() * 0.14,
+      tier: 0,
+      tail: true,
+    });
+    this._sfxNoise({
+      t: t + 0.01,
+      dur: 1.1,
+      gain: Math.min(0.4, 0.3 * v * near),
+      type: 'highpass',
+      f0: 3000 * muffle + 600,
+      f1: 900,
+      q: 0.7,
+      attack: 0.002,
+      tier: 1,
+    });
 
-    // Stage 5 — debris rain + final dying bass swell
-    this._noise({ t: t + 0.5, dur: 2.05, gain: 0.3 * v, type: 'lowpass', f0: 1500, f1: 70, q: 0.7, attack: 0.18 });
-    const t5 = t + 1.38;
-    this._osc({ t: t5, type: 'sine', f0: 56, f1: 15, dur: 1.55, gain: 0.36 * v, attack: 0.05 });
-    this._noise({ t: t5, dur: 1.85, gain: 0.27 * v, type: 'lowpass', f0: 390, f1: 24, q: 0.7, attack: 0.12 });
+    // Stage 1 — shockwave sweep + first delayed secondary boom.
+    this._sfxNoise({
+      t: t + 0.05,
+      dur: 0.75,
+      gain: Math.min(0.36, 0.28 * v * near),
+      type: 'bandpass',
+      f0: 300 * (0.5 + 0.5 * near),
+      f1: 3600 * (0.4 + 0.6 * near),
+      q: 0.75,
+      attack: 0.03,
+      drive: 1.8,
+      pan: 0.3,
+      tier: 1,
+    });
+    const t2 = t + 0.24 + Math.random() * 0.03;
+    this._sfxNoise({
+      t: t2,
+      dur: 1.55,
+      gain: Math.min(0.74, 0.66 * v),
+      type: 'lowpass',
+      f0: 1350 * (0.45 + 0.55 * near),
+      f1: 26,
+      q: 0.55,
+      attack: 0.006,
+      drive: 2.4,
+      pan: -0.32,
+      tier: 0,
+      tail: true,
+    });
+    this._sfxOsc({ t: t2, type: 'sine', f0: 98 * rf, f1: 19, dur: 1.25, pitchDur: 0.1, gain: 0.72 * v, attack: 0.004, pan: -0.32, tier: 0 });
+    this._sfxOsc({ t: t2 + 0.004, type: 'triangle', f0: 68 * rf, f1: 18, dur: 1.45, pitchDur: 0.14, gain: 0.4 * v, attack: 0.006, pan: -0.32, tier: 1 });
+
+    // Stage 2 — second delayed boom + metallic structural groan / tearing.
+    const t3 = t + 0.55 + Math.random() * 0.06;
+    this._sfxNoise({
+      t: t3,
+      dur: 1.6,
+      gain: Math.min(0.55, 0.46 * v),
+      type: 'lowpass',
+      f0: 1000 * (0.45 + 0.55 * near),
+      f1: 24,
+      q: 0.6,
+      attack: 0.012,
+      drive: 2.2,
+      pan: 0.36,
+      tier: 1,
+    });
+    this._sfxOsc({ t: t3, type: 'sine', f0: 76 * rf, f1: 16, dur: 1.35, pitchDur: 0.12, gain: 0.5 * v, attack: 0.01, pan: 0.36, tier: 1 });
+    this._sfxOsc({
+      t: t + 0.22,
+      type: 'sawtooth',
+      f0: (150 + Math.random() * 40) * rf,
+      f1: 48,
+      dur: 1.15,
+      pitchDur: 0.9,
+      gain: Math.min(0.16, 0.12 * v),
+      attack: 0.16,
+      drive: 2.6,
+      pan: -0.28,
+      tier: 1,
+    });
+    this._sfxOsc({
+      t: t + 0.34,
+      type: 'triangle',
+      f0: (330 + Math.random() * 70) * rf,
+      f1: 118,
+      dur: 0.95,
+      pitchDur: 0.75,
+      gain: Math.min(0.12, 0.09 * v),
+      attack: 0.12,
+      pan: 0.28,
+      tier: 1,
+    });
+    this._sfxNoise({
+      t: t + 0.3,
+      dur: 0.95,
+      gain: Math.min(0.24, 0.18 * v * near),
+      type: 'bandpass',
+      f0: 1900 * (0.5 + 0.5 * near),
+      f1: 220,
+      q: 2.4,
+      attack: 0.08,
+      drive: 2.0,
+      pan: 0.2,
+      tier: 1,
+    });
+    this._sfxOsc({
+      t: t + 0.62,
+      type: 'square',
+      f0: (540 + Math.random() * 160) * rf,
+      f1: 170,
+      dur: 0.5,
+      pitchDur: 0.36,
+      gain: Math.min(0.09, 0.065 * v),
+      attack: 0.05,
+      drive: 1.6,
+      pan: -0.4,
+      tier: 2,
+    });
+
+    // Stage 3 — third sub drop + panned echo taps.
+    const t4 = t + 0.95 + Math.random() * 0.1;
+    this._sfxOsc({ t: t4, type: 'sine', f0: 64 * rf, f1: 15, dur: 1.6, pitchDur: 0.16, gain: 0.42 * v, attack: 0.02, tier: 1 });
+    this._sfxNoise({
+      t: t4,
+      dur: 1.75,
+      gain: Math.min(0.4, 0.33 * v),
+      type: 'lowpass',
+      f0: 620 * (0.5 + 0.5 * near),
+      f1: 22,
+      q: 0.65,
+      attack: 0.06,
+      drive: 1.8,
+      pan: -0.15,
+      tier: 1,
+      tail: true,
+    });
+    for (let i = 0; i < 2; i++) {
+      const tt = t + 0.4 + i * 0.42 + Math.random() * 0.08;
+      const pan = i % 2 === 0 ? 0.45 : -0.45;
+      this._sfxNoise({
+        t: tt,
+        dur: 0.55,
+        gain: Math.min(0.26, 0.2 * v * (i ? 0.8 : 1)),
+        type: 'lowpass',
+        f0: 780,
+        f1: 48,
+        q: 0.7,
+        attack: 0.02,
+        drive: 1.7,
+        pan,
+        tier: 1,
+      });
+      this._sfxOsc({ t: tt, type: 'sine', f0: 70 * rf, f1: 28, dur: 0.45, pitchDur: 0.1, gain: 0.22 * v, attack: 0.012, pan, tier: 2 });
+    }
+
+    // Stage 4 — debris rain, crackle and long rolling tail out to ~3.6 s.
+    this._sfxNoise({
+      t: t + 0.48,
+      dur: 2.75,
+      gain: Math.min(0.38, 0.31 * v * near),
+      type: 'lowpass',
+      f0: 1500 * (0.4 + 0.6 * near),
+      f1: 42,
+      q: 0.68,
+      attack: 0.2,
+      rate: 0.55 + Math.random() * 0.2,
+      tier: 1,
+      tail: true,
+    });
+    for (let i = 0; i < 12; i++) {
+      const dt = 0.22 + i * 0.155 + Math.random() * 0.1;
+      const f = 1000 + Math.random() * 2600;
+      this._sfxNoise({
+        t: t + dt,
+        dur: 0.05 + Math.random() * 0.12,
+        gain: Math.min(0.22, (0.08 + Math.random() * 0.1) * v * near),
+        type: i % 3 === 0 ? 'highpass' : 'bandpass',
+        f0: f,
+        f1: 160 + Math.random() * 260,
+        q: 1.1 + Math.random() * 1.2,
+        attack: 0.002,
+        pan: (Math.random() * 2 - 1) * 0.7,
+        tier: 2,
+      });
+    }
+    this._sfxTinkles({
+      t: t + 0.7,
+      span: 2.2,
+      count: 14,
+      gain: Math.min(0.3, 0.24 * v * near),
+      glass: 0.22,
+      metal: 0.34,
+      panSpread: 0.78,
+      bias: 1.25,
+    });
+    const t5 = t + 1.55;
+    this._sfxOsc({ t: t5, type: 'sine', f0: 52 * rf, f1: 14, dur: 1.9, pitchDur: 0.4, gain: 0.34 * v, attack: 0.08, tier: 1, tail: true });
+    this._sfxNoise({
+      t: t5,
+      dur: 2.2,
+      gain: Math.min(0.3, 0.24 * v * near),
+      type: 'lowpass',
+      f0: 380,
+      f1: 20,
+      q: 0.7,
+      attack: 0.14,
+      rate: 0.5 + Math.random() * 0.15,
+      tier: 1,
+      tail: true,
+    });
     for (let i = 0; i < 5; i++) {
-      this._noise({
-        t: t + 1.15 + i * 0.24 + Math.random() * 0.12,
+      const tt = t + 1.2 + i * 0.24 + Math.random() * 0.12;
+      this._sfxNoise({
+        t: tt,
         dur: 0.16 + Math.random() * 0.16,
-        gain: Math.min(0.15, (0.05 + Math.random() * 0.07) * v),
+        gain: Math.min(0.15, (0.05 + Math.random() * 0.07) * v * near),
         type: 'bandpass',
         f0: 420 + Math.random() * 620,
-        f1: 130,
+        f1: 120,
         q: 1.0,
         attack: 0.01,
+        pan: (Math.random() * 2 - 1) * 0.6,
+        tier: 2,
       });
     }
   }
@@ -3202,10 +4112,14 @@ export class AudioEngine {
 
   grenadeLaunch() {
     if (!this.ready) return;
-    const t = this.ctx.currentTime;
-    this._osc({ t, type: 'sine', f0: 118, f1: 46, dur: 0.24, gain: 0.55 });
-    this._noise({ t, dur: 0.2, gain: 0.24, type: 'lowpass', f0: 950, f1: 180, q: 0.7, attack: 0.004 });
-    this._click(t + 0.02, 520, 0.12, 0.035);
+    const t = this.ctx.currentTime + Math.random() * 0.002;
+    const rf = 0.94 + Math.random() * 0.12;
+    this._sfxOsc({ t, type: 'sine', f0: 132 * rf, f1: 40, dur: 0.26, pitchDur: 0.065, gain: 0.56, attack: 0.002, tier: 0 });
+    this._sfxOsc({ t: t + 0.002, type: 'triangle', f0: 78 * rf, f1: 32, dur: 0.34, pitchDur: 0.09, gain: 0.24, attack: 0.004, tier: 1 });
+    this._sfxNoise({ t, dur: 0.19, gain: 0.26, type: 'lowpass', f0: 980, f1: 170, q: 0.65, attack: 0.003, tier: 0 });
+    this._sfxNoise({ t: t + 0.005, dur: 0.07, gain: 0.2, type: 'bandpass', f0: 2600, f1: 750, q: 0.8, attack: 0.001, tier: 1 });
+    this._sfxNoise({ t: t + 0.02, dur: 0.28, gain: 0.13, type: 'bandpass', f0: 420, f1: 1650, q: 0.75, attack: 0.025, pan: 0.14, tier: 2 });
+    this._click(t + 0.018, 540, 0.11, 0.032);
   }
 
   weaponSwitch() {
@@ -3217,19 +4131,31 @@ export class AudioEngine {
 
   enemyShot(heavy = false) {
     if (!this.ready) return;
-    const t = this.ctx.currentTime;
-    const base = heavy ? 120 : 190;
-    this._osc({ t, type: 'sawtooth', f0: base * 1.7, f1: base * 0.55, dur: heavy ? 0.3 : 0.2, gain: heavy ? 0.18 : 0.12 });
-    this._osc({ t, type: 'sine', f0: base, f1: base * 0.45, dur: 0.22, gain: heavy ? 0.25 : 0.16 });
-    this._noise({ t, dur: 0.16, gain: heavy ? 0.16 : 0.1, type: 'bandpass', f0: heavy ? 700 : 1300, f1: 260, q: 1.0, attack: 0.004 });
+    const t = this.ctx.currentTime + Math.random() * 0.002;
+    const rf = 0.94 + Math.random() * 0.12;
+    const base = heavy ? 118 : 186;
+    this._sfxOsc({ t, type: 'sawtooth', f0: base * 1.75 * rf, f1: base * 0.52, dur: heavy ? 0.3 : 0.2, pitchDur: heavy ? 0.1 : 0.07, gain: heavy ? 0.19 : 0.13, attack: 0.002, drive: 1.7, tier: 0 });
+    this._sfxOsc({ t, type: 'sine', f0: base * rf, f1: base * 0.42, dur: heavy ? 0.3 : 0.22, pitchDur: 0.08, gain: heavy ? 0.27 : 0.17, attack: 0.003, tier: 0 });
+    this._sfxNoise({ t, dur: heavy ? 0.19 : 0.15, gain: heavy ? 0.2 : 0.12, type: 'bandpass', f0: (heavy ? 720 : 1350) * rf, f1: 250, q: 0.95, attack: 0.002, tier: 0 });
+    this._sfxNoise({ t, dur: 0.045, gain: heavy ? 0.14 : 0.09, type: 'highpass', f0: heavy ? 2800 : 4200, f1: heavy ? 1200 : 1800, q: 0.6, attack: 0.001, tier: 1 });
+    if (heavy) this._sfxOsc({ t, type: 'triangle', f0: 64 * rf, f1: 28, dur: 0.36, pitchDur: 0.1, gain: 0.22, attack: 0.004, tier: 1 });
   }
 
-  enemyDown() {
+  enemyDown(heavy = false) {
     if (!this.ready) return;
-    const t = this.ctx.currentTime;
-    this._osc({ t, type: 'sawtooth', f0: 520, f1: 110, dur: 0.28, gain: 0.14 });
-    this._click(t + 0.02, 1200, 0.12, 0.04);
-    this._noise({ t: t + 0.04, dur: 0.25, gain: 0.16, type: 'lowpass', f0: 1300, f1: 200, q: 0.6, attack: 0.004 });
+    const t = this.ctx.currentTime + Math.random() * 0.003;
+    const rf = 0.94 + Math.random() * 0.12;
+    const v = heavy ? 1 : 0.78;
+    this._sfxOsc({ t, type: 'sawtooth', f0: 540 * rf, f1: 105, dur: 0.3, pitchDur: 0.18, gain: 0.15 * v, attack: 0.002, drive: 1.8, tier: 0 });
+    this._sfxOsc({ t, type: 'sine', f0: 128 * rf, f1: 34, dur: 0.34, pitchDur: 0.09, gain: 0.42 * v, attack: 0.003, tier: 0 });
+    this._sfxNoise({ t, dur: 0.11, gain: 0.3 * v, type: 'bandpass', f0: 2300 * rf, f1: 640, q: 0.8, attack: 0.0015, tier: 0 });
+    this._sfxNoise({ t: t + 0.02, dur: 0.34, gain: 0.22 * v, type: 'lowpass', f0: 1300, f1: 150, q: 0.6, attack: 0.004, drive: 1.5, tier: 1 });
+    this._sfxNoise({ t: t + 0.04, dur: 0.22, gain: 0.12 * v, type: 'bandpass', f0: 1900, f1: 420, q: 1.3, attack: 0.006, pan: (Math.random() * 2 - 1) * 0.4, tier: 2 });
+    if (heavy) {
+      this._sfxOsc({ t: t + 0.01, type: 'triangle', f0: 76 * rf, f1: 24, dur: 0.5, pitchDur: 0.12, gain: 0.26, attack: 0.006, tier: 1 });
+      this._sfxTinkles({ t: t + 0.12, span: 0.4, count: 4, gain: 0.14, glass: 0.1, metal: 0.35 });
+    }
+    this._click(t + 0.006, 1250, 0.11 * v, 0.042);
   }
 
   enemySpawn(heavy = false) {
@@ -3253,18 +4179,234 @@ export class AudioEngine {
 
   laserShot() {
     if (!this.ready) return;
-    const t = this.ctx.currentTime;
-    this._osc({ t, type: 'sawtooth', f0: 1320, f1: 880, dur: 0.08, gain: 0.055, attack: 0.002 });
-    this._osc({ t, type: 'square', f0: 660, f1: 440, dur: 0.07, gain: 0.035, attack: 0.002 });
-    this._noise({ t, dur: 0.055, gain: 0.05, type: 'highpass', f0: 3600, f1: 2400, q: 0.7, attack: 0.001 });
+    const t = this.ctx.currentTime + Math.random() * 0.0015;
+    const rf = 0.96 + Math.random() * 0.08;
+    this._sfxNoise({ t, dur: 0.03 + Math.random() * 0.012, gain: 0.095, type: 'bandpass', f0: 5200 * rf, f1: 2600, q: 1.6, attack: 0.0008, tier: 0 });
+    this._sfxOsc({ t, type: 'sawtooth', f0: 1900 * rf, f1: 520, dur: 0.095, pitchDur: 0.06, gain: 0.085, attack: 0.0015, drive: 1.7, tier: 0 });
+    this._sfxOsc({ t, type: 'square', f0: 950 * rf, f1: 300, dur: 0.075, pitchDur: 0.05, gain: 0.05, attack: 0.0015, tier: 1 });
+    this._sfxOsc({ t, type: 'sine', f0: 235 * rf, f1: 110, dur: 0.08, pitchDur: 0.05, gain: 0.095, attack: 0.002, tier: 0 });
+    this._sfxNoise({ t: t + 0.004, dur: 0.05, gain: 0.055, type: 'highpass', f0: 6800, f1: 3400, q: 0.7, attack: 0.002, tier: 1 });
+    this._sfxOsc({ t: t + 0.012, type: 'triangle', f0: 2800 * rf, f1: 1500, dur: 0.05, gain: 0.035, attack: 0.002, tier: 2 });
+  }
+
+  // ---- optional weapon / district hooks (guarded; safe no-ops before init) -
+
+  /** Arc weapon overload: rising electric surge, crackling arcs, heavy zap/boom. */
+  arcOverload() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime + Math.random() * 0.003;
+    const rf = 0.94 + Math.random() * 0.12;
+    this._sfxNoteBlast();
+    // rising electric surge + buzzing harmonics
+    this._sfxNoise({ t, dur: 0.34, gain: 0.2, type: 'highpass', f0: 700, f1: 6200, q: 1.4, attack: 0.05, pan: -0.25, tier: 1, tail: true });
+    this._sfxOsc({ t, type: 'sawtooth', f0: 74 * rf, f1: 780 * rf, dur: 0.32, pitchDur: 0.28, gain: 0.14, attack: 0.03, drive: 2.0, pan: -0.2, tier: 0 });
+    this._sfxOsc({ t: t + 0.02, type: 'square', f0: 148 * rf, f1: 1560 * rf, dur: 0.28, pitchDur: 0.24, gain: 0.075, attack: 0.04, drive: 1.8, pan: 0.2, tier: 1 });
+    // crackling arcs
+    for (let i = 0; i < 7; i++) {
+      const tt = t + 0.03 + i * 0.045 + Math.random() * 0.03;
+      const f = 2800 + Math.random() * 4200;
+      this._sfxNoise({
+        t: tt,
+        dur: 0.025 + Math.random() * 0.05,
+        gain: 0.1 + Math.random() * 0.12,
+        type: i % 2 ? 'bandpass' : 'highpass',
+        f0: f,
+        f1: f * 0.35,
+        q: 1.5,
+        attack: 0.001,
+        pan: (Math.random() * 2 - 1) * 0.6,
+        tier: 1,
+      });
+    }
+    // heavy zap / boom at the peak of the surge
+    const tb = t + 0.3 + Math.random() * 0.02;
+    this._sfxNoise({ t: tb, dur: 0.04, gain: 0.55, type: 'bandpass', f0: 3600 * rf, f1: 900, q: 0.6, attack: 0.001, tier: 0 });
+    this._sfxOsc({ t: tb, type: 'sine', f0: 126 * rf, f1: 24, dur: 0.9, pitchDur: 0.09, gain: 0.86, attack: 0.0025, tier: 0 });
+    this._sfxOsc({ t: tb + 0.003, type: 'triangle', f0: 76 * rf, f1: 21, dur: 1.15, pitchDur: 0.13, gain: 0.45, attack: 0.005, tier: 0 });
+    this._sfxOsc({ t: tb, type: 'sawtooth', f0: 98 * rf, f1: 28, dur: 0.6, pitchDur: 0.12, gain: 0.2, attack: 0.004, drive: 2.2, tier: 1 });
+    this._sfxNoise({ t: tb + 0.002, dur: 1.05, gain: 0.8, type: 'lowpass', f0: 2350 * rf, f1: 38, q: 0.55, attack: 0.003, drive: 2.6, oversample: '2x', pan: 0.12, tier: 0, tail: true });
+    this._sfxNoise({ t: tb + 0.01, dur: 0.5, gain: 0.16, type: 'highpass', f0: 4200, f1: 1100, q: 0.8, attack: 0.002, pan: -0.25, tier: 1 });
+    // electrical afterglow buzz + sparks
+    this._sfxOsc({ t: tb + 0.05, type: 'sawtooth', f0: 112 * rf, f1: 88, dur: 1.0, pitchDur: 0.6, gain: 0.055, attack: 0.05, pan: 0.2, tier: 2 });
+    this._sfxNoise({ t: tb + 0.08, dur: 1.1, gain: 0.14, type: 'lowpass', f0: 520, f1: 70, q: 0.7, attack: 0.08, pan: -0.1, tier: 2, tail: true });
+    this._sfxTinkles({ t: tb + 0.12, span: 0.75, count: 7, gain: 0.16, glass: 0.15, metal: 0.5, panSpread: 0.65 });
+    for (let i = 0; i < 4; i++) {
+      const tt = tb + 0.2 + i * 0.16 + Math.random() * 0.08;
+      this._sfxNoise({ t: tt, dur: 0.04 + Math.random() * 0.03, gain: 0.1 + Math.random() * 0.08, type: 'highpass', f0: 4200 + Math.random() * 2600, f1: 1600, q: 1.2, attack: 0.001, pan: (Math.random() * 2 - 1) * 0.7, tier: 2 });
+    }
+  }
+
+  /** Railgun shot: supersonic double crack, EM rail whine and low recoil kick. */
+  railShot() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime + Math.random() * 0.0015;
+    const rf = 0.96 + Math.random() * 0.08;
+    this._sfxNoteBlast();
+    this._sfxNoise({ t, dur: 0.035, gain: 0.86, type: 'highpass', f0: 5200 * rf, f1: 1400, q: 0.55, attack: 0.0006, tier: 0 });
+    this._sfxNoise({ t: t + 0.006, dur: 0.09, gain: 0.55, type: 'bandpass', f0: 3400 * rf, f1: 700, q: 0.5, attack: 0.001, pan: 0.16, tier: 0 });
+    this._sfxOsc({ t, type: 'triangle', f0: 3200 * rf, f1: 460, dur: 0.022, pitchDur: 0.014, gain: 0.28, attack: 0.0007, tier: 0 });
+    // EM rail whine: rising saw + falling harmonic + bandpass air
+    this._sfxOsc({ t: t + 0.01, type: 'sawtooth', f0: 720 * rf, f1: 3600 * rf, dur: 0.15, pitchDur: 0.11, gain: 0.095, attack: 0.006, drive: 2.1, pan: -0.2, tier: 0 });
+    this._sfxOsc({ t: t + 0.015, type: 'square', f0: 1900 * rf, f1: 340, dur: 0.32, pitchDur: 0.22, gain: 0.05, attack: 0.006, drive: 1.6, pan: 0.2, tier: 1 });
+    this._sfxOsc({ t: t + 0.02, type: 'triangle', f0: 1440 * rf, f1: 2880 * rf, dur: 0.2, pitchDur: 0.12, gain: 0.045, attack: 0.01, tier: 2 });
+    this._sfxNoise({ t: t + 0.008, dur: 0.26, gain: 0.13, type: 'bandpass', f0: 1500, f1: 7200, q: 2.2, attack: 0.012, pan: 0.15, tier: 1 });
+    // low kick / recoil punch
+    this._sfxOsc({ t: t + 0.004, type: 'sine', f0: 156 * rf, f1: 34, dur: 0.44, pitchDur: 0.075, gain: 0.9, attack: 0.002, tier: 0 });
+    this._sfxOsc({ t: t + 0.006, type: 'triangle', f0: 88 * rf, f1: 27, dur: 0.58, pitchDur: 0.11, gain: 0.42, attack: 0.004, tier: 0 });
+    this._sfxOsc({ t: t + 0.004, type: 'sawtooth', f0: 112 * rf, f1: 34, dur: 0.32, pitchDur: 0.1, gain: 0.2, attack: 0.005, drive: 2.0, tier: 1 });
+    this._sfxNoise({ t: t + 0.006, dur: 0.9, gain: 0.85, type: 'lowpass', f0: 2100 * rf, f1: 42, q: 0.55, attack: 0.003, drive: 2.5, oversample: '2x', pan: -0.12, tier: 0, tail: true });
+    // supersonic whip echo + airy tail
+    this._sfxNoise({ t: t + 0.11 + Math.random() * 0.03, dur: 0.35, gain: 0.22, type: 'bandpass', f0: 1600, f1: 280, q: 0.8, attack: 0.01, drive: 1.6, pan: 0.4, tier: 1 });
+    this._sfxNoise({ t: t + 0.06, dur: 0.95, gain: 0.16, type: 'lowpass', f0: 420, f1: 70, q: 0.65, attack: 0.06, pan: -0.2, tier: 2, tail: true });
+    this._sfxTinkles({ t: t + 0.14, span: 0.55, count: 5, gain: 0.12, glass: 0.1, metal: 0.45, panSpread: 0.55 });
+  }
+
+  /** Gravity pulse: reversed suction/tear swell into a deep sub whoomp. */
+  gravityPulse() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime + Math.random() * 0.003;
+    const rf = 0.94 + Math.random() * 0.12;
+    this._sfxNoteBlast();
+    // reversed suction / inward tear swell
+    this._sfxNoise({ t, dur: 0.4, gain: 0.3, type: 'lowpass', f0: 70, f1: 1500, q: 0.8, reverse: true, pan: 0.25, tier: 0 });
+    this._sfxNoise({ t: t + 0.03, dur: 0.36, gain: 0.18, type: 'bandpass', f0: 160, f1: 2800, q: 1.8, reverse: true, pan: -0.25, tier: 1 });
+    this._sfxOsc({ t: t + 0.04, type: 'sawtooth', f0: 42 * rf, f1: 190 * rf, dur: 0.34, pitchDur: 0.3, gain: 0.12, attack: 0.14, drive: 1.8, reverse: true, pan: 0.15, tier: 1 });
+    this._sfxOsc({ t: t + 0.06, type: 'sine', f0: 58 * rf, f1: 180 * rf, dur: 0.32, pitchDur: 0.28, gain: 0.2, attack: 0.14, reverse: true, tier: 1 });
+    // deep sub swell / whoomp at release
+    const tc = t + 0.36;
+    this._sfxOsc({ t: tc, type: 'sine', f0: 76 * rf, f1: 15, dur: 1.7, pitchDur: 0.45, gain: 0.96, attack: 0.025, tier: 0, tail: true });
+    this._sfxOsc({ t: tc + 0.01, type: 'triangle', f0: 46 * rf, f1: 13, dur: 1.95, pitchDur: 0.5, gain: 0.5, attack: 0.04, tier: 0, tail: true });
+    this._sfxOsc({ t: tc, type: 'sawtooth', f0: 142 * rf, f1: 28, dur: 0.95, pitchDur: 0.55, gain: 0.17, attack: 0.03, drive: 2.0, tier: 1 });
+    this._sfxNoise({ t: tc, dur: 1.5, gain: 0.62, type: 'lowpass', f0: 690 * rf, f1: 26, q: 0.7, attack: 0.04, drive: 2.0, rate: 0.55 + Math.random() * 0.25, tier: 0, tail: true });
+    this._sfxNoise({ t: tc + 0.01, dur: 0.9, gain: 0.24, type: 'bandpass', f0: 480, f1: 2800, q: 1.4, attack: 0.03, pan: -0.3, tier: 1 });
+    this._sfxNoise({ t: tc + 0.04, dur: 1.35, gain: 0.2, type: 'highpass', f0: 3200, f1: 900, q: 0.8, attack: 0.04, pan: 0.3, tier: 2 });
+    this._sfxOsc({ t: tc + 0.5, type: 'sine', f0: 44 * rf, f1: 18, dur: 1.3, pitchDur: 0.7, gain: 0.22, attack: 0.2, tier: 2, tail: true });
+    this._sfxTinkles({ t: tc + 0.2, span: 0.9, count: 6, gain: 0.1, glass: 0.15, metal: 0.25, panSpread: 0.65 });
+  }
+
+  /** Thunder: sharp crack cluster followed by rolling low-frequency rumble. */
+  thunder() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime + Math.random() * 0.004;
+    const rf = 0.94 + Math.random() * 0.12;
+    this._sfxNoteBlast();
+    for (let i = 0; i < 3; i++) {
+      const tt = t + i * (0.018 + Math.random() * 0.022);
+      this._sfxNoise({
+        t: tt,
+        dur: 0.05 + Math.random() * 0.04,
+        gain: 0.6 + Math.random() * 0.25,
+        type: 'bandpass',
+        f0: 2400 * rf + Math.random() * 2600,
+        f1: 500 + Math.random() * 400,
+        q: 0.5 + Math.random() * 0.35,
+        attack: 0.001,
+        pan: (Math.random() * 2 - 1) * 0.45,
+        tier: i === 0 ? 0 : 1,
+      });
+    }
+    this._sfxNoise({ t, dur: 0.8, gain: 0.62, type: 'lowpass', f0: 1500 * rf, f1: 60, q: 0.55, attack: 0.01, drive: 1.8, tier: 0, tail: true });
+    this._sfxOsc({ t, type: 'sine', f0: 104 * rf, f1: 32, dur: 0.7, pitchDur: 0.14, gain: 0.56, attack: 0.012, tier: 0 });
+    this._sfxOsc({ t: t + 0.02, type: 'triangle', f0: 62 * rf, f1: 26, dur: 0.9, pitchDur: 0.2, gain: 0.24, attack: 0.02, tier: 1 });
+    for (let i = 0; i < 5; i++) {
+      const tt = t + 0.12 + i * (0.24 + Math.random() * 0.1);
+      const dur = 0.8 + Math.random() * 0.7;
+      const pan = i % 2 === 0 ? 0.25 + Math.random() * 0.35 : -0.25 - Math.random() * 0.35;
+      this._sfxNoise({
+        t: tt,
+        dur,
+        gain: (0.34 - i * 0.045) * (0.85 + Math.random() * 0.3),
+        type: 'lowpass',
+        f0: 620 - i * 70 + Math.random() * 180,
+        f1: 34 + Math.random() * 10,
+        q: 0.65,
+        attack: 0.12 + Math.random() * 0.08,
+        drive: 1.5,
+        rate: 0.55 + Math.random() * 0.3,
+        pan,
+        tier: i < 2 ? 1 : 2,
+        tail: i < 3,
+      });
+    }
+    for (let i = 0; i < 4; i++) {
+      const tt = t + 0.35 + i * 0.34 + Math.random() * 0.18;
+      this._sfxNoise({
+        t: tt,
+        dur: 0.14 + Math.random() * 0.2,
+        gain: 0.07 + Math.random() * 0.08,
+        type: 'bandpass',
+        f0: 700 + Math.random() * 900,
+        f1: 160,
+        q: 0.9,
+        attack: 0.02,
+        pan: (Math.random() * 2 - 1) * 0.6,
+        tier: 2,
+      });
+    }
+    this._sfxOsc({ t: t + 1.15, type: 'sine', f0: 48 * rf, f1: 18, dur: 1.5, pitchDur: 0.6, gain: 0.22, attack: 0.2, tier: 2, tail: true });
+  }
+
+  /** Geyser: pressurised steam blast with hiss, rumble and bubbling pops. */
+  geyser() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime + Math.random() * 0.004;
+    const rf = 0.94 + Math.random() * 0.12;
+    this._sfxNoise({ t, dur: 0.16, gain: 0.44, type: 'bandpass', f0: 2600 * rf, f1: 850, q: 0.7, attack: 0.004, pan: 0.15, tier: 0 });
+    this._sfxOsc({ t, type: 'sine', f0: 122 * rf, f1: 42, dur: 0.38, pitchDur: 0.08, gain: 0.44, attack: 0.004, tier: 0 });
+    this._sfxNoise({ t: t + 0.03, dur: 1.45, gain: 0.42, type: 'bandpass', f0: 1350, f1: 620, q: 0.65, attack: 0.045, drive: 1.5, rate: 0.8 + Math.random() * 0.25, pan: -0.1, tier: 0, tail: true });
+    this._sfxNoise({ t: t + 0.05, dur: 1.15, gain: 0.24, type: 'highpass', f0: 4200 * rf, f1: 1600, q: 0.85, attack: 0.06, pan: 0.2, tier: 1, tail: true });
+    this._sfxNoise({ t: t + 0.04, dur: 1.3, gain: 0.26, type: 'lowpass', f0: 340, f1: 85, q: 0.7, attack: 0.06, pan: -0.15, tier: 1, tail: true });
+    this._sfxOsc({ t: t + 0.06, type: 'triangle', f0: 64 * rf, f1: 34, dur: 0.95, pitchDur: 0.25, gain: 0.24, attack: 0.05, tier: 1 });
+    for (let i = 0; i < 8; i++) {
+      const tt = t + 0.1 + Math.random() * 1.15;
+      const f = 260 + Math.random() * 620;
+      this._sfxNoise({ t: tt, dur: 0.05 + Math.random() * 0.08, gain: 0.08 + Math.random() * 0.1, type: 'bandpass', f0: f, f1: f * 1.7, q: 2.6, attack: 0.008, pan: (Math.random() * 2 - 1) * 0.5, tier: 2 });
+    }
+    this._sfxTinkles({ t: t + 0.2, span: 0.85, count: 4, gain: 0.09, glass: 0.3, metal: 0.2, panSpread: 0.6 });
+  }
+
+  /** District pulse: reactor charge-up swell into an energy shockwave. */
+  districtPulse() {
+    if (!this.ready) return;
+    const t = this.ctx.currentTime + Math.random() * 0.003;
+    const rf = 0.95 + Math.random() * 0.1;
+    this._sfxNoteBlast();
+    // charge-up swell
+    this._sfxNoise({ t, dur: 0.34, gain: 0.24, type: 'bandpass', f0: 140, f1: 2100, q: 1.1, reverse: true, pan: -0.22, tier: 0 });
+    this._sfxOsc({ t: t + 0.02, type: 'sawtooth', f0: 82 * rf, f1: 620 * rf, dur: 0.32, pitchDur: 0.28, gain: 0.13, attack: 0.1, drive: 1.9, pan: 0.2, tier: 0 });
+    this._sfxOsc({ t: t + 0.04, type: 'triangle', f0: 164 * rf, f1: 1240 * rf, dur: 0.3, pitchDur: 0.26, gain: 0.075, attack: 0.09, pan: -0.15, tier: 1 });
+    // reactor shockwave
+    const tc = t + 0.32 + Math.random() * 0.015;
+    this._sfxNoise({ t: tc, dur: 0.045, gain: 0.6, type: 'bandpass', f0: 3800 * rf, f1: 800, q: 0.55, attack: 0.001, tier: 0 });
+    this._sfxOsc({ t: tc, type: 'sine', f0: 118 * rf, f1: 21, dur: 1.35, pitchDur: 0.11, gain: 0.92, attack: 0.003, tier: 0, tail: true });
+    this._sfxOsc({ t: tc + 0.004, type: 'triangle', f0: 68 * rf, f1: 18, dur: 1.65, pitchDur: 0.16, gain: 0.5, attack: 0.006, tier: 0, tail: true });
+    this._sfxOsc({ t: tc, type: 'sawtooth', f0: 86 * rf, f1: 22, dur: 1.15, pitchDur: 0.24, gain: 0.22, attack: 0.006, drive: 2.3, tier: 1 });
+    this._sfxNoise({ t: tc + 0.002, dur: 1.75, gain: 0.82, type: 'lowpass', f0: 2500 * rf, f1: 30, q: 0.55, attack: 0.004, drive: 2.7, oversample: '2x', rate: 0.68 + Math.random() * 0.14, tier: 0, tail: true });
+    // energy harmonic sweep + electric shimmer
+    this._sfxOsc({ t: tc + 0.02, type: 'sawtooth', f0: 130 * rf, f1: 980 * rf, dur: 0.7, pitchDur: 0.4, gain: 0.085, attack: 0.03, drive: 1.8, pan: 0.28, tier: 1 });
+    this._sfxOsc({ t: tc + 0.04, type: 'square', f0: 520 * rf, f1: 140 * rf, dur: 0.62, pitchDur: 0.42, gain: 0.05, attack: 0.03, pan: -0.28, tier: 2 });
+    this._sfxNoise({ t: tc + 0.03, dur: 0.75, gain: 0.16, type: 'highpass', f0: 3400, f1: 8600, q: 1.2, attack: 0.04, pan: 0.25, tier: 1 });
+    this._sfxNoise({ t: tc + 0.08, dur: 0.85, gain: 0.2, type: 'bandpass', f0: 320, f1: 2700, q: 0.8, attack: 0.04, drive: 1.8, pan: -0.3, tier: 1 });
+    // long rolling aftermath
+    this._sfxNoise({ t: tc + 0.35, dur: 2.15, gain: 0.3, type: 'lowpass', f0: 560, f1: 28, q: 0.68, attack: 0.14, rate: 0.55 + Math.random() * 0.2, tier: 1, tail: true });
+    this._sfxOsc({ t: tc + 0.8, type: 'sine', f0: 56 * rf, f1: 16, dur: 1.8, pitchDur: 0.5, gain: 0.3, attack: 0.1, tier: 2, tail: true });
+    this._sfxTinkles({ t: tc + 0.3, span: 1.5, count: 10, gain: 0.15, glass: 0.28, metal: 0.34, panSpread: 0.75, bias: 1.2 });
+    for (let i = 0; i < 6; i++) {
+      const tt = tc + 0.25 + i * 0.24 + Math.random() * 0.1;
+      this._sfxNoise({ t: tt, dur: 0.06 + Math.random() * 0.12, gain: 0.07 + Math.random() * 0.08, type: i % 2 ? 'highpass' : 'bandpass', f0: 900 + Math.random() * 2400, f1: 180, q: 1.2, attack: 0.002, pan: (Math.random() * 2 - 1) * 0.7, tier: 2 });
+    }
   }
 
   seekerLaunch() {
     if (!this.ready) return;
-    const t = this.ctx.currentTime;
-    this._noise({ t, dur: 0.42, gain: 0.26, type: 'bandpass', f0: 500, f1: 1800, q: 0.7, attack: 0.012 });
-    this._osc({ t, type: 'sawtooth', f0: 150, f1: 420, dur: 0.34, gain: 0.14, attack: 0.01 });
-    this._click(t + 0.02, 520, 0.12, 0.035);
+    const t = this.ctx.currentTime + Math.random() * 0.002;
+    const rf = 0.95 + Math.random() * 0.1;
+    this._sfxOsc({ t, type: 'sine', f0: 148 * rf, f1: 44, dur: 0.25, pitchDur: 0.06, gain: 0.48, attack: 0.002, tier: 0 });
+    this._sfxNoise({ t, dur: 0.4, gain: 0.27, type: 'bandpass', f0: 480, f1: 1950, q: 0.7, attack: 0.012, tier: 0 });
+    this._sfxOsc({ t, type: 'sawtooth', f0: 160 * rf, f1: 560, dur: 0.34, pitchDur: 0.24, gain: 0.13, attack: 0.012, drive: 1.6, tier: 1 });
+    this._sfxOsc({ t: t + 0.01, type: 'triangle', f0: 840 * rf, f1: 620, dur: 0.18, gain: 0.06, attack: 0.008, tier: 2 });
+    this._sfxNoise({ t: t + 0.04, dur: 0.7, gain: 0.1, type: 'lowpass', f0: 1200, f1: 140, q: 0.55, attack: 0.08, tail: true, tier: 1 });
+    this._click(t + 0.016, 560, 0.11, 0.032);
   }
 
   armBarrel() {
@@ -3335,11 +4477,13 @@ export class AudioEngine {
   critterPop(pitch = 1) {
     if (!this.ready) return;
     const p = Math.max(0.5, Math.min(2, Number.isFinite(pitch) ? pitch : 1));
-    const t = this.ctx.currentTime;
-    this._osc({ t, type: 'sine', f0: 620 * p, f1: 160 * p, dur: 0.09, gain: 0.28, attack: 0.002 });
-    this._osc({ t, type: 'triangle', f0: 980 * p, f1: 240 * p, dur: 0.055, gain: 0.12, attack: 0.001 });
-    this._click(t, 1450 * p, 0.12, 0.025);
-    this._noise({ t: t + 0.02, dur: 0.14, gain: 0.16, type: 'highpass', f0: 2600, f1: 5200, q: 1.1, attack: 0.006 });
+    const t = this.ctx.currentTime + Math.random() * 0.002;
+    this._sfxOsc({ t, type: 'sine', f0: 640 * p, f1: 150 * p, dur: 0.1, pitchDur: 0.05, gain: 0.3, attack: 0.0015, tier: 0 });
+    this._sfxOsc({ t: t + 0.002, type: 'triangle', f0: 154 * p, f1: 55 * p, dur: 0.12, pitchDur: 0.06, gain: 0.14, attack: 0.003, tier: 1 });
+    this._sfxOsc({ t, type: 'triangle', f0: 1020 * p, f1: 250 * p, dur: 0.055, gain: 0.12, attack: 0.001, tier: 0 });
+    this._sfxNoise({ t, dur: 0.035, gain: 0.16, type: 'highpass', f0: 3000, f1: 5400, q: 1.1, attack: 0.001, tier: 0 });
+    this._sfxNoise({ t: t + 0.02, dur: 0.15, gain: 0.14, type: 'bandpass', f0: 1600, f1: 420, q: 0.9, attack: 0.006, pan: (Math.random() * 2 - 1) * 0.35, tier: 1 });
+    this._click(t, 1450 * p, 0.1, 0.022);
   }
 
   spawnWarn() {
@@ -3501,10 +4645,16 @@ export class AudioEngine {
 
   artilleryFire() {
     if (!this.ready) return;
-    const t = this.ctx.currentTime;
-    this._osc({ t, type: 'sine', f0: 128, f1: 38, dur: 0.42, gain: 0.42 });
-    this._noise({ t, dur: 0.34, gain: 0.2, type: 'lowpass', f0: 900, f1: 160, q: 0.7, attack: 0.004 });
-    this._click(t + 0.02, 380, 0.14, 0.05);
+    const t = this.ctx.currentTime + Math.random() * 0.002;
+    const rf = 0.94 + Math.random() * 0.12;
+    this._sfxNoise({ t, dur: 0.06, gain: 0.46, type: 'bandpass', f0: 3200 * rf, f1: 850, q: 0.55, attack: 0.001, tier: 0 });
+    this._sfxOsc({ t, type: 'sine', f0: 132 * rf, f1: 32, dur: 0.62, pitchDur: 0.085, gain: 0.7, attack: 0.0025, tier: 0 });
+    this._sfxOsc({ t: t + 0.003, type: 'triangle', f0: 82 * rf, f1: 25, dur: 0.8, pitchDur: 0.12, gain: 0.36, attack: 0.005, tier: 0 });
+    this._sfxNoise({ t: t + 0.003, dur: 0.75, gain: 0.56, type: 'lowpass', f0: 1800 * rf, f1: 55, q: 0.55, attack: 0.004, drive: 2.2, oversample: '2x', pan: -0.1, tier: 0 });
+    this._sfxNoise({ t: t + 0.01, dur: 0.2, gain: 0.26, type: 'bandpass', f0: 900, f1: 180, q: 1.0, attack: 0.002, pan: 0.12, tier: 1 });
+    this._click(t + 0.015, 390, 0.15, 0.05);
+    this._sfxNoise({ t: t + 0.08, dur: 0.65, gain: 0.12, type: 'bandpass', f0: 1500, f1: 380, q: 0.8, attack: 0.06, pan: 0.2, tier: 2, tail: true });
+    this._sfxOsc({ t: t + 0.04, type: 'sawtooth', f0: 190 * rf, f1: 58, dur: 0.22, pitchDur: 0.14, gain: 0.08, attack: 0.008, drive: 1.5, tier: 2 });
   }
 
   bulwarkCharge(progress = 0) {
@@ -3568,11 +4718,13 @@ export class AudioEngine {
 
   rocketeerLaunch() {
     if (!this.ready) return;
-    const t = this.ctx.currentTime;
-    this._noise({ t, dur: 0.55, gain: 0.22, type: 'bandpass', f0: 320, f1: 2200, q: 0.7, attack: 0.015 });
-    this._noise({ t: t + 0.06, dur: 0.38, gain: 0.1, type: 'highpass', f0: 1800, f1: 3600, q: 0.8, attack: 0.02 });
-    this._osc({ t, type: 'sawtooth', f0: 150, f1: 420, dur: 0.28, gain: 0.12, attack: 0.008 });
-    this._osc({ t, type: 'sine', f0: 96, f1: 42, dur: 0.26, gain: 0.26 });
+    const t = this.ctx.currentTime + Math.random() * 0.002;
+    const rf = 0.94 + Math.random() * 0.12;
+    this._sfxNoise({ t, dur: 0.5, gain: 0.25, type: 'bandpass', f0: 320 * rf, f1: 2300, q: 0.7, attack: 0.015, tier: 0 });
+    this._sfxNoise({ t: t + 0.05, dur: 0.38, gain: 0.11, type: 'highpass', f0: 1800, f1: 3800, q: 0.8, attack: 0.02, tier: 1 });
+    this._sfxOsc({ t, type: 'sawtooth', f0: 145 * rf, f1: 460, dur: 0.3, pitchDur: 0.22, gain: 0.13, attack: 0.008, drive: 1.6, tier: 0 });
+    this._sfxOsc({ t, type: 'sine', f0: 98 * rf, f1: 40, dur: 0.28, pitchDur: 0.07, gain: 0.29, attack: 0.003, tier: 0 });
+    this._sfxNoise({ t, dur: 0.055, gain: 0.24, type: 'bandpass', f0: 2600 * rf, f1: 780, q: 0.7, attack: 0.001, tier: 1 });
     this._click(t, 640, 0.1, 0.035);
   }
 
@@ -3609,13 +4761,17 @@ export class AudioEngine {
   giantStomp(strength = 1) {
     if (!this._chargeGate('giantStomp', 0.38)) return;
     if (!this.ready) return;
-    const v = Math.max(0.25, Math.min(1, Number.isFinite(strength) ? strength : 1));
-    const t = this.ctx.currentTime;
-    this._osc({ t, type: 'sine', f0: 92, f1: 28, dur: 0.58, gain: 0.62 * v });
-    this._osc({ t, type: 'triangle', f0: 62, f1: 24, dur: 0.66, gain: 0.3 * v });
-    this._noise({ t, dur: 0.26, gain: 0.34 * v, type: 'lowpass', f0: 1100, f1: 110, q: 0.7, attack: 0.004 });
-    this._noise({ t, dur: 0.1, gain: 0.16 * v, type: 'bandpass', f0: 620, f1: 220, q: 1.0, attack: 0.002 });
-    this._click(t, 260, 0.12 * v, 0.05);
+    const v = Math.max(0.25, Math.min(1.15, Number.isFinite(strength) ? strength : 1));
+    const t = this.ctx.currentTime + Math.random() * 0.003;
+    const rf = 0.94 + Math.random() * 0.12;
+    this._sfxOsc({ t, type: 'sine', f0: 94 * rf, f1: 22, dur: 0.72, pitchDur: 0.09, gain: 0.72 * v, attack: 0.003, tier: 0 });
+    this._sfxOsc({ t: t + 0.003, type: 'triangle', f0: 60 * rf, f1: 18, dur: 0.88, pitchDur: 0.13, gain: 0.38 * v, attack: 0.006, tier: 0 });
+    this._sfxOsc({ t, type: 'sawtooth', f0: 110 * rf, f1: 30, dur: 0.42, pitchDur: 0.1, gain: 0.12 * v, attack: 0.006, drive: 2.0, tier: 1 });
+    this._sfxNoise({ t, dur: 0.58, gain: 0.44 * v, type: 'lowpass', f0: 1100 * rf, f1: 42, q: 0.6, attack: 0.004, drive: 2.1, oversample: '2x', tier: 0 });
+    this._sfxNoise({ t, dur: 0.16, gain: 0.2 * v, type: 'bandpass', f0: 720 * rf, f1: 190, q: 0.9, attack: 0.002, pan: 0.12, tier: 1 });
+    this._sfxNoise({ t: t + 0.02, dur: 0.7, gain: 0.16 * v, type: 'lowpass', f0: 320, f1: 55, q: 0.7, attack: 0.05, rate: 0.7, pan: -0.15, tier: 2, tail: true });
+    this._sfxTinkles({ t: t + 0.1, span: 0.35, count: 3, gain: 0.12 * v, glass: 0.15, metal: 0.3, panSpread: 0.5 });
+    this._click(t, 250, 0.13 * v, 0.055);
   }
 
   giantCharge(progress = 0) {
