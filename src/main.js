@@ -4086,7 +4086,7 @@ class Game {
   _fireGravity(def) {
     // GRV-2 target-selection shot: no ballistic projectile is launched. The
     // aim point gains a holographic formation marker, then the black hole
-    // opens there 10 m above the ground.
+    // opens there centerHeight above the ground.
     if (this.audio && typeof this.audio.weaponSwitch === 'function') this.audio.weaponSwitch();
     this.camera.updateMatrixWorld(true);
     this.camera.getWorldDirection(_vDir);
@@ -7330,6 +7330,26 @@ class Game {
       gravityOpened: this.gravity ? this.gravity.opened : 0,
       gravityImplosions: this.gravity ? this.gravity.implosions : 0,
       gravityLastImplosion: this.gravity ? this.gravity.lastImplosion : null,
+      gravityObjectPulls: this.gravity ? this.gravity.objectPulls : 0,
+      gravitySwallowed: this.gravity ? { ...this.gravity.swallowed } : { barrels: 0, cars: 0, blocks: 0, deployables: 0 },
+      gravitySwallowedBarrels: this.gravity ? this.gravity.swallowed.barrels : 0,
+      gravitySwallowedCars: this.gravity ? this.gravity.swallowed.cars : 0,
+      gravitySwallowedBlocks: this.gravity ? this.gravity.swallowed.blocks : 0,
+      gravitySwallowedDeployables: this.gravity ? this.gravity.swallowed.deployables : 0,
+      gravitySwallowedTotal: this.gravity ? this.gravity.swallowedTotal : 0,
+      gravitySwallowedScore: this.gravity ? this.gravity.swallowedScore : 0,
+      gravitySwallowEvents: this.gravity ? this.gravity.swallowEvents : 0,
+      gravityLastSwallowed: this.gravity ? this.gravity.lastSwallowed : null,
+      gravityOrbiting: this.gravity ? this.gravity.orbitingCounts : { barrels: 0, cars: 0, blocks: 0, deployables: 0 },
+      gravityOrbitingBarrels: this.gravity ? this.gravity.orbitingCounts.barrels : 0,
+      gravityOrbitingCars: this.gravity ? this.gravity.orbitingCounts.cars : 0,
+      gravityOrbitingBlocks: this.gravity ? this.gravity.orbitingCounts.blocks : 0,
+      gravityOrbitingDeployables: this.gravity ? this.gravity.orbitingCounts.deployables : 0,
+      gravityOrbitingTotal: this.gravity ? this.gravity.orbitingTotal : 0,
+      gravityWarpOverlay: (() => {
+        const el = typeof document !== 'undefined' ? document.getElementById('gravity-warp-overlay') : null;
+        return !!el && el.style.display !== 'none' && Number(el.style.opacity || 0) > 0.01;
+      })(),
       lancetBurns: this.lancet ? this.lancet.burnCount : 0,
       lancetBursts: this.lancet ? this.lancet.bursts : 0,
       lancetRefunds: this.lancet ? this.lancet.refunds : 0,

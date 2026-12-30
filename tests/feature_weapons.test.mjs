@@ -891,11 +891,11 @@ await page.evaluate(() => {
   check(
     'GRV-2: configured mag/reload/cooldown/high-altitude vortex/implosion tuning',
     select.def.magSize === 3 && Math.abs(select.def.reloadTime - 2.5) < 0.01 && Math.abs(select.def.cooldown - 1.2) < 0.01 &&
-      select.def.centerHeight === 10 && select.def.selectTime >= 0.35 && select.def.selectTime <= 0.5 &&
-      select.def.coreRadius >= 2.5 && select.def.coreRadius <= 3.5 &&
-      select.def.vortexRadius >= 15 && select.def.vortexRadius <= 18 &&
-      select.def.vortexDuration >= 4.0 && select.def.vortexDuration <= 4.8 &&
-      select.def.implodeRadius >= 11 && select.def.implodeRadius <= 13 &&
+      select.def.centerHeight >= 17 && select.def.centerHeight <= 19 && select.def.selectTime >= 0.35 && select.def.selectTime <= 0.5 &&
+      select.def.coreRadius >= 3.6 && select.def.coreRadius <= 4.5 &&
+      select.def.vortexRadius >= 20 && select.def.vortexRadius <= 24 &&
+      select.def.vortexDuration >= 5.0 && select.def.vortexDuration <= 5.8 &&
+      select.def.implodeRadius >= 13 && select.def.implodeRadius <= 14 &&
       select.def.implodeEnemyDamage >= 300 && select.def.implodeEnemyDamage <= 380 &&
       select.def.implodeBlockDamage >= 180 && select.def.implodeBlockDamage <= 220 &&
       select.def.implodePlayerDamage >= 16 && select.def.implodePlayerDamage <= 20,
@@ -1003,16 +1003,16 @@ await page.evaluate(() => {
     JSON.stringify({ ...launch.marker, hasSpawn: launch.hasSpawn, projEnd: launch.projEnd }),
   );
   check(
-    'GRV-2: black hole opens at selected x/z ~10m above ground (no projectile)',
+    'GRV-2: black hole opens at selected x/z ~18m above ground (no projectile)',
     launch.activeVortexCount === 1 && launch.markersAfter === 0 && !launch.markerVisibleAfter &&
-      launch.pos && Math.abs(launch.pos[1] - (launch.groundY + 10)) < 0.05 && launch.vortexCenterY === launch.pos[1] &&
+      launch.pos && Math.abs(launch.pos[1] - (launch.groundY + 18)) < 0.05 && launch.vortexCenterY === launch.pos[1] &&
       Math.abs(launch.pos[0] - launch.targetAfter.x) < 0.1 && Math.abs(launch.pos[2] - launch.targetAfter.z) < 0.1,
     JSON.stringify({ pos: launch.pos, ground: launch.groundY, centerY: launch.vortexCenterY, target: launch.targetAfter }),
   );
   check(
-    'GRV-2: giant spectacle (core ~3m horizon, 4 rings, 120 pooled streams, ~16.5m pull radius)',
-    launch.coreX >= 2.5 && launch.coreX <= 3.5 && launch.rings >= 3 && launch.streams >= 80 && launch.streams <= 140 &&
-      launch.radius >= 15 && launch.radius <= 18 && launch.duration >= 4.0 && launch.duration <= 4.8,
+    'GRV-2: giant spectacle (core ~4m horizon, 6 rings, <=160 pooled streams, ~22m pull radius)',
+    launch.coreX >= 3.6 && launch.coreX <= 4.5 && launch.rings >= 3 && launch.streams >= 80 && launch.streams <= 160 &&
+      launch.radius >= 20 && launch.radius <= 24 && launch.duration >= 5.0 && launch.duration <= 5.8,
     JSON.stringify({ coreX: launch.coreX, rings: launch.rings, streams: launch.streams, radius: launch.radius, dur: launch.duration }),
   );
 
@@ -1032,7 +1032,7 @@ await page.evaluate(() => {
       T.spawn(g, 'brute', -5, null, 48, 5000),
       T.spawn(g, 'brute', 0, null, 53.5, 5000),
     ].filter(Boolean);
-    const giant = T.spawn(g, 'giant', 0, null, 34, 5000);
+    const giant = T.spawn(g, 'giant', 0, null, 28, 5000);
     for (const e of [...light, giant]) {
       if (!e) continue;
       e.stunT = 300;
@@ -1137,7 +1137,7 @@ await page.evaluate(() => {
     T.disableProps(g);
     g.gravity.clear();
     g.hurtPlayer = T.origHurt;
-    T.prep(g, 0, 55, 0, 1.3, 48); // 7 m from axis → inside falloff, safe for 0.3s
+    T.prep(g, 0, 57, 0, 1.3, 48); // 9 m from axis → inside implosion falloff, safe for 0.3s
     g.player.health = 100;
     g.player.shield = 0;
     g.player.shieldTimer = 0;
@@ -1171,7 +1171,7 @@ await page.evaluate(() => {
   check(
     'GRV-2: implosion damages enemy (~340 base + falloff) at end of vortex',
     implode.activeAtStart === 1 && implode.enemyDmg > 180 && implode.enemyDmg < 560 && implode.implosions >= 1 &&
-      implode.last && implode.last.radius >= 11 && implode.last.radius <= 13,
+      implode.last && implode.last.radius >= 13 && implode.last.radius <= 14,
     `enemyDmg=${implode.enemyDmg.toFixed(1)} last=${JSON.stringify(implode.last)}`,
   );
   check(
@@ -1200,6 +1200,7 @@ await page.evaluate(() => {
     }
     let blockDmg = 0;
     let blockPos = null;
+    let blockRemoved = false;
     if (block) {
       block.hp = 100000;
       block.maxHp = 100000;
@@ -1208,6 +1209,7 @@ await page.evaluate(() => {
       g.gravity._spawnVortex(g, g.player.pos.clone().set(block.pos.x, 1.3, block.pos.z), def);
       await new Promise((r) => setTimeout(r, 750));
       blockDmg = 100000 - block.hp;
+      blockRemoved = !g.world.blocks.has(block.key);
     }
     // single active cap: spawning a second vortex replaces the first
     g.gravity.clear();
@@ -1232,9 +1234,9 @@ await page.evaluate(() => {
     bp.start();
     await new Promise((r) => setTimeout(r, 300));
     const afterReset = { vortices: bp.state().activeVortices, markers: bp.state().gravityMarkers, list: g.gravity.vortices.length, proj: g.gravity.projectiles.length, poolVisible: g.gravity.pool.filter((s) => s.group.visible).length, markerVisible: g.gravity.markerSlot.group.visible };
-    return { blockDmg, blockPos, maxCount, poolVisibleMax, deniedOk, beforeReset, afterReset };
+    return { blockDmg, blockPos, blockRemoved, maxCount, poolVisibleMax, deniedOk, beforeReset, afterReset };
   });
-  check('GRV-2: implosion damages blocks (~200 via ground-projected collapse)', misc.blockDmg > 70, `blockDmg=${misc.blockDmg.toFixed(1)} pos=${JSON.stringify(misc.blockPos)}`);
+  check('GRV-2: implosion damages blocks (~220 via ground-projected collapse or swallow)', misc.blockDmg > 70 || misc.blockRemoved, `blockDmg=${misc.blockDmg.toFixed(1)} removed=${misc.blockRemoved} pos=${JSON.stringify(misc.blockPos)}`);
   check('GRV-2: max 1 active vortex (pooled slot reused) and firing while active is denied', misc.maxCount === 1 && misc.poolVisibleMax === 1 && misc.deniedOk && misc.beforeReset === 1, `count=${misc.maxCount} visible=${misc.poolVisibleMax} denied=${misc.deniedOk} beforeReset=${misc.beforeReset}`);
   check('GRV-2: run reset cleans up vortices + markers + pool', misc.afterReset.vortices === 0 && misc.afterReset.markers === 0 && misc.afterReset.list === 0 && misc.afterReset.proj === 0 && misc.afterReset.poolVisible === 0 && !misc.afterReset.markerVisible, JSON.stringify(misc.afterReset));
 

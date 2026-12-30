@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ARENA, CHAIN_WINDOW, MAX_CHAIN, WEAPONS } from './config.js';
+import { ARENA, BLOCK_TYPES, CELL, CHAIN_WINDOW, MAX_CHAIN, WEAPONS } from './config.js';
 
 const clamp = THREE.MathUtils.clamp;
 const MAX_VORTICES = Math.max(1, WEAPONS.gravity?.maxVortices ?? 1);
@@ -12,7 +12,14 @@ const PULL_RESIST = {
   // Air pulls multiply by AIR_PULL_MULT, so pre-divide to land on ~0.65.
   vulture: 0.65 / AIR_PULL_MULT,
 };
-const STREAM_COUNT = 120;
+const STREAM_COUNT = 150;
+const MAX_ORBIT_CHUNKS = 40;
+const MAX_BLOCKS_PER_VORTEX = 32;
+const MAX_BARRELS_PER_VORTEX = 12;
+const MAX_CARS_PER_VORTEX = 6;
+const SWALLOW_POINTS = { barrel: 25, car: 75, block: 15, deployable: 40 };
+const WARP_STYLE_ID = 'gravity-warp-style';
+const WARP_OVERLAY_ID = 'gravity-warp-overlay';
 
 const _tmp = new THREE.Vector3();
 const _tmp2 = new THREE.Vector3();
@@ -20,6 +27,17 @@ const _zero = new THREE.Vector3();
 const _wp = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _sel = new THREE.Vector3();
+const _orbitQ = new THREE.Quaternion();
+const _orbitAxis = new THREE.Vector3();
+
+const BLOCK_CHUNK_COLORS = {
+  concrete: 0xb4b9bc,
+  brick: 0xb86348,
+  wood: 0xb9854d,
+  metal: 0xd9612f,
+  steel: 0x5fa6d6,
+  glass: 0x6aaed0,
+};
 
 function emitStreak(fx, x, y, z, vx, vy, vz, colorA, colorB, size = 0.16, life = 0.32) {
   if (!fx || !fx.fire || typeof fx.fire.emit !== 'function') return;
@@ -75,16 +93,48 @@ export class GravitySystem {
 
     this.lastTarget = null;
     this.pulls = 0;          // cumulative enemy/deployable pull applications
+    this.objectPulls = 0;    // cumulative world-object (barrel/car/block) pull ticks
     this.playerPulls = 0;
     this.selfKills = 0;
     this.warnings = 0;
     this.opened = 0;
     this.implosions = 0;
     this.lastImplosion = null;
+    this.swallowed = { barrels: 0, cars: 0, blocks: 0, deployables: 0 };
+    this.swallowedScore = 0;
+    this.lastSwallowed = null;
+    this.swallowEvents = 0;
 
     this.coreGeo = new THREE.SphereGeometry(1, 24, 16);
     this.ringGeo = new THREE.TorusGeometry(1, 0.04, 8, 56);
     this.arcGeo = new THREE.TorusGeometry(1, 0.07, 8, 40, Math.PI * 1.35);
+    this.knotGeo = new THREE.TorusKnotGeometry(1, 0.055, 96, 6, 2, 3);
+    this.chunkGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.chunkMats = {};
+    for (const type of Object.keys(BLOCK_CHUNK_COLORS)) {
+      const color = BLOCK_CHUNK_COLORS[type];
+      this.chunkMats[type] = new THREE.MeshStandardMaterial({
+        color,
+        roughness: type === 'glass' ? 0.35 : 0.82,
+        metalness: type === 'metal' || type === 'steel' ? 0.35 : 0.06,
+        emissive: color,
+        emissiveIntensity: 0.08,
+      });
+    }
+    this.chunkPool = [];
+    for (let i = 0; i < MAX_ORBIT_CHUNKS; i++) {
+      const mesh = new THREE.Mesh(this.chunkGeo, this.chunkMats.concrete);
+      mesh.visible = false;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.chunkBusy = false;
+      this.group.add(mesh);
+      this.chunkPool.push(mesh);
+    }
+    this._game = null;
+    this._warpOverlay = null;
+    this._warpStyle = null;
+    if (typeof document !== 'undefined' && document.body) this._createWarpOverlay();
 
     this.streamMats = [
       new THREE.SpriteMaterial({ map: glowTexture, color: 0xffd89a, blending: THREE.AdditiveBlending, transparent: true, opacity: 0.9, depthWrite: false, fog: false }),
@@ -94,6 +144,100 @@ export class GravitySystem {
 
     for (let i = 0; i < MAX_VORTICES; i++) this.pool.push(this._makeVortexSlot(i));
     this.markerSlot = this._makeMarkerSlot();
+  }
+
+  get swallowedBarrels() {
+    return this.swallowed.barrels;
+  }
+
+  get swallowedCars() {
+    return this.swallowed.cars;
+  }
+
+  get swallowedBlocks() {
+    return this.swallowed.blocks;
+  }
+
+  get swallowedDeployables() {
+    return this.swallowed.deployables;
+  }
+
+  get swallowedTotal() {
+    return this.swallowed.barrels + this.swallowed.cars + this.swallowed.blocks + this.swallowed.deployables;
+  }
+
+  get orbitingCounts() {
+    const out = { barrels: 0, cars: 0, blocks: 0, deployables: 0 };
+    for (const v of this.vortices) {
+      if (!v || !v.active || !v.orbit) continue;
+      out.barrels += v.orbit.barrels.length;
+      out.cars += v.orbit.cars.length;
+      out.blocks += v.orbit.blocks.length;
+      out.deployables += v.orbit.deployables.length;
+    }
+    return out;
+  }
+
+  get orbitingTotal() {
+    const c = this.orbitingCounts;
+    return c.barrels + c.cars + c.blocks + c.deployables;
+  }
+
+  get orbitingBarrels() {
+    return this.orbitingCounts.barrels;
+  }
+
+  get orbitingCars() {
+    return this.orbitingCounts.cars;
+  }
+
+  get orbitingBlocks() {
+    return this.orbitingCounts.blocks;
+  }
+
+  get orbitingDeployables() {
+    return this.orbitingCounts.deployables;
+  }
+
+  _createWarpOverlay() {
+    if (this._warpOverlay) return;
+    let style = document.getElementById(WARP_STYLE_ID);
+    if (!style) {
+      style = document.createElement('style');
+      style.id = WARP_STYLE_ID;
+      style.textContent = `
+#${WARP_OVERLAY_ID}{position:fixed;inset:0;pointer-events:none;z-index:3;opacity:0;display:none;overflow:hidden;transform:translateZ(0)}
+#${WARP_OVERLAY_ID} .gw-swirl{position:absolute;inset:-35%;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(159,125,255,0) 0deg,rgba(159,125,255,.20) 7deg,rgba(127,232,255,0) 16deg,rgba(255,212,138,.14) 25deg,rgba(60,20,140,0) 38deg,rgba(127,232,255,.12) 50deg,rgba(0,0,0,0) 64deg);animation:gw-spin 2.9s linear infinite;filter:blur(1.5px);mix-blend-mode:screen;transform-origin:50% 50%}
+#${WARP_OVERLAY_ID} .gw-halo{position:absolute;inset:-10%;background:radial-gradient(ellipse at 50% 50%,rgba(0,0,0,0) 22%,rgba(70,35,160,.12) 38%,rgba(127,232,255,.10) 46%,rgba(20,8,60,.26) 63%,rgba(0,0,0,.50) 100%);animation:gw-breathe 1.9s ease-in-out infinite;box-shadow:inset 0 0 170px 46px rgba(90,45,200,.32),inset 0 0 70px 10px rgba(0,0,0,.52)}
+#${WARP_OVERLAY_ID} .gw-chroma{position:absolute;inset:0;background:linear-gradient(90deg,rgba(255,60,120,.10),rgba(0,0,0,0) 12%,rgba(0,0,0,0) 88%,rgba(60,180,255,.10)),linear-gradient(0deg,rgba(150,80,255,.08),rgba(0,0,0,0) 16%,rgba(0,0,0,0) 84%,rgba(120,240,255,.08));mix-blend-mode:screen}
+@keyframes gw-spin{0%{transform:rotate(0deg) scale(1)}50%{transform:rotate(180deg) scale(1.06)}100%{transform:rotate(360deg) scale(1)}}
+@keyframes gw-breathe{0%,100%{opacity:.78}50%{opacity:1}}
+`;
+      document.head.appendChild(style);
+      this._warpStyle = style;
+    }
+    const el = document.createElement('div');
+    el.id = WARP_OVERLAY_ID;
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = '<div class="gw-swirl"></div><div class="gw-halo"></div><div class="gw-chroma"></div>';
+    document.body.appendChild(el);
+    this._warpOverlay = el;
+  }
+
+  _setWarpOverlay(intensity) {
+    if (!this._warpOverlay && typeof document !== 'undefined' && document.body) this._createWarpOverlay();
+    const el = this._warpOverlay;
+    if (!el) return;
+    const k = clamp(intensity, 0, 1);
+    if (k <= 0.01) {
+      el.style.opacity = '0';
+      el.style.display = 'none';
+      el.dataset.active = '0';
+      return;
+    }
+    el.style.display = 'block';
+    el.style.opacity = k.toFixed(3);
+    el.dataset.active = '1';
   }
 
   _makeVortexSlot(index) {
@@ -117,21 +261,54 @@ export class GravitySystem {
     const innerGlow = new THREE.Sprite(innerGlowMat);
     group.add(innerGlow);
 
-    // Accretion disk: 4 swirling rings/arcs (cyan / violet / amber / white-cyan).
+    // Accretion disk: 6 warped swirling rings/arcs (cyan / violet / amber / white-cyan).
     const ringMats = [
       additiveMat(0x7fe8ff, 0.72),
       additiveMat(0xb388ff, 0.62),
       additiveMat(0xffd48a, 0.55),
       additiveMat(0xd8fbff, 0.5),
+      additiveMat(0x9f7dff, 0.42),
+      additiveMat(0x8ff4ff, 0.36),
     ];
     const rings = [];
-    for (let i = 0; i < 4; i++) {
-      const ring = new THREE.Mesh(i < 2 ? this.ringGeo : this.arcGeo, ringMats[i]);
+    for (let i = 0; i < ringMats.length; i++) {
+      const ring = new THREE.Mesh(i < 2 || i === 4 ? this.ringGeo : this.arcGeo, ringMats[i]);
       ring.rotation.x = i === 0 ? Math.PI / 2 : 0.62 + i * 0.42;
       ring.rotation.z = i * 0.48;
       ring.rotation.y = i * 0.7;
       group.add(ring);
       rings.push(ring);
+    }
+
+    // Bright photon rings hugging the event horizon + wide gravitational-lens halo.
+    const photonMats = [additiveMat(0xffffff, 0.9), additiveMat(0xaef8ff, 0.78)];
+    const photonRings = [];
+    for (let i = 0; i < 2; i++) {
+      const ring = new THREE.Mesh(this.ringGeo, photonMats[i]);
+      ring.rotation.x = Math.PI / 2 + (i === 0 ? 0.08 : -0.14);
+      ring.rotation.z = i * 0.6;
+      group.add(ring);
+      photonRings.push(ring);
+    }
+    const lensMats = [additiveMat(0x8f7dff, 0.2), additiveMat(0x6fe4ff, 0.16)];
+    const lensRings = [];
+    for (let i = 0; i < 2; i++) {
+      const ring = new THREE.Mesh(this.ringGeo, lensMats[i]);
+      ring.rotation.x = Math.PI / 2 + (i === 0 ? 0.22 : -0.26);
+      ring.rotation.z = i * 0.9 + 0.3;
+      group.add(ring);
+      lensRings.push(ring);
+    }
+
+    // Helical funnel arms wrapping around the horizon.
+    const knotMats = [additiveMat(0xb388ff, 0.44), additiveMat(0x7fe8ff, 0.38)];
+    const knots = [];
+    for (let i = 0; i < 2; i++) {
+      const knot = new THREE.Mesh(this.knotGeo, knotMats[i]);
+      knot.rotation.x = 0.5 + i * 0.8;
+      knot.rotation.y = i * 1.1;
+      group.add(knot);
+      knots.push(knot);
     }
 
     // Pooled spiral particle streams (120 sprites) orbiting and spiralling in.
@@ -159,6 +336,12 @@ export class GravitySystem {
       innerGlowMat,
       rings,
       ringMats,
+      photonRings,
+      photonMats,
+      lensRings,
+      lensMats,
+      knots,
+      knotMats,
       streams,
       streamState,
       active: false,
@@ -171,8 +354,13 @@ export class GravitySystem {
       fxAcc: 0,
       zapAcc: 0,
       lightAcc: 0,
+      acquireAcc: 0,
       seed: 0,
       warnT: 0,
+      gulp: 0,
+      gulpLightT: 0,
+      orbit: null,
+      swallowed: { barrels: 0, cars: 0, blocks: 0, deployables: 0 },
     };
   }
 
@@ -199,8 +387,8 @@ export class GravitySystem {
     rim.position.y = 0.1;
     group.add(rim);
 
-    const locMat = additiveMat(0x9f7dff, 0.3);
-    const beamGeo = new THREE.CylinderGeometry(0.07, 0.16, 1, 8, 1, true);
+    const locMat = additiveMat(0x9f7dff, 0.34);
+    const beamGeo = new THREE.CylinderGeometry(0.09, 0.22, 1, 8, 1, true);
     beamGeo.translate(0, 0.5, 0);
     const beam = new THREE.Mesh(beamGeo, locMat);
     group.add(beam);
@@ -212,7 +400,7 @@ export class GravitySystem {
     // Vertical locator hoops climbing the formation column.
     const hoopMats = [additiveMat(0x7fe8ff, 0.6), additiveMat(0xc39bff, 0.55)];
     const hoops = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       const hoop = new THREE.Mesh(new THREE.TorusGeometry(1, 0.025, 5, 30), hoopMats[i % 2]);
       hoop.rotation.x = Math.PI / 2;
       group.add(hoop);
@@ -239,7 +427,7 @@ export class GravitySystem {
       y: 0,
       z: 0,
       groundY: 0,
-      height: 10,
+      height: 18,
       age: 0,
       delay: 0.42,
       def: null,
@@ -275,6 +463,7 @@ export class GravitySystem {
 
   resetStats() {
     this.pulls = 0;
+    this.objectPulls = 0;
     this.playerPulls = 0;
     this.selfKills = 0;
     this.warnings = 0;
@@ -282,6 +471,10 @@ export class GravitySystem {
     this.implosions = 0;
     this.lastImplosion = null;
     this.lastTarget = null;
+    this.swallowed = { barrels: 0, cars: 0, blocks: 0, deployables: 0 };
+    this.swallowedScore = 0;
+    this.lastSwallowed = null;
+    this.swallowEvents = 0;
   }
 
   /** Only one black hole may exist or be forming at a time. */
@@ -297,7 +490,7 @@ export class GravitySystem {
 
   /**
    * March the camera aim ray from minRange..maxRange to choose a ground spot.
-   * Returns { x, y (ground + 10), z, groundY, def } or null if unavailable.
+   * Returns { x, y (ground + centerHeight), z, groundY, def } or null if unavailable.
    */
   selectPoint(game, def) {
     const camera = game && game.camera;
@@ -364,13 +557,14 @@ export class GravitySystem {
     x = cx2;
     z = cz2;
     const groundY = world.groundHeightAt(x, z);
-    const y = groundY + (def.centerHeight ?? 10);
+    const y = groundY + (def.centerHeight ?? 18);
     return { x: +x.toFixed(3), y: +y.toFixed(3), z: +z.toFixed(3), groundY, def };
   }
 
   /** Select the aim point and display the holographic formation telegraph. */
   selectTarget(game, def) {
     if (!game || !def || !this.canSelect()) return null;
+    this._game = game;
     const point = this.selectPoint(game, def);
     if (!point) return null;
     this.lastTarget = { x: point.x, y: point.y, z: point.z };
@@ -445,11 +639,12 @@ export class GravitySystem {
   }
 
   _spawnVortex(game, pos, def) {
+    this._game = game;
     const world = game.world;
     const [x, z] = this._clampArena(world, pos.x, pos.z);
     const groundY = world && world.groundHeightAt ? world.groundHeightAt(x, z) : 0;
-    // The singularity always forms 10 m above the ground at the selected spot.
-    const y = groundY + (def.centerHeight ?? 10);
+    // The singularity always forms centerHeight above the ground at the selected spot.
+    const y = groundY + (def.centerHeight ?? 18);
 
     let slot = this.pool.find((s) => !s.active);
     if (!slot) {
@@ -462,33 +657,41 @@ export class GravitySystem {
     slot.active = true;
     slot.pos.set(x, y, z);
     slot.age = 0;
-    slot.duration = def.vortexDuration ?? 4.4;
-    slot.radius = def.vortexRadius ?? 16.5;
+    slot.duration = def.vortexDuration ?? 5.4;
+    slot.radius = def.vortexRadius ?? 22;
     slot.def = def;
     slot.tickAcc = 0;
     slot.fxAcc = 0;
     slot.zapAcc = 0.05;
     slot.lightAcc = 0;
+    slot.acquireAcc = 0;
     slot.seed = Math.random() * Math.PI * 2;
     slot.warnT = 0;
+    slot.gulp = 0;
+    slot.gulpLightT = 0;
+    slot.swallowed = { barrels: 0, cars: 0, blocks: 0, deployables: 0 };
+    slot.orbit = { barrels: [], cars: [], blocks: [], deployables: [], blocksTaken: 0 };
     slot.group.position.copy(slot.pos);
     slot.group.visible = true;
     // Initialise the pooled stream particles into a wide spiral disk.
-    const coreR = def.coreRadius ?? 3.0;
+    const coreR = def.coreRadius ?? 4.0;
     for (let i = 0; i < STREAM_COUNT; i++) {
       const st = slot.streamState[i];
       st.angle = Math.random() * Math.PI * 2;
-      st.radius = coreR * (1.35 + Math.random() * 2.3);
-      st.yOff = (Math.random() - 0.5) * 2.2;
+      st.radius = coreR * (1.25 + Math.random() * 2.6);
+      st.yOff = (Math.random() - 0.5) * 2.8;
       st.orbit = 1.5 + Math.random() * 1.8;
-      st.inward = 0.5 + Math.random() * 1.7;
-      st.scale = 0.26 + Math.random() * 0.4;
+      st.inward = 0.55 + Math.random() * 1.8;
+      st.scale = 0.26 + Math.random() * 0.42;
       slot.streams[i].visible = true;
       slot.streams[i].scale.setScalar(st.scale);
     }
     this.vortices.push(slot);
     this.opened++;
     this._syncVortexVisual(slot, 0);
+    // Pull actual world props (barrels, cars, destructible blocks) into the
+    // vortex straight away so the opening reads as a hungry singularity.
+    this._acquireWorldObjects(slot, game, true);
 
     if (game.fx) {
       if (game.fx.sonicRing) {
@@ -540,30 +743,63 @@ export class GravitySystem {
   _syncVortexVisual(v, dt) {
     const t = v.age;
     const def = v.def || {};
-    const coreR = def.coreRadius ?? 3.0;
+    const coreR = def.coreRadius ?? 4.0;
     const pulse = 0.5 + 0.5 * Math.sin(t * 9 + v.seed);
+    const gulp = clamp(v.gulp || 0, 0, 1.5);
     const grow = 1 - Math.pow(1 - Math.min(1, t / 0.28), 3);
     const fade = 1 - Math.pow(clamp(t / Math.max(0.01, v.duration), 0, 1), 4);
-    const scale = (0.55 + 0.45 * grow) * (0.93 + pulse * 0.09);
+    const scale = (0.55 + 0.45 * grow) * (0.93 + pulse * 0.09 + gulp * 0.07);
     v.core.scale.setScalar(coreR * scale);
     v.aura.scale.setScalar(coreR * scale * 1.22);
-    v.glow.scale.setScalar(coreR * 7.2 * scale * (0.92 + pulse * 0.16));
-    v.innerGlow.scale.setScalar(coreR * 3.6 * scale * (0.9 + pulse * 0.24));
-    v.glowMat.opacity = (0.58 + pulse * 0.26) * (0.35 + 0.65 * fade);
-    v.innerGlowMat.opacity = (0.38 + pulse * 0.3) * (0.35 + 0.65 * fade);
-    v.auraMat.opacity = (0.2 + pulse * 0.14) * fade;
+    v.glow.scale.setScalar(coreR * 6.8 * scale * (0.92 + pulse * 0.16 + gulp * 0.2));
+    v.innerGlow.scale.setScalar(coreR * 3.4 * scale * (0.9 + pulse * 0.24 + gulp * 0.18));
+    v.glowMat.opacity = clamp((0.46 + pulse * 0.22 + gulp * 0.12) * (0.35 + 0.65 * fade), 0, 1);
+    v.innerGlowMat.opacity = clamp((0.3 + pulse * 0.24) * (0.35 + 0.65 * fade), 0, 1);
+    v.auraMat.opacity = clamp((0.16 + pulse * 0.12) * fade, 0, 1);
     v.coreMat.opacity = 1;
+    v.core.rotation.y += dt * 1.4;
+    v.core.rotation.x += dt * 0.35;
 
-    // 4 accretion rings / arcs at distinct tilts, spinning at different rates.
-    const speeds = [1.7, -1.2, 2.3, -1.9];
-    const radii = [2.15, 2.85, 3.25, 3.75];
+    // 6 warped accretion rings / arcs at distinct tilts, spinning at different rates.
+    const speeds = [1.7, -1.2, 2.3, -1.9, 1.35, -2.6];
+    const radii = [2.15, 2.85, 3.25, 3.75, 4.35, 5.05];
     for (let i = 0; i < v.rings.length; i++) {
       const ring = v.rings[i];
-      const rs = coreR * radii[i] * (0.88 + 0.12 * grow) * (1 + 0.05 * Math.sin(t * (3 + i) + i));
+      const rs = coreR * radii[i] * (0.88 + 0.12 * grow) * (1 + 0.055 * Math.sin(t * (3 + i) + i));
       ring.scale.setScalar(rs);
       ring.rotation.z += dt * speeds[i];
       ring.rotation.y += dt * speeds[i] * 0.35;
-      v.ringMats[i].opacity = (0.4 + 0.32 * pulse) * fade * (i < 2 ? 1 : 0.9);
+      ring.rotation.x += dt * speeds[i] * 0.08;
+      v.ringMats[i].opacity = clamp((0.3 + 0.26 * pulse) * fade * (i < 2 ? 1 : 0.8), 0, 1);
+    }
+
+    // Bright photon rings hugging the event horizon.
+    for (let i = 0; i < v.photonRings.length; i++) {
+      const ring = v.photonRings[i];
+      const pr = coreR * (i === 0 ? 1.18 : 1.34) * (0.94 + 0.06 * grow) * (1 + 0.035 * Math.sin(t * 11 + i * 2));
+      ring.scale.setScalar(pr);
+      ring.rotation.z += dt * (i === 0 ? 2.6 : -3.4);
+      v.photonMats[i].opacity = clamp((i === 0 ? 0.82 : 0.62) * (0.72 + 0.28 * pulse) * fade, 0, 1);
+    }
+
+    // Wide gravitational-lens halo rings (lensed starlight).
+    for (let i = 0; i < v.lensRings.length; i++) {
+      const ring = v.lensRings[i];
+      const lr = coreR * (i === 0 ? 5.8 : 6.8) * (0.9 + 0.1 * grow) * (1 + 0.04 * Math.sin(t * 1.8 + i));
+      ring.scale.setScalar(lr);
+      ring.rotation.z += dt * (i === 0 ? 0.55 : -0.42);
+      ring.rotation.y += dt * 0.22;
+      v.lensMats[i].opacity = clamp((0.18 + 0.08 * pulse) * fade, 0, 1);
+    }
+
+    // Helical funnel arms spiralling into the core.
+    for (let i = 0; i < v.knots.length; i++) {
+      const knot = v.knots[i];
+      const ks = coreR * (i === 0 ? 2.35 : 1.85) * (0.82 + 0.18 * grow) * (1 + 0.06 * Math.sin(t * 3.2 + i * 1.7));
+      knot.scale.setScalar(ks);
+      knot.rotation.y += dt * (i === 0 ? 1.6 : -2.1);
+      knot.rotation.z += dt * (i === 0 ? 0.7 : -0.55);
+      v.knotMats[i].opacity = clamp((i === 0 ? 0.34 : 0.28) * (0.72 + 0.28 * pulse) * fade, 0, 1);
     }
 
     // Spiral particle streams orbit the disk and spiral inward; reset to the rim.
@@ -571,23 +807,556 @@ export class GravitySystem {
     for (let i = 0; i < STREAM_COUNT; i++) {
       const st = v.streamState[i];
       const sp = v.streams[i];
-      st.angle += (st.orbit * (2.2 / Math.max(1, st.radius / coreR)) + 0.4) * dt;
-      st.radius -= st.inward * dt * (0.7 + 0.6 * pulse);
+      st.angle += (st.orbit * (2.2 / Math.max(1, st.radius / coreR)) + 0.45) * dt;
+      st.radius -= st.inward * dt * (0.7 + 0.6 * pulse + gulp * 0.25);
       if (st.radius <= minR) {
-        st.radius = coreR * (2.6 + Math.random() * 1.2);
-        st.yOff = (Math.random() - 0.5) * 2.4;
-        st.scale = 0.24 + Math.random() * 0.38;
+        st.radius = coreR * (2.6 + Math.random() * 1.6);
+        st.yOff = (Math.random() - 0.5) * 3.0;
+        st.scale = 0.24 + Math.random() * 0.4;
         st.angle = Math.random() * Math.PI * 2;
       }
       const flat = clamp((st.radius - minR) / (coreR * 2.4), 0, 1);
-      const y = st.yOff * flat;
+      // Helical funnel: streams lift off the equatorial disk as they fall in.
+      const helix = Math.sin(st.angle * 2 + t * 2.6 + i * 0.37) * coreR * 0.34 * flat;
+      const y = st.yOff * flat + helix;
       sp.position.set(Math.cos(st.angle) * st.radius, y, Math.sin(st.angle) * st.radius);
-      const ss = st.scale * (0.45 + 0.85 * flat) * (0.8 + 0.35 * fade) * (0.75 + 0.25 * pulse);
+      const ss = st.scale * (0.45 + 0.85 * flat) * (0.8 + 0.35 * fade) * (0.75 + 0.25 * pulse + gulp * 0.15);
       sp.scale.setScalar(ss);
       sp.visible = true;
     }
     for (let i = 0; i < this.streamMats.length; i++) {
-      this.streamMats[i].opacity = (0.65 + 0.3 * pulse) * (0.3 + 0.7 * fade);
+      this.streamMats[i].opacity = (0.5 + 0.25 * pulse) * (0.3 + 0.7 * fade);
+    }
+
+    // Screen-space warp overlay: breathing bend/vignette/chromatic edges.
+    const warp = clamp(0.28 + 0.5 * grow * fade + 0.16 * pulse * fade + gulp * 0.12, 0, 0.92);
+    this._setWarpOverlay(fade > 0.02 ? warp : 0);
+  }
+
+
+  _acquireChunkMesh() {
+    for (const m of this.chunkPool) {
+      if (!m.userData.chunkBusy) {
+        m.userData.chunkBusy = true;
+        m.visible = true;
+        return m;
+      }
+    }
+    return null;
+  }
+
+  _releaseChunkMesh(mesh) {
+    if (!mesh) return;
+    mesh.visible = false;
+    mesh.userData.chunkBusy = false;
+  }
+
+  /** Grab nearby world barrels, cars and destructible blocks for the vortex. */
+  _acquireWorldObjects(v, game, initial) {
+    if (!game || !game.world || !v || !v.active || !v.orbit) return;
+    const world = game.world;
+    this._acquireBarrels(v, world, initial);
+    this._acquireCars(v, world, initial);
+    this._acquireBlocks(v, game, initial ? MAX_BLOCKS_PER_VORTEX : 4);
+  }
+
+  _acquireBarrels(v, world, initial) {
+    const list = world && world.barrels;
+    if (!Array.isArray(list) || v.orbit.barrels.length >= MAX_BARRELS_PER_VORTEX) return;
+    const cap = initial ? MAX_BARRELS_PER_VORTEX : 2;
+    const cands = [];
+    for (const b of list) {
+      if (!b || b.dead || !b.group) continue;
+      if (v.orbit.barrels.some((e) => e.b === b)) continue;
+      const dx = b.x - v.pos.x;
+      const dz = b.z - v.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > v.radius) continue;
+      cands.push([d, b]);
+    }
+    if (!cands.length) return;
+    cands.sort((a, b) => a[0] - b[0]);
+    const coreR = v.def?.coreRadius ?? 4.0;
+    const n = Math.min(cap, MAX_BARRELS_PER_VORTEX - v.orbit.barrels.length, cands.length);
+    for (let i = 0; i < n; i++) {
+      const [d, b] = cands[i];
+      const orig = {
+        x: b.x,
+        y: b.y,
+        z: b.z,
+        rotX: b.group.rotation.x,
+        rotY: b.group.rotation.y,
+        rotZ: b.group.rotation.z,
+        scale: b.group.scale.clone(),
+        visible: b.group.visible,
+        armed: b.armed,
+        fuse: b.fuse,
+        fuseTotal: b.fuseTotal,
+      };
+      // Mark dead while it is held in the vortex so world physics, fuses and
+      // barrelHit ignore the original collider; clear() revives it if needed.
+      b.dead = true;
+      b.armed = false;
+      const r0 = Math.max(d, coreR * 0.9);
+      v.orbit.barrels.push({
+        b,
+        orig,
+        angle: Math.atan2(b.z - v.pos.z, b.x - v.pos.x),
+        radius: r0,
+        r0,
+        y0: b.y + 0.66 - v.pos.y,
+        spin: (Math.random() < 0.5 ? -1 : 1) * (2.4 + Math.random() * 2.6),
+        tumble: (Math.random() - 0.5) * 3.4,
+        roll: Math.random() * Math.PI * 2,
+        baseScale: orig.scale.x || 1.14,
+      });
+      this.objectPulls++;
+    }
+  }
+
+  _acquireCars(v, world, initial) {
+    const cars = world && world.cars && world.cars.list;
+    if (!Array.isArray(cars) || v.orbit.cars.length >= MAX_CARS_PER_VORTEX) return;
+    const cap = initial ? MAX_CARS_PER_VORTEX : 1;
+    const cands = [];
+    for (const car of cars) {
+      if (!car || !car.alive || !car.group || !car.pos || !car.quat) continue;
+      if (car.armed) continue;
+      if (v.orbit.cars.some((e) => e.car === car)) continue;
+      const dx = car.pos.x - v.pos.x;
+      const dz = car.pos.z - v.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > v.radius) continue;
+      cands.push([d, car]);
+    }
+    if (!cands.length) return;
+    cands.sort((a, b) => a[0] - b[0]);
+    const coreR = v.def?.coreRadius ?? 4.0;
+    const n = Math.min(cap, MAX_CARS_PER_VORTEX - v.orbit.cars.length, cands.length);
+    for (let i = 0; i < n; i++) {
+      const [d, car] = cands[i];
+      const orig = {
+        pos: car.pos.clone(),
+        quat: car.quat.clone(),
+        scale: car.group.scale.clone(),
+        visible: car.group.visible,
+        dynamic: car.dynamic,
+        settled: car.settled,
+        armed: car.armed,
+      };
+      // Pause car physics while the vortex owns the transform; carHit ignores
+      // the car once alive=false at swallow time.
+      car.dynamic = false;
+      car.settled = true;
+      car.armed = false;
+      const r0 = Math.max(d, coreR * 1.35);
+      v.orbit.cars.push({
+        car,
+        orig,
+        angle: Math.atan2(car.pos.z - v.pos.z, car.pos.x - v.pos.x),
+        radius: r0,
+        r0,
+        y0: car.pos.y - v.pos.y,
+        spin: (Math.random() < 0.5 ? -1 : 1) * (1.5 + Math.random() * 1.4),
+        tumble: (Math.random() < 0.5 ? -1 : 1) * (1.1 + Math.random() * 1.3),
+        roll: Math.random() * Math.PI * 2,
+        baseScale: 1,
+      });
+      this.objectPulls++;
+    }
+  }
+
+  _acquireBlocks(v, game, limit) {
+    const world = game && game.world;
+    if (!world || !world.blocks || typeof world.blocks.values !== 'function') return;
+    const taken = v.orbit.blocksTaken || 0;
+    if (taken >= MAX_BLOCKS_PER_VORTEX) return;
+    const groundY = world.groundHeightAt ? world.groundHeightAt(v.pos.x, v.pos.z) : 0;
+    const minY = groundY - 1.5;
+    const maxY = v.pos.y + 8;
+    const coreR = v.def?.coreRadius ?? 4.0;
+    const cands = [];
+    for (const b of world.blocks.values()) {
+      if (!b || !b.pos) continue;
+      if (b.pos.y < minY || b.pos.y > maxY) continue;
+      const dx = b.pos.x - v.pos.x;
+      const dz = b.pos.z - v.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > v.radius) continue;
+      cands.push([d, b]);
+    }
+    if (!cands.length) return;
+    cands.sort((a, b) => a[0] - b[0]);
+    const maxTake = Math.min(limit, MAX_BLOCKS_PER_VORTEX - taken, cands.length);
+    let removed = 0;
+    for (let i = 0; i < cands.length && removed < maxTake; i++) {
+      const [d, b] = cands[i];
+      if (world.blocks.get(b.key) !== b) continue; // never double-remove
+      const mesh = this._acquireChunkMesh();
+      if (!mesh) break;
+      world.blocks.delete(b.key);
+      if (typeof world._onBlockRemoved === 'function') world._onBlockRemoved(b.key, b);
+      if (typeof world._removeBlockVisual === 'function') world._removeBlockVisual(b);
+      mesh.material = this.chunkMats[b.type] || this.chunkMats.concrete;
+      mesh.visible = true;
+      mesh.position.copy(b.pos);
+      const baseScale = CELL * 0.86 * (0.78 + Math.random() * 0.24);
+      mesh.scale.setScalar(baseScale);
+      const r0 = Math.max(d, coreR * 1.25);
+      v.orbit.blocks.push({
+        mesh,
+        key: b.key,
+        type: b.type,
+        score: Number.isFinite(b.score) ? b.score : SWALLOW_POINTS.block,
+        angle: Math.atan2(b.pos.z - v.pos.z, b.pos.x - v.pos.x),
+        radius: r0,
+        r0,
+        y0: b.pos.y - v.pos.y,
+        baseScale,
+        spinA: (Math.random() - 0.5) * 4.2,
+        spinB: (Math.random() - 0.5) * 4.6,
+        spinC: (Math.random() - 0.5) * 4.2,
+        roll: Math.random() * Math.PI * 2,
+      });
+      removed++;
+    }
+    if (removed > 0) {
+      let fallen = 0;
+      if (typeof world._enforceIntegrity === 'function') {
+        const fell = world._enforceIntegrity(_wp.set(v.pos.x, groundY + 1.0, v.pos.z));
+        fallen = Array.isArray(fell) ? fell.length : 0;
+      }
+      if (Number.isFinite(world.destroyedTotal)) world.destroyedTotal += removed + fallen;
+      v.orbit.blocksTaken = taken + removed;
+      this.objectPulls += removed;
+    }
+  }
+
+  _awardSwallow(game, points) {
+    const pts = Math.max(0, Math.round(Number.isFinite(points) ? points : 0));
+    if (pts <= 0) return;
+    if (game && typeof game.score === 'number' && Number.isFinite(game.score)) game.score += pts;
+    this.swallowedScore += pts;
+  }
+
+  _recordSwallow(v, kind, pos) {
+    v.swallowed[kind]++;
+    this.swallowed[kind]++;
+    this.swallowEvents++;
+    this.lastSwallowed = {
+      kind,
+      x: +(pos ? pos.x : v.pos.x).toFixed(2),
+      y: +(pos ? pos.y : v.pos.y).toFixed(2),
+      z: +(pos ? pos.z : v.pos.z).toFixed(2),
+      at: +v.age.toFixed(2),
+    };
+  }
+
+  _gulpFx(game, v, px, py, pz, colorCss, power = 1) {
+    v.gulp = Math.min(1.5, (v.gulp || 0) + 0.4 * power);
+    const fx = game && game.fx;
+    if (!fx) return;
+    if (fx.impactSparks) fx.impactSparks(_tmp.set(px, py, pz), colorCss, 0.8 * power);
+    if (fx.smoke && typeof fx.smoke.emit === 'function') {
+      for (let i = 0; i < 2; i++) {
+        const a = Math.random() * Math.PI * 2;
+        fx.smoke.emit({
+          pos: _tmp2.set(px + Math.cos(a) * 0.4, py, pz + Math.sin(a) * 0.4),
+          vel: _tmp.set(-Math.cos(a) * 2.2, 0.8 + Math.random() * 1.2, -Math.sin(a) * 2.2),
+          life: 0.35 + Math.random() * 0.25,
+          size0: 0.4 * power,
+          size1: 1.6 * power,
+          color0: colorCss,
+          color1: '#5d4a8a',
+          alpha0: 0.32,
+          alpha1: 0,
+          gravity: -0.5,
+          drag: 1.8,
+          sizePow: 0.7,
+        });
+      }
+    }
+    // Inward streaks stretch toward the core to sell the swallow.
+    for (let i = 0; i < 6; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const rr = 1.0 + Math.random() * 2.2;
+      const sx = px + Math.cos(a) * rr;
+      const sy = py + (Math.random() - 0.5) * 1.6;
+      const sz = pz + Math.sin(a) * rr;
+      const dx = v.pos.x - sx;
+      const dy = v.pos.y - sy;
+      const dz = v.pos.z - sz;
+      emitStreak(fx, sx, sy, sz, dx * 2.4, dy * 2.4, dz * 2.4, colorCss, '#5fe6ff', 0.3 * power, 0.34);
+    }
+    v.gulpLightT = Math.max(0, v.gulpLightT || 0);
+    if (fx.enemyLightPulse && v.gulpLightT <= 0) {
+      v.gulpLightT = 0.14;
+      fx.enemyLightPulse(_tmp.set(v.pos.x, v.pos.y, v.pos.z), '#b08cff', 1.4 + power * 0.6, 0.15);
+    }
+  }
+
+  _swallowBarrel(v, e, game) {
+    const b = e.b;
+    const world = game && game.world;
+    if (b) {
+      if (world && Array.isArray(world.barrels)) {
+        const idx = world.barrels.indexOf(b);
+        if (idx >= 0) world.barrels.splice(idx, 1);
+      }
+      if (world && typeof world.killBarrel === 'function') world.killBarrel(b);
+      // killBarrel() early-returns for already-dead barrels (captured barrels
+      // are marked dead while orbiting), so force the hidden state here too.
+      b.dead = true;
+      b.armed = false;
+      if (b.group) b.group.visible = false;
+    }
+    this._recordSwallow(v, 'barrels', b ? b.group?.position : null);
+    this._awardSwallow(game, SWALLOW_POINTS.barrel);
+    this._gulpFx(game, v, b ? b.group.position.x : v.pos.x, b ? b.group.position.y : v.pos.y, b ? b.group.position.z : v.pos.z, '#ffb066', 0.95);
+  }
+
+  _swallowCar(v, e, game) {
+    const car = e.car;
+    const world = game && game.world;
+    if (car) {
+      if (world && world.cars && typeof world.cars.kill === 'function') world.cars.kill(car);
+      car.alive = false;
+      car.armed = false;
+      car.dynamic = false;
+      if (car.group) {
+        car.group.visible = false;
+        car.group.scale.set(1, 1, 1);
+      }
+    }
+    this._recordSwallow(v, 'cars', car ? car.pos : null);
+    this._awardSwallow(game, SWALLOW_POINTS.car);
+    if (car) this._gulpFx(game, v, car.pos.x, car.pos.y, car.pos.z, '#ffd28a', 1.35);
+    else this._gulpFx(game, v, v.pos.x, v.pos.y, v.pos.z, '#ffd28a', 1.35);
+  }
+
+  _swallowBlock(v, e, game) {
+    const mesh = e.mesh;
+    const px = mesh ? mesh.position.x : v.pos.x;
+    const py = mesh ? mesh.position.y : v.pos.y;
+    const pz = mesh ? mesh.position.z : v.pos.z;
+    this._releaseChunkMesh(mesh);
+    this._recordSwallow(v, 'blocks', _tmp.set(px, py, pz));
+    this._awardSwallow(game, Math.max(SWALLOW_POINTS.block, e.score || 0));
+    this._gulpFx(game, v, px, py, pz, '#c9b8ff', 0.72);
+  }
+
+  _swallowDeployable(v, e, game) {
+    const ent = e.ent;
+    if (!ent || !ent.alive) return;
+    const pos = ent.pos ? ent.pos.clone() : null;
+    if (typeof ent.takeDamage === 'function') {
+      ent.takeDamage(Math.max(1, ent.hp || 0) + 1000, { source: 'gravity', cause: 'gravity', pos });
+    }
+    if (ent.alive) {
+      ent.alive = false;
+      if (ent.root) ent.root.visible = false;
+    }
+    this._recordSwallow(v, 'deployables', pos);
+    this._awardSwallow(game, SWALLOW_POINTS.deployable);
+    if (pos) this._gulpFx(game, v, pos.x, pos.y, pos.z, '#8ff4ff', 1.1);
+    else this._gulpFx(game, v, v.pos.x, v.pos.y, v.pos.z, '#8ff4ff', 1.1);
+  }
+
+  _swallowRemainingOrbits(v, game) {
+    if (!v || !v.orbit) return;
+    const o = v.orbit;
+    while (o.barrels.length) this._swallowBarrel(v, o.barrels.pop(), game);
+    while (o.cars.length) this._swallowCar(v, o.cars.pop(), game);
+    while (o.blocks.length) this._swallowBlock(v, o.blocks.pop(), game);
+    while (o.deployables.length) this._swallowDeployable(v, o.deployables.pop(), game);
+  }
+
+  /** Return surviving deployables to solid ground (never leave them floating). */
+  _groundDeployable(ent, world, orig) {
+    if (!ent || !ent.alive || !ent.pos) return;
+    const x = ent.pos.x;
+    const z = ent.pos.z;
+    let gy = world && typeof world.groundHeightAt === 'function' ? world.groundHeightAt(x, z) : NaN;
+    if (!Number.isFinite(gy) || gy < -0.45) {
+      gy = orig && Number.isFinite(orig.groundY) ? orig.groundY : (orig && Number.isFinite(orig.pos.y) ? orig.pos.y - 1.0 : 0);
+    }
+    const isDrone = ent.kind === 'drone';
+    const off = isDrone ? 1.2 : ent.kind === 'turret' ? 0.95 : 1.0;
+    const y = gy + (isDrone ? 1.2 : off);
+    ent.pos.set(x, y, z);
+    if (ent.kind === 'turret' || ent.kind === 'decoy') ent.baseY = gy;
+    else if (ent.kind === 'drone') ent.baseY = gy;
+    if (ent.root) {
+      ent.root.position.set(x, isDrone ? y : gy, z);
+      if (orig && Number.isFinite(orig.rotY)) ent.root.rotation.y = orig.rotY;
+      ent.root.scale.set(1, 1, 1);
+      ent.root.visible = true;
+    }
+    if (isDrone && ent.vel && typeof ent.vel.set === 'function') ent.vel.set(0, 0, 0);
+  }
+
+  /** Restore un-swallowed props on clear/interrupt (blocks are already gone). */
+  _restoreOrbits(v, game) {
+    if (!v || !v.orbit) return;
+    const world = game && game.world;
+    const o = v.orbit;
+    for (const e of o.barrels) {
+      const b = e.b;
+      if (!b || !b.group) continue;
+      const loaded = !world || !world.chunks || !world.chunks.has || world.chunks.has(b.chunk);
+      if (!loaded) {
+        b.dead = true;
+        b.group.visible = false;
+        continue;
+      }
+      b.x = e.orig.x;
+      b.y = e.orig.y;
+      b.z = e.orig.z;
+      b.dead = false;
+      b.armed = e.orig.armed;
+      b.fuse = e.orig.fuse;
+      b.fuseTotal = e.orig.fuseTotal;
+      b.group.position.set(e.orig.x, e.orig.y, e.orig.z);
+      b.group.rotation.set(e.orig.rotX, e.orig.rotY, e.orig.rotZ);
+      b.group.scale.copy(e.orig.scale);
+      b.group.visible = e.orig.visible;
+      if (world && world.dynamicGroup && b.group.parent !== world.dynamicGroup) world.dynamicGroup.add(b.group);
+    }
+    for (const e of o.cars) {
+      const car = e.car;
+      if (!car || !car.alive) continue;
+      const stillLoaded = !world || !world.cars || !Array.isArray(world.cars.list) || world.cars.list.includes(car);
+      if (!stillLoaded) {
+        // Chunk unloaded / run reset removed the car from the simulation.
+        car.alive = false;
+        car.dynamic = false;
+        if (car.group) car.group.visible = false;
+        continue;
+      }
+      car.pos.copy(e.orig.pos);
+      car.quat.copy(e.orig.quat);
+      car.dynamic = e.orig.dynamic;
+      car.settled = e.orig.settled;
+      car.armed = e.orig.armed;
+      if (car.group) {
+        car.group.position.copy(e.orig.pos);
+        car.group.quaternion.copy(e.orig.quat);
+        car.group.scale.copy(e.orig.scale);
+        car.group.visible = e.orig.visible;
+      }
+    }
+    for (const e of o.deployables) {
+      const ent = e.ent;
+      if (!ent || !ent.alive) continue;
+      if (e.orig && world) {
+        // First try to give back the original footing if it is still valid.
+        e.orig.groundY = world.groundHeightAt(e.orig.pos.x, e.orig.pos.z);
+      }
+      this._groundDeployable(ent, world, e.orig);
+    }
+    while (o.blocks.length) {
+      const e = o.blocks.pop();
+      this._releaseChunkMesh(e.mesh);
+    }
+    o.barrels.length = 0;
+    o.cars.length = 0;
+    o.deployables.length = 0;
+  }
+
+  _updateOrbits(v, dt, game) {
+    if (!v || !v.orbit) return;
+    const def = v.def || {};
+    const coreR = def.coreRadius ?? 4.0;
+    const radius = v.radius || def.vortexRadius || 22;
+    const pull = (def.vortexPullSpeed ?? 18) * 0.72;
+    const swirl = def.vortexSwirl ?? 2.4;
+    const swallowR = coreR * 0.55;
+    const t = v.age;
+    const o = v.orbit;
+
+    for (let i = o.barrels.length - 1; i >= 0; i--) {
+      const e = o.barrels[i];
+      const falloff = 0.35 + 0.65 * Math.max(0, 1 - e.radius / radius);
+      e.radius = Math.max(0, e.radius - pull * falloff * dt);
+      e.angle += swirl * (0.55 + 0.95 * (1 - clamp(e.radius / radius, 0, 1))) * dt;
+      if (e.radius <= swallowR) {
+        o.barrels.splice(i, 1);
+        this._swallowBarrel(v, e, game);
+        continue;
+      }
+      const k = clamp(e.radius / Math.max(0.001, e.r0), 0, 1);
+      const yOff = e.y0 * Math.pow(k, 0.62) + Math.sin(e.angle * 2.3 + t * 3.1 + e.roll) * 0.55 * k;
+      const px = v.pos.x + Math.cos(e.angle) * e.radius;
+      const pz = v.pos.z + Math.sin(e.angle) * e.radius;
+      const py = v.pos.y + yOff;
+      const stretch = (1 - k) * 0.45;
+      const sc = e.baseScale * (1 + stretch * 0.3);
+      const g = e.b.group;
+      g.position.set(px, py - 0.66 * sc, pz);
+      g.rotation.y += e.spin * dt;
+      g.rotation.x += e.tumble * dt;
+      g.rotation.z += e.spin * 0.35 * dt;
+      g.scale.set(sc * (1 + stretch * 0.28), sc * (1 - stretch * 0.28), sc * (1 + stretch * 0.28));
+      if ((i & 3) === 0) this.objectPulls++;
+    }
+
+    for (let i = o.cars.length - 1; i >= 0; i--) {
+      const e = o.cars[i];
+      const car = e.car;
+      if (!car || !car.alive) {
+        o.cars.splice(i, 1);
+        continue;
+      }
+      const falloff = 0.35 + 0.65 * Math.max(0, 1 - e.radius / radius);
+      e.radius = Math.max(0, e.radius - pull * 0.9 * falloff * dt);
+      e.angle += swirl * (0.45 + 0.8 * (1 - clamp(e.radius / radius, 0, 1))) * dt;
+      if (e.radius <= swallowR) {
+        o.cars.splice(i, 1);
+        this._swallowCar(v, e, game);
+        continue;
+      }
+      const k = clamp(e.radius / Math.max(0.001, e.r0), 0, 1);
+      const yOff = e.y0 * Math.pow(k, 0.58) + Math.sin(e.angle * 1.7 + t * 2.4 + e.roll) * 0.9 * k;
+      const px = v.pos.x + Math.cos(e.angle) * e.radius;
+      const pz = v.pos.z + Math.sin(e.angle) * e.radius;
+      const py = v.pos.y + yOff;
+      const stretch = (1 - k) * 0.5;
+      const sc = e.baseScale * (1 + stretch * 0.22);
+      _orbitQ.setFromAxisAngle(_orbitAxis.set(0, 1, 0), e.spin * dt);
+      car.quat.premultiply(_orbitQ);
+      _orbitQ.setFromAxisAngle(_orbitAxis.set(1, 0, 0.4).normalize(), e.tumble * dt);
+      car.quat.premultiply(_orbitQ);
+      car.pos.set(px, py, pz);
+      car.group.position.set(px, py, pz);
+      car.group.quaternion.copy(car.quat);
+      car.group.scale.set(sc * (1 + stretch * 0.24), sc * (1 - stretch * 0.3), sc * (1 + stretch * 0.24));
+      if ((i & 1) === 0) this.objectPulls++;
+    }
+
+    for (let i = o.blocks.length - 1; i >= 0; i--) {
+      const e = o.blocks[i];
+      const falloff = 0.35 + 0.65 * Math.max(0, 1 - e.radius / radius);
+      e.radius = Math.max(0, e.radius - pull * falloff * dt);
+      e.angle += swirl * (0.6 + 1.0 * (1 - clamp(e.radius / radius, 0, 1))) * dt;
+      if (e.radius <= swallowR) {
+        o.blocks.splice(i, 1);
+        this._swallowBlock(v, e, game);
+        continue;
+      }
+      const k = clamp(e.radius / Math.max(0.001, e.r0), 0, 1);
+      const yOff = e.y0 * Math.pow(k, 0.58) + Math.sin(e.angle * 2.1 + t * 3.6 + e.roll) * 0.8 * k;
+      const px = v.pos.x + Math.cos(e.angle) * e.radius;
+      const pz = v.pos.z + Math.sin(e.angle) * e.radius;
+      const py = v.pos.y + yOff;
+      const stretch = (1 - k) * 0.62;
+      const s = e.baseScale * (1 + stretch * 0.24);
+      const m = e.mesh;
+      m.position.set(px, py, pz);
+      m.rotation.x += e.spinA * dt;
+      m.rotation.y += e.spinB * dt;
+      m.rotation.z += e.spinC * dt;
+      m.scale.set(s * (1 + stretch * 0.42), s * (1 - stretch * 0.3), s * (1 + stretch * 0.24));
+      if ((i & 3) === 0) this.objectPulls++;
     }
   }
 
@@ -599,13 +1368,13 @@ export class GravitySystem {
     const dx = v.pos.x - e.pos.x;
     const dz = v.pos.z - e.pos.z;
     const horiz = Math.hypot(dx, dz);
-    const radius = v.radius || v.def?.vortexRadius || 16.5;
+    const radius = v.radius || v.def?.vortexRadius || 22;
     if (horiz > radius) return false;
     const resist = PULL_RESIST[e.typeId] ?? 1;
     const falloff = 0.35 + 0.65 * Math.max(0, 1 - horiz / radius);
     const airMult = e.ground ? 1 : AIR_PULL_MULT;
-    const speed = (v.def?.vortexPullSpeed ?? 14) * resist * falloff * airMult * step;
-    const swirl = (v.def?.vortexSwirl ?? 1.9) * resist * falloff * step;
+    const speed = (v.def?.vortexPullSpeed ?? 18) * resist * falloff * airMult * step;
+    const swirl = (v.def?.vortexSwirl ?? 2.4) * resist * falloff * step;
 
     // Rotate the offset around the well axis (tangential swirl), then pull in.
     let nx = e.pos.x;
@@ -651,7 +1420,7 @@ export class GravitySystem {
         const baseY = gy2 + (e.spec?.centerH || 0);
         const curY = Math.max(e.pos.y, baseY);
         // Lift ground enemies off the ground toward the singularity's height.
-        const liftK = 1 - Math.exp(-(v.def?.vortexLiftRate ?? 3.0) * falloff * resist * step);
+        const liftK = 1 - Math.exp(-(v.def?.vortexLiftRate ?? 4.0) * falloff * resist * step);
         let ny = curY + (v.pos.y - curY) * liftK;
         ny = clamp(ny, baseY, v.pos.y + 2.0);
         if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) return false;
@@ -660,7 +1429,7 @@ export class GravitySystem {
         const gy = world.groundHeightAt(nx, nz);
         const hitR = Math.min(0.9, (e.radius || 0.6) * 0.4);
         const curY = Math.max(e.pos.y, gy + 0.6);
-        const liftK = 1 - Math.exp(-(v.def?.vortexLiftRate ?? 3.0) * falloff * resist * step);
+        const liftK = 1 - Math.exp(-(v.def?.vortexLiftRate ?? 4.0) * falloff * resist * step);
         let ny = curY + (v.pos.y - curY) * liftK;
         ny = clamp(ny, gy + 0.4, v.pos.y + 2.0);
         if (!directlyBelow && world.sphereHit(_tmp.set(nx, ny, nz), hitR)) return false;
@@ -670,7 +1439,7 @@ export class GravitySystem {
     } else {
       e.pos.x = nx;
       e.pos.z = nz;
-      const liftK = 1 - Math.exp(-(v.def?.vortexLiftRate ?? 3.0) * falloff * resist * step);
+      const liftK = 1 - Math.exp(-(v.def?.vortexLiftRate ?? 4.0) * falloff * resist * step);
       e.pos.y += (v.pos.y - e.pos.y) * liftK;
     }
     if (e.root) {
@@ -690,36 +1459,70 @@ export class GravitySystem {
     if (!dep || !Array.isArray(dep.list) || !dep.list.length) return;
     const wallMinZ = (world ? world.wallMinZ : -624) + 3;
     const wallMaxZ = (world ? world.wallMaxZ : 69) - 3;
-    for (let i = 0; i < dep.list.length; i++) {
+    const coreR = v.def?.coreRadius ?? 4.0;
+    const swallowR = coreR * 0.55;
+    for (let i = dep.list.length - 1; i >= 0; i--) {
       const ent = dep.list[i];
       if (!ent || !ent.alive || !ent.pos) continue;
       if (!Number.isFinite(ent.pos.x) || !Number.isFinite(ent.pos.y) || !Number.isFinite(ent.pos.z)) continue;
       const dx = v.pos.x - ent.pos.x;
       const dz = v.pos.z - ent.pos.z;
-      const horiz = Math.hypot(dx, dz);
-      if (horiz > v.radius || horiz < 1e-3) continue;
+      let horiz = Math.hypot(dx, dz);
+      if (horiz > v.radius) continue;
+      if (!v.orbit) v.orbit = { barrels: [], cars: [], blocks: [], deployables: [], blocksTaken: 0 };
+      let entry = v.orbit.deployables.find((e) => e.ent === ent);
+      if (!entry) {
+        entry = {
+          ent,
+          orig: {
+            pos: ent.pos.clone(),
+            baseY: ent.baseY,
+            rootPos: ent.root ? ent.root.position.clone() : null,
+            rotY: ent.root ? ent.root.rotation.y : 0,
+            scale: ent.root ? ent.root.scale.clone() : null,
+            groundY: world && typeof world.groundHeightAt === 'function' ? world.groundHeightAt(ent.pos.x, ent.pos.z) : 0,
+          },
+        };
+        v.orbit.deployables.push(entry);
+      }
+      // Reaching the event horizon swallows the deployable outright.
+      if (horiz <= swallowR) {
+        const idx = v.orbit.deployables.indexOf(entry);
+        if (idx >= 0) v.orbit.deployables.splice(idx, 1);
+        this._swallowDeployable(v, entry, game);
+        continue;
+      }
       const falloff = 0.35 + 0.65 * Math.max(0, 1 - horiz / v.radius);
-      const speed = (v.def?.vortexPullSpeed ?? 14) * 0.55 * falloff * dt;
-      const swirl = (v.def?.vortexSwirl ?? 1.9) * 0.7 * falloff * dt;
+      const speed = (v.def?.vortexPullSpeed ?? 18) * 0.55 * falloff * dt;
+      const swirl = (v.def?.vortexSwirl ?? 2.4) * 0.7 * falloff * dt;
       const ox = -dx;
       const oz = -dz;
       const cs = Math.cos(swirl);
       const sn = Math.sin(swirl);
-      let rx = (ox * cs - oz * sn) * ((horiz - Math.min(horiz, speed)) / horiz);
-      let rz = (ox * sn + oz * cs) * ((horiz - Math.min(horiz, speed)) / horiz);
+      let rx = (ox * cs - oz * sn) * ((horiz - Math.min(horiz, speed)) / Math.max(1e-4, horiz));
+      let rz = (ox * sn + oz * cs) * ((horiz - Math.min(horiz, speed)) / Math.max(1e-4, horiz));
       let nx = clamp(v.pos.x + rx, -63, 63);
       let nz = clamp(v.pos.z + rz, wallMinZ, wallMaxZ);
-      const liftK = 1 - Math.exp(-(v.def?.vortexLiftRate ?? 3.0) * falloff * 0.7 * dt);
+      const liftK = 1 - Math.exp(-(v.def?.vortexLiftRate ?? 4.0) * falloff * 0.7 * dt);
       let ny = ent.pos.y + (v.pos.y - ent.pos.y) * liftK;
       ny = Math.min(ny, v.pos.y + 1.5);
       if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) continue;
       ent.pos.set(nx, ny, nz);
-      if (ent.kind === 'turret') ent.baseY = Math.max(0, ny - 0.95);
-      if (ent.root) {
-        if (ent.kind === 'turret') ent.root.position.set(nx, Math.max(0, ny - 0.95), nz);
-        else if (ent.kind === 'decoy') ent.root.position.set(nx, Math.max(0, ny - 1.0), nz);
-        else ent.root.position.copy(ent.pos);
+      horiz = Math.hypot(v.pos.x - nx, v.pos.z - nz);
+      const closeness = clamp(1 - horiz / Math.max(1, v.radius * 0.55), 0, 1);
+      if (ent.kind === 'turret' || ent.kind === 'decoy') {
+        const off = ent.kind === 'turret' ? 0.95 : 1.0;
+        const baseY = ny - off;
+        ent.baseY = baseY;
+        if (ent.root) {
+          ent.root.position.set(nx, baseY, nz);
+          ent.root.rotation.y += swirl * 0.7;
+          ent.root.scale.set(1 + closeness * 0.22, 1 - closeness * 0.14, 1 + closeness * 0.22);
+        }
+      } else if (ent.root) {
+        ent.root.position.copy(ent.pos);
         ent.root.rotation.y += swirl * 0.7;
+        ent.root.scale.setScalar(1 + closeness * 0.2);
       }
       this.pulls++;
     }
@@ -731,16 +1534,18 @@ export class GravitySystem {
     const dx = v.pos.x - p.pos.x;
     const dz = v.pos.z - p.pos.z;
     const distH = Math.hypot(dx, dz);
-    const killR = v.def?.coreKillRadius ?? 3.4;
+    const killR = v.def?.coreKillRadius ?? 4.4;
     if (distH > v.radius) return;
     if (distH <= killR) {
       this.selfKills++;
       if (typeof game.beginDeath === 'function') game.beginDeath('GRAVITY WELL');
       return;
     }
-    const falloff = 0.35 + 0.65 * Math.max(0, 1 - distH / v.radius);
-    const pullSpeed = (v.def?.vortexPlayerPullSpeed ?? 11) * falloff;
-    const swirlRate = (v.def?.vortexPlayerSpin ?? 0.9) * falloff;
+    // Strong near the horizon, gentler at the rim so sprint/jetpack can break
+    // free from the outer pull while the core stays lethal.
+    const falloff = 0.14 + 0.86 * Math.pow(Math.max(0, 1 - distH / v.radius), 1.25);
+    const pullSpeed = (v.def?.vortexPlayerPullSpeed ?? 11.5) * falloff;
+    const swirlRate = (v.def?.vortexPlayerSpin ?? 1.35) * falloff;
     const ang = swirlRate * dt;
     const ox = -dx;
     const oz = -dz;
@@ -778,8 +1583,8 @@ export class GravitySystem {
       const tangential = swirlRate * distH;
       // Subtle velocity cue only (ground accel dominates); the drag itself is
       // applied to position so sprinting / jetpack can outrun the outer pull.
-      p.vel.x += (dx * inv * pullSpeed + tx * tangential) * 0.03;
-      p.vel.z += (dz * inv * pullSpeed + tz * tangential) * 0.03;
+      p.vel.x += (dx * inv * pullSpeed + tx * tangential) * 0.008;
+      p.vel.z += (dz * inv * pullSpeed + tz * tangential) * 0.008;
     }
     this.playerPulls++;
     // Throttled HUD warning while caught in the pull.
@@ -808,11 +1613,19 @@ export class GravitySystem {
     v.group.visible = false;
     const idx = this.vortices.indexOf(v);
     if (idx >= 0) this.vortices.splice(idx, 1);
+    // The collapse drags every remaining orbiting prop over the horizon and
+    // grounds any pulled deployable so nothing is left hovering.
+    if (game) {
+      this._swallowRemainingOrbits(v, game);
+      this._restoreOrbits(v, game);
+    }
+    if (this.vortices.length === 0) this._setWarpOverlay(0);
     if (!game || !game.world) return;
 
     const def = v.def || {};
     const pos = v.pos;
-    const radius = def.implodeRadius ?? 12;
+    const radius = def.implodeRadius ?? 13.5;
+    const swallowedSnapshot = { ...v.swallowed };
     const groundY = game.world.groundHeightAt(pos.x, pos.z);
     const groundPos = _wp.set(pos.x, groundY + 1.0, pos.z);
     const active = game.state === 'playing';
@@ -822,12 +1635,12 @@ export class GravitySystem {
     let enemyRes = { kills: 0 };
     if (active) {
       // Ground-projected block damage so the collapse guts the selected block area.
-      res = game.world.applyExplosion(groundPos, radius, (def.implodeBlockDamage ?? 200) * dmgScale, {});
+      res = game.world.applyExplosion(groundPos, radius, (def.implodeBlockDamage ?? 220) * dmgScale, {});
       enemyRes = game.enemies && typeof game.enemies.applyExplosion === 'function'
-        ? game.enemies.applyExplosion(pos, radius, (def.implodeEnemyDamage ?? 340) * dmgScale, 1.0)
+        ? game.enemies.applyExplosion(pos, radius, (def.implodeEnemyDamage ?? 360) * dmgScale, 1.0)
         : { kills: 0 };
       if (game.deployables && typeof game.deployables.damageArea === 'function') {
-        game.deployables.damageArea(groundPos, radius * 0.7, (def.implodeEnemyDamage ?? 340) * 0.35 * dmgScale, { source: 'gravity' });
+        game.deployables.damageArea(groundPos, radius * 0.7, (def.implodeEnemyDamage ?? 360) * 0.35 * dmgScale, { source: 'gravity' });
       }
     }
 
@@ -860,6 +1673,7 @@ export class GravitySystem {
       radius,
       destroyed: res ? res.destroyedCount : 0,
       kills: enemyRes ? enemyRes.kills : 0,
+      swallowed: swallowedSnapshot,
     };
 
     if (game.fx) {
@@ -922,7 +1736,7 @@ export class GravitySystem {
     game.screenFlash = Math.max(game.screenFlash || 0, clamp(1 - dist / 28, 0, 1) * 0.48);
     if (Number.isFinite(game.fovKick)) game.fovKick = Math.max(game.fovKick, 3.2);
 
-    if (active && (def.implodePlayerDamage ?? 18) > 0 && game.player && typeof game.hurtPlayer === 'function') {
+    if (active && (def.implodePlayerDamage ?? 19) > 0 && game.player && typeof game.hurtPlayer === 'function') {
       _tmp.set(game.player.pos.x, game.player.pos.y + 1.0, game.player.pos.z);
       // Ground-level collapse: falloff measured horizontally from the well axis.
       const d = Math.hypot(_tmp.x - pos.x, _tmp.z - pos.z);
@@ -931,7 +1745,7 @@ export class GravitySystem {
         const selfMult = game.difficultyPreset && Number.isFinite(game.difficultyPreset.selfDamageMult)
           ? game.difficultyPreset.selfDamageMult
           : 1;
-        const dmg = (def.implodePlayerDamage ?? 18) * fall * selfMult;
+        const dmg = (def.implodePlayerDamage ?? 19) * fall * selfMult;
         if (dmg > 0.5) game.hurtPlayer(dmg, groundPos, 2.4 + fall * 3.4, 0.3 + fall * 0.4);
       }
     }
@@ -943,11 +1757,14 @@ export class GravitySystem {
     v.age += dt;
     const t = v.age;
     const def = v.def || {};
-    const coreR = def.coreRadius ?? 3.0;
+    const coreR = def.coreRadius ?? 4.0;
     const pulse = 0.5 + 0.5 * Math.sin(t * 9 + v.seed);
+    v.gulp = Math.max(0, (v.gulp || 0) - dt * 1.7);
+    v.gulpLightT = Math.max(0, (v.gulpLightT || 0) - dt);
 
     this._syncVortexVisual(v, dt);
     v.group.position.copy(v.pos);
+    this._updateOrbits(v, dt, game);
 
     if (playing) {
       // Radial pull + tangential swirl on enemies, deployables and the player.
@@ -960,6 +1777,12 @@ export class GravitySystem {
         }
       }
       this._pullDeployables(v, dt, game, world);
+      // Periodically take in fresh props that wander / spawn inside the pull.
+      v.acquireAcc += dt;
+      if (v.acquireAcc >= 0.35) {
+        v.acquireAcc = 0;
+        this._acquireWorldObjects(v, game, false);
+      }
       this._pullPlayer(v, dt, game, world);
       // Self-kill / death cleared the system and hid the slot.
       if (!v.active || game.state !== 'playing') return;
@@ -979,7 +1802,7 @@ export class GravitySystem {
               const d = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z);
               if (d > v.radius) continue;
               const fall = 0.5 + 0.5 * Math.max(0, 1 - d / v.radius);
-              const dmg = (def.vortexTickDamage ?? 28) * interval * fall * dmgScale;
+              const dmg = (def.vortexTickDamage ?? 32) * interval * fall * dmgScale;
               const hitPos = e.pos.clone();
               const res = game.enemies.damageEnemy(e, dmg, _zero, hitPos);
               if (res && res.killed && game.hud && game.hud.hitmarker) game.hud.hitmarker(true);
@@ -993,7 +1816,7 @@ export class GravitySystem {
               const d = Math.hypot(ent.pos.x - v.pos.x, ent.pos.z - v.pos.z);
               if (d > v.radius) continue;
               const fall = 0.5 + 0.5 * Math.max(0, 1 - d / v.radius);
-              const dmg = (def.vortexDeployableDps ?? 10) * interval * fall * dmgScale;
+              const dmg = (def.vortexDeployableDps ?? 14) * interval * fall * dmgScale;
               if (dmg > 0.1 && typeof ent.takeDamage === 'function') ent.takeDamage(dmg, { source: 'gravity' });
             }
           }
@@ -1003,13 +1826,13 @@ export class GravitySystem {
 
     // Spiral pull streaks + lightning filaments + light pulses (bounded pools).
     v.fxAcc += dt;
-    while (v.fxAcc >= 0.055) {
-      v.fxAcc -= 0.055;
+    while (v.fxAcc >= 0.045) {
+      v.fxAcc -= 0.045;
       const a = Math.random() * Math.PI * 2;
-      const rr = coreR * (1.7 + Math.random() * 1.9);
+      const rr = coreR * (1.45 + Math.random() * 2.6);
       const sx = v.pos.x + Math.cos(a) * rr;
       const sz = v.pos.z + Math.sin(a) * rr;
-      const sy = v.pos.y + (Math.random() - 0.5) * 2.4;
+      const sy = v.pos.y + (Math.random() - 0.5) * 3.4;
       const tx = -Math.sin(a);
       const tz = Math.cos(a);
       const tang = 6 + Math.random() * 6;
@@ -1029,17 +1852,17 @@ export class GravitySystem {
       );
     }
     v.zapAcc += dt;
-    if (v.zapAcc >= 0.17) {
+    if (v.zapAcc >= 0.16) {
       v.zapAcc = 0;
       if (game.fx && game.fx.zapBeam) {
         const a = Math.random() * Math.PI * 2;
-        const rr = coreR * (1.3 + Math.random() * 1.5);
-        _tmp.set(v.pos.x + Math.cos(a) * rr, v.pos.y + (Math.random() - 0.5) * 2.8, v.pos.z + Math.sin(a) * rr);
+        const rr = coreR * (1.3 + Math.random() * 1.7);
+        _tmp.set(v.pos.x + Math.cos(a) * rr, v.pos.y + (Math.random() - 0.5) * 3.0, v.pos.z + Math.sin(a) * rr);
         game.fx.zapBeam(v.pos, _tmp, Math.random() < 0.5 ? 0x9f7dff : 0x7fe8ff, 0.18);
       }
     }
     v.lightAcc += dt;
-    if (v.lightAcc >= 0.32) {
+    if (v.lightAcc >= 0.3) {
       v.lightAcc = 0;
       if (game.fx && game.fx.enemyLightPulse) game.fx.enemyLightPulse(v.pos, '#b08cff', 2.0 + pulse * 0.8, 0.26);
     }
@@ -1048,6 +1871,7 @@ export class GravitySystem {
   }
 
   update(dt, game) {
+    if (game) this._game = game;
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.05) : 0;
     if (this.markerSlot.active && game && game.state === 'playing') this._updateMarker(step, game);
     if (this.markers.length === 0 && this.markerSlot.active === false && this.markerSlot.group.visible) {
@@ -1062,10 +1886,22 @@ export class GravitySystem {
 
   clear() {
     this.projectiles.length = 0;
+    const game = this._game;
     for (const v of this.vortices) {
+      if (v.orbit) {
+        // Interrupted mid-pull: put survivors back where they belong so
+        // nothing (especially deployables) is left hovering in mid-air.
+        this._restoreOrbits(v, game);
+        v.orbit = null;
+      }
       v.active = false;
       v.group.visible = false;
+      v.gulp = 0;
       for (let i = 0; i < v.streams.length; i++) v.streams[i].visible = false;
+    }
+    for (const mesh of this.chunkPool) {
+      mesh.visible = false;
+      mesh.userData.chunkBusy = false;
     }
     this.vortices.length = 0;
     this.markers.length = 0;
@@ -1074,5 +1910,6 @@ export class GravitySystem {
       m.active = false;
       m.group.visible = false;
     }
+    this._setWarpOverlay(0);
   }
 }

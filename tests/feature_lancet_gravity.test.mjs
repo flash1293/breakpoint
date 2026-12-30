@@ -437,7 +437,7 @@ await page.waitForTimeout(380);
   });
   check('GRV-2: fire selects target with visible holographic marker (consumes 1 charge, no projectile)', telegraph.fired && telegraph.atFire.markers === 1 && telegraph.atFire.markerVisible && telegraph.atFire.vort === 0 && telegraph.atFire.ammo === 2 && telegraph.atFire.proj === 0 && telegraph.atFire.hasSpawn === false, JSON.stringify(telegraph.atFire));
   check('GRV-2: marker telegraph holds ~0.42s with vertical locator beam/hoops', telegraph.mid.markers === 1 && telegraph.mid.vort === 0 && telegraph.mid.markerVisible && telegraph.mid.beamScaleY >= 8 && telegraph.mid.hoops >= 3, JSON.stringify(telegraph.mid));
-  check('GRV-2: black hole opens at the selected x/z 10m above ground (marker gone)', telegraph.opened.vort === 1 && telegraph.opened.markers === 0 && !telegraph.opened.markerVisible && telegraph.opened.pos && Math.abs(telegraph.opened.pos[0] - telegraph.atFire.target.x) < 0.2 && Math.abs(telegraph.opened.pos[2] - telegraph.atFire.target.z) < 0.2 && Math.abs(telegraph.opened.pos[1] - (telegraph.opened.groundY + 10)) < 0.05 && telegraph.opened.centerY === telegraph.opened.pos[1] && telegraph.opened.proj === 0, JSON.stringify(telegraph.opened));
+  check('GRV-2: black hole opens at the selected x/z 17–19m above ground (marker gone)', telegraph.opened.vort === 1 && telegraph.opened.markers === 0 && !telegraph.opened.markerVisible && telegraph.opened.pos && Math.abs(telegraph.opened.pos[0] - telegraph.atFire.target.x) < 0.2 && Math.abs(telegraph.opened.pos[2] - telegraph.atFire.target.z) < 0.2 && Math.abs(telegraph.opened.pos[1] - (telegraph.opened.groundY + 18)) < 0.05 && telegraph.opened.centerY === telegraph.opened.pos[1] && telegraph.opened.proj === 0, JSON.stringify(telegraph.opened));
 
   // ---- player inside pull: pull + spin + warning + core self-kill -----------
   const selfKill = await page.evaluate(async () => {
@@ -510,8 +510,8 @@ await page.waitForTimeout(380);
     g.gravity.clear();
     T.disableProps(g);
     const def = g.launcher.states.gravity.def;
-    // outside radius: 22m from axis
-    T.prep(g, 0, 62, 0, 1.3, 40);
+    // outside radius: 24m from axis (pull radius is 22m)
+    T.prep(g, 0, 64, 0, 1.3, 40);
     g.player.health = 100;
     const p0 = [g.player.pos.x, g.player.pos.z];
     g.gravity._spawnVortex(g, g.player.pos.clone().set(0, 1.3, 40), def);
@@ -570,7 +570,7 @@ await page.waitForTimeout(380);
     if (!placed || !ent) return { placed, count: g.deployables.list.length };
     bp.setPlayer(0, 66, 0, 0);
     const def = g.launcher.states.gravity.def;
-    const vx = ent.pos.x + 4.5;
+    const vx = ent.pos.x + 18;
     const vz = ent.pos.z;
     const before = { dist: Math.hypot(ent.pos.x - vx, ent.pos.z - vz), hp: ent.hp, y: ent.pos.y };
     g.gravity._spawnVortex(g, g.player.pos.clone().set(vx, 1.3, vz), def);
@@ -585,12 +585,23 @@ await page.waitForTimeout(380);
       pulls: bp.state().gravityPulls,
     };
     g.gravity.clear();
+    await new Promise((r) => setTimeout(r, 30));
+    const groundY = g.world.groundHeightAt(ent.pos.x, ent.pos.z);
+    const afterClear = {
+      alive: ent.alive,
+      y: ent.pos.y,
+      groundY,
+      rootY: ent.root ? ent.root.position.y : null,
+      rootSynced: ent.root ? Math.hypot(ent.pos.x - ent.root.position.x, ent.pos.z - ent.root.position.z) : -1,
+      floating: ent.alive && ent.pos.y - groundY > 2.6,
+    };
     g.deployables.reset();
     bp.selectWeapon('rocket');
     await new Promise((r) => setTimeout(r, 100));
-    return { placed, count: 1, before, after };
+    return { placed, count: 1, before, after, afterClear };
   });
-  check('GRV-2: deployables inside radius are pulled closer, lifted and damaged', deploy.placed && deploy.before && deploy.after.dist < deploy.before.dist - 0.3 && deploy.after.y > deploy.before.y + 0.5 && deploy.after.hp < deploy.before.hp && deploy.after.rootSynced < 1.5 && deploy.after.state === 'playing', JSON.stringify(deploy));
+  check('GRV-2: deployables inside radius are pulled closer, lifted and damaged', deploy.placed && deploy.before && deploy.after.alive && deploy.after.dist < deploy.before.dist - 0.3 && deploy.after.y > deploy.before.y + 0.5 && deploy.after.hp < deploy.before.hp && deploy.after.rootSynced < 1.5 && deploy.after.state === 'playing', JSON.stringify(deploy));
+  check('GRV-2: deployables are grounded again after vortex clear (never left floating)', deploy.afterClear && (!deploy.afterClear.alive || (!deploy.afterClear.floating && deploy.afterClear.rootSynced < 1.5 && deploy.afterClear.rootY !== null && deploy.afterClear.rootY <= deploy.afterClear.groundY + 2.5)), JSON.stringify(deploy.afterClear));
 
   // ---- implosion damage to blocks + enemies, then restart cleanup -----------
   const implode = await page.evaluate(async () => {
@@ -611,7 +622,7 @@ await page.waitForTimeout(380);
     if (!blk) return { ok: false };
     blk.hp = 100000;
     blk.maxHp = 100000;
-    bp.setPlayer(blk.pos.x, blk.pos.z + 7, 0, 0);
+    bp.setPlayer(blk.pos.x + 26, blk.pos.z, 0, 0);
     g.player.health = 100;
     g.player.vel.set(0, 0, 0);
     g.hurtPlayer = () => false; // isolate damage counted via direct blocks/enemies
@@ -625,6 +636,8 @@ await page.waitForTimeout(380);
     const res = {
       ok: true,
       blockDmg: 100000 - blk.hp,
+      blockRemoved: !g.world.blocks.has(blk.key),
+      swallowedBlocks: bp.state().gravitySwallowedBlocks,
       enemyDmg: e0 - enemy.hp,
       state: g.state,
       pState0,
@@ -649,7 +662,7 @@ await page.waitForTimeout(380);
     return { res, afterRestart };
   });
   const isc = implode.res ? implode.res.scale || 1 : 1;
-  check('GRV-2: implosion tears up blocks (~200) and damages enemies inside collapse radius', implode.res && implode.res.ok && implode.res.blockDmg >= 80 * isc && implode.res.enemyDmg >= 20 * isc && implode.res.implosions === 1 && implode.res.last && implode.res.last.radius >= 11 && implode.res.last.radius <= 13 && implode.res.active === 0 && implode.res.poolVisible === 0, JSON.stringify(implode.res && { block: implode.res.blockDmg, enemy: implode.res.enemyDmg, impl: implode.res.implosions, last: implode.res.last }));
+  check('GRV-2: implosion tears up blocks (~220 via collapse or swallow) and damages enemies inside collapse radius', implode.res && implode.res.ok && (implode.res.blockDmg >= 80 * isc || implode.res.blockRemoved) && implode.res.enemyDmg >= 20 * isc && implode.res.implosions === 1 && implode.res.last && implode.res.last.radius >= 13 && implode.res.last.radius <= 14 && implode.res.active === 0 && implode.res.poolVisible === 0, JSON.stringify(implode.res && { block: implode.res.blockDmg, removed: implode.res.blockRemoved, swallowed: implode.res.swallowedBlocks, enemy: implode.res.enemyDmg, impl: implode.res.implosions, last: implode.res.last }));
   check('GRV-2: restart clears vortices, markers, pool and counters', implode.afterRestart && implode.afterRestart.state === 'playing' && implode.afterRestart.active === 0 && implode.afterRestart.markers === 0 && implode.afterRestart.poolVisible === 0 && !implode.afterRestart.markerVisible && implode.afterRestart.implosions === 0 && implode.afterRestart.selfKills === 0, JSON.stringify(implode.afterRestart));
 
   // ---- FPS with active black hole + pooled streams bound --------------------
@@ -660,25 +673,33 @@ await page.waitForTimeout(380);
     T.clear(g);
     g.gravity.clear();
     T.disableProps(g);
-    T.prep(g, 0, 64, 0, 0.1, 44);
+    T.prep(g, 0, 68, 0, 0.1, 42);
     bp.selectWeapon('gravity');
     await new Promise((r) => setTimeout(r, 380));
     const st = g.launcher.states.gravity;
     st.ammo = 3;
     st.cooldown = 0;
     st.reloading = false;
-    T.prep(g, 0, 64, 0, 0.1, 44);
+    T.prep(g, 0, 68, 0, 0.1, 42);
     const fired = g.tryFire();
+    const target = bp.state().gravityTarget;
+    // Step clear of the well immediately so the observer survives the capture.
+    bp.setPlayer(58, target ? target.z : 60, 0, 0);
     await new Promise((r) => setTimeout(r, 700));
+    const v = g.gravity.vortices[0];
+    if (v) {
+      // observer stands clear of the well while the scene runs under load
+      bp.setPlayer(58, v.pos.z, 0, 0);
+      T.aim(g, v.pos.x, v.pos.y, v.pos.z);
+    }
     // populate nearby enemies so pull + stream FX run under load
     const enemies = [];
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      enemies.push(T.spawn(g, 'brute', Math.cos(a) * 8, null, 44 + Math.sin(a) * 8, 5000));
+      enemies.push(T.spawn(g, 'brute', (v ? v.pos.x : 0) + Math.cos(a) * 7, null, (v ? v.pos.z : 44) + Math.sin(a) * 7, 5000));
     }
     for (const e of enemies) if (e) e.stunT = 300;
     await new Promise((r) => setTimeout(r, 500));
-    const v = g.gravity.vortices[0];
     const frames = await new Promise((resolve) => {
       let frames = 0;
       const t0 = performance.now();
@@ -704,7 +725,7 @@ await page.waitForTimeout(380);
     T.clear(g);
     return res;
   });
-  check('GRV-2: 60fps-friendly with active black hole (bounded 120 streams, pooled FX)', fpsRes.fired && fpsRes.frames.fps >= 40 && fpsRes.active === 1 && fpsRes.streams >= 80 && fpsRes.streams <= 140 && fpsRes.zapActive <= fpsRes.zapPool, JSON.stringify(fpsRes.frames) + ` streams=${fpsRes.streams} zap=${fpsRes.zapActive}/${fpsRes.zapPool}`);
+  check('GRV-2: 60fps-friendly with active black hole (bounded <=160 streams, pooled FX)', fpsRes.fired && fpsRes.frames.fps >= 40 && fpsRes.active === 1 && fpsRes.streams >= 80 && fpsRes.streams <= 160 && fpsRes.zapActive <= fpsRes.zapPool, JSON.stringify(fpsRes.frames) + ` streams=${fpsRes.streams} zap=${fpsRes.zapActive}/${fpsRes.zapPool}`);
 
   // ---- screenshots: marker telegraph, giant black hole, lancet burst --------
   const shots = await page.evaluate(async () => {
@@ -720,11 +741,14 @@ await page.waitForTimeout(380);
     st.ammo = 3;
     st.cooldown = 0;
     st.reloading = false;
-    bp.setPlayer(0, 64, 0, 0);
-    g.player.pitch = 0.36;
-    g.player.syncCamera();
+    T.prep(g, 0, 66, 0, 0.1, 42);
     const fired = g.tryFire();
-    return { fired, target: bp.state().gravityTarget };
+    const target = bp.state().gravityTarget;
+    // Step well outside the pull radius while keeping the camera aimed at the
+    // singularity so the long capture is not interrupted by a self-kill.
+    const safeZ = Math.max(-60, Math.min(66, target.z - 26));
+    T.prep(g, 0, safeZ, target.x, target.y - 1, target.z);
+    return { fired, target };
   });
   await page.waitForTimeout(170);
   await page.screenshot({ path: path.join(SHOT_DIR, 'gravity_marker.png') });
@@ -737,7 +761,7 @@ await page.waitForTimeout(380);
     return { active: bp.state().activeVortices, centerY: bpsafe(bp), pos: v ? [v.pos.x, v.pos.y, v.pos.z] : null };
     function bpsafe(x) { return x.state().vortexCenterY; }
   });
-  check('GRV-2: screenshot states captured (marker + giant black hole)', shots.fired && shotInfo.active === 1 && shotInfo.centerY > 8, JSON.stringify(shotInfo));
+  check('GRV-2: screenshot states captured (marker + giant black hole)', shots.fired && shotInfo.active === 1 && shotInfo.centerY > 16, JSON.stringify(shotInfo));
 
   // Lancet burst screenshot on a fresh run
   await page.evaluate(async () => {
