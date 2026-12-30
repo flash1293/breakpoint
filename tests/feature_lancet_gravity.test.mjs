@@ -665,6 +665,94 @@ await page.waitForTimeout(380);
   check('GRV-2: implosion tears up blocks (~220 via collapse or swallow) and damages enemies inside collapse radius', implode.res && implode.res.ok && (implode.res.blockDmg >= 80 * isc || implode.res.blockRemoved) && implode.res.enemyDmg >= 20 * isc && implode.res.implosions === 1 && implode.res.last && implode.res.last.radius >= 13 && implode.res.last.radius <= 14 && implode.res.active === 0 && implode.res.poolVisible === 0, JSON.stringify(implode.res && { block: implode.res.blockDmg, removed: implode.res.blockRemoved, swallowed: implode.res.swallowedBlocks, enemy: implode.res.enemyDmg, impl: implode.res.implosions, last: implode.res.last }));
   check('GRV-2: restart clears vortices, markers, pool and counters', implode.afterRestart && implode.afterRestart.state === 'playing' && implode.afterRestart.active === 0 && implode.afterRestart.markers === 0 && implode.afterRestart.poolVisible === 0 && !implode.afterRestart.markerVisible && implode.afterRestart.implosions === 0 && implode.afterRestart.selfKills === 0, JSON.stringify(implode.afterRestart));
 
+  // ---- elite bosses (Magcrane/Vulture): visible spin/tumble + shred death ----
+  const elites = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const T = window.__T;
+    T.clear(g);
+    g.gravity.clear();
+    g.gravity.resetStats();
+    T.disableProps(g);
+    T.prep(g, 0, 74, 0, 1.3, 48);
+    const center = g.player.pos.clone().set(0, 1.3, 48);
+    const idM = bp.spawnEnemy('magcrane', 0, null, 36);
+    const idV = bp.spawnEnemy('vulture', 8, null, 44);
+    const mag = g.enemies.enemies.find((q) => q.id === idM);
+    const vul = g.enemies.enemies.find((q) => q.id === idV);
+    for (const e of [mag, vul]) if (e) { e.stunT = 300; e._speed0 = e.spec.speed || 0; }
+    const kills0 = g.kills || 0;
+    g.gravity._spawnVortex(g, center, g.launcher.states.gravity.def);
+    const track = { mag: { spinY: 0, tilt: 0, aliveSamples: 0 }, vul: { spinY: 0, tilt: 0, aliveSamples: 0 } };
+    for (let i = 0; i < 8; i++) {
+      await new Promise((r) => setTimeout(r, 60));
+      for (const [key, e] of [['mag', mag], ['vul', vul]]) {
+        if (!e || !e.alive) continue;
+        track[key].aliveSamples++;
+        track[key].spinY = Math.max(track[key].spinY, Math.abs(e.root.rotation.y - (e.yaw || 0)));
+        track[key].tilt = Math.max(track[key].tilt, Math.max(Math.abs(e.root.rotation.x), Math.abs(e.root.rotation.z)));
+      }
+    }
+    const t0 = performance.now();
+    while ((mag && mag.alive || vul && vul.alive) && performance.now() - t0 < 2400) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    const res = {
+      spawned: !!mag && !!vul,
+      magAlive: mag ? mag.alive : null,
+      vulAlive: vul ? vul.alive : null,
+      track,
+      kills: (g.kills || 0) - kills0,
+      shredded: bp.state().gravityShredded,
+      shreddedBosses: bp.state().gravityShreddedBosses,
+      spins: bp.state().gravityEnemySpins,
+      caught: bp.state().gravityCaughtSpins,
+      state: g.state,
+    };
+    g.gravity.clear();
+    T.clear(g);
+    return res;
+  });
+  check('GRV-2: Magcrane/Vulture caught in well visibly spin/tumble across frames', elites.spawned && elites.track.mag.spinY > 0.8 && elites.track.vul.spinY > 0.8 && (elites.track.mag.tilt > 0.15 || elites.track.vul.tilt > 0.15) && elites.track.mag.aliveSamples >= 2 && elites.track.vul.aliveSamples >= 2 && elites.spins >= 2, JSON.stringify(elites.track) + ` spins=${elites.spins}`);
+  check('GRV-2: Magcrane/Vulture are shredded by the event horizon (no survival, kills increment)', elites.magAlive === false && elites.vulAlive === false && elites.kills === 2 && elites.shredded >= 2 && elites.shreddedBosses >= 2 && elites.caught === 0 && elites.state === 'playing', JSON.stringify({ mag: elites.magAlive, vul: elites.vulAlive, kills: elites.kills, shredded: elites.shredded, bosses: elites.shreddedBosses, caught: elites.caught }));
+
+  // ---- implosion execute: survivor boss inside collapse radius ---------------
+  const execBoss = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const T = window.__T;
+    T.clear(g);
+    g.gravity.clear();
+    g.gravity.resetStats();
+    T.disableProps(g);
+    T.prep(g, 0, 74, 0, 1.3, 48);
+    const center = g.player.pos.clone().set(0, 1.3, 48);
+    const id = bp.spawnEnemy('behemoth', 0, null, 36);
+    const boss = g.enemies.enemies.find((q) => q.id === id);
+    if (boss) boss.stunT = 300;
+    const bossKills0 = g.bossKills || 0;
+    const kills0 = g.kills || 0;
+    const def = { ...g.launcher.states.gravity.def, vortexDuration: 0.4 };
+    g.gravity._spawnVortex(g, center, def);
+    await new Promise((r) => setTimeout(r, 950));
+    const res = {
+      spawned: !!boss,
+      alive: boss ? boss.alive : null,
+      executed: bp.state().gravityExecuted,
+      executedBosses: bp.state().gravityExecutedBosses,
+      kills: (g.kills || 0) - kills0,
+      bossKills: (g.bossKills || 0) - bossKills0,
+      lastImplosion: bp.state().gravityLastImplosion,
+      caught: bp.state().gravityCaughtSpins,
+      active: bp.state().activeVortices,
+      state: g.state,
+    };
+    g.gravity.clear();
+    T.clear(g);
+    return res;
+  });
+  check('GRV-2: implosion executes surviving boss inside collapse radius once', execBoss.spawned && execBoss.alive === false && execBoss.executed >= 1 && execBoss.executedBosses >= 1 && execBoss.kills === 1 && execBoss.bossKills === 1 && execBoss.lastImplosion && execBoss.lastImplosion.executed >= 1 && execBoss.lastImplosion.executedBosses >= 1 && execBoss.caught === 0 && execBoss.active === 0 && execBoss.state === 'playing', JSON.stringify(execBoss));
+
   // ---- FPS with active black hole + pooled streams bound --------------------
   const fpsRes = await page.evaluate(async () => {
     const bp = window.__BREAKPOINT__;

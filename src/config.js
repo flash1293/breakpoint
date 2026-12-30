@@ -316,6 +316,9 @@ export const WEAPONS = {
     vortexPlayerSpin: 1.35,
     vortexTickDamage: 32,
     vortexTickInterval: 0.35,
+    // %max-HP shred per second: escalates near the core for everyone and is
+    // always active for heavy bosses/elites caught in the pull.
+    vortexShredMaxHpFrac: 0.12,
     vortexDeployableDps: 14,
     maxVortices: 1,
     implodeRadius: 13.5,

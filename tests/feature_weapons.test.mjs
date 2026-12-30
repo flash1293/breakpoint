@@ -1024,15 +1024,15 @@ await page.evaluate(() => {
     T.clear(g);
     g.gravity.clear();
     T.disableProps(g);
-    T.prep(g, 0, 66, 0, 1.3, 48); // player 18 m from the selected axis → safe
+    T.prep(g, 0, 74, 0, 1.3, 48); // player 26 m from the selected axis → safe
     const center = g.player.pos.clone().set(0, 1.3, 48);
     const def = g.launcher.states.gravity.def;
     const light = [
-      T.spawn(g, 'brute', 5, null, 48, 5000),
-      T.spawn(g, 'brute', -5, null, 48, 5000),
-      T.spawn(g, 'brute', 0, null, 53.5, 5000),
+      T.spawn(g, 'brute', 0, null, 34, 5000),
+      T.spawn(g, 'brute', 0, null, 62, 5000),
+      T.spawn(g, 'brute', 0, null, 33, 5000),
     ].filter(Boolean);
-    const giant = T.spawn(g, 'giant', 0, null, 28, 5000);
+    const giant = T.spawn(g, 'giant', 0, null, 34, 5000);
     for (const e of [...light, giant]) {
       if (!e) continue;
       e.stunT = 300;
@@ -1050,31 +1050,60 @@ await page.evaluate(() => {
     g.gravity._spawnVortex(g, center, def);
     const v = g.gravity.vortices[0];
     const centerY = v ? v.pos.y : 0;
-    await new Promise((r) => setTimeout(r, 1050));
+    // Track the light enemies while alive; they are shredded if they reach the
+    // event horizon (~0.8s from 14 m), so record the last alive sample.
+    const lightTrack = light.map((e) => ({
+      drop: 0,
+      swirl: 0,
+      dot: 0,
+      y: e.pos.y,
+      alive: e.alive,
+      dropEarly: 0,
+      earlySet: false,
+    }));
+    const giantTrack = { drop: 0, dot: 0, early: null };
+    for (let t = 0; t < 19; t++) {
+      await new Promise((r) => setTimeout(r, 55));
+      light.forEach((e, i) => {
+        const tr = lightTrack[i];
+        if (!e.alive) return;
+        tr.alive = true;
+        const dropNow = before.light[i] - axisDist(e);
+        tr.drop = Math.max(tr.drop, dropNow);
+        if (t === 6) {
+          tr.dropEarly = dropNow;
+          tr.earlySet = true;
+        }
+        let da = angle(e) - before.ang[i];
+        while (da > Math.PI) da -= Math.PI * 2;
+        while (da < -Math.PI) da += Math.PI * 2;
+        tr.swirl = Math.max(tr.swirl, Math.abs(da));
+        tr.dot = Math.max(tr.dot, before.hp[i] - e.hp);
+        tr.y = e.pos.y;
+      });
+      if (giant && giant.alive) {
+        const gd = before.giant - axisDist(giant);
+        giantTrack.drop = Math.max(giantTrack.drop, gd);
+        giantTrack.dot = Math.max(giantTrack.dot, before.giantHp - giant.hp);
+        if (t === 6) giantTrack.early = { drop: gd, dot: before.giantHp - giant.hp };
+      }
+    }
     const after = {
-      light: light.map(axisDist),
       giant: axisDist(giant),
-      hp: light.map((e) => e.hp),
       giantHp: giant.hp,
-      y: light.map((e) => e.pos.y),
-      ang: light.map(angle),
       active: bp.state().activeVortices,
       pulls: bp.state().gravityPulls,
     };
-    const lightDrop = light.map((_, i) => before.light[i] - after.light[i]);
-    const giantDrop = before.giant - after.giant;
-    const dot = light.map((_, i) => before.hp[i] - after.hp[i]);
-    const giantDot = before.giantHp - after.giantHp;
-    const lift = light.map((e, i) => after.y[i] - before.y[i]);
-    const swirl = light.map((_, i) => {
-      let d = after.ang[i] - before.ang[i];
-      while (d > Math.PI) d -= Math.PI * 2;
-      while (d < -Math.PI) d += Math.PI * 2;
-      return Math.abs(d);
-    });
+    const lightDrop = lightTrack.map((t) => t.drop);
+    const giantDrop = giantTrack.early ? giantTrack.early.drop : giantTrack.drop;
+    const giantDot = giantTrack.early ? giantTrack.early.dot : giantTrack.dot;
+    const lightEarly = lightTrack.map((t) => t.dropEarly).filter((v) => v > 0);
+    const lift = lightTrack.map((t, i) => t.y - before.y[i]);
+    const swirl = lightTrack.map((t) => t.swirl);
+    const dot = lightTrack.map((t) => t.dot);
     g.gravity.clear();
     T.clear(g);
-    return { before, after, lightDrop, giantDrop, dot, giantDot, lift, swirl, centerY, active: after.active };
+    return { before, after, lightDrop, giantDrop, dot, giantDot, lift, swirl, lightEarly, centerY, active: after.active };
   });
   check(
     'GRV-2: vortex pulls light enemies strongly closer over time',
@@ -1082,14 +1111,14 @@ await page.evaluate(() => {
     `drops=${pull.lightDrop.map((d) => d.toFixed(1)).join(',')} centerY=${pull.centerY}`,
   );
   check(
-    'GRV-2: giant boss resists pull (reduced ~35%)',
-    pull.giantDrop > 0.15 && pull.giantDrop < Math.min(...pull.lightDrop) * 0.8,
-    `giantDrop=${pull.giantDrop.toFixed(2)} lightMin=${Math.min(...pull.lightDrop).toFixed(2)}`,
+    'GRV-2: giant boss resists pull but is dragged inward (~22% resist)',
+    pull.giantDrop > 0.15 && pull.lightEarly.length === 3 && pull.giantDrop < Math.min(...pull.lightEarly) * 0.95,
+    `giantDrop=${pull.giantDrop.toFixed(2)} lightEarlyMin=${Math.min(...pull.lightEarly).toFixed(2)}`,
   );
   check(
     'GRV-2: ground enemies are lifted off the ground toward the singularity (~10m)',
-    pull.lift.every((l) => l > 1.0) && Math.max(...pull.after.y) > 3.5,
-    `lift=${pull.lift.map((l) => l.toFixed(1)).join(',')} y=${pull.after.y.map((y) => y.toFixed(1)).join(',')} centerY=${pull.centerY}`,
+    pull.lift.every((l) => l > 1.0) && Math.max(...pull.lift) > 3.5,
+    `lift=${pull.lift.map((l) => l.toFixed(1)).join(',')} centerY=${pull.centerY}`,
   );
   check(
     'GRV-2: tangential swirl spins enemies around the well axis',
@@ -1097,8 +1126,8 @@ await page.evaluate(() => {
     `swirl=${pull.swirl.map((a) => a.toFixed(2)).join(',')} rad`,
   );
   check(
-    'GRV-2: vortex tick DoT (~25–35/s with falloff) damages enemies inside radius, including the giant',
-    pull.dot.every((d) => d >= 12 && d <= 50) && pull.giantDot >= 5,
+    'GRV-2: vortex tick DoT + proximity shred damages enemies inside radius, including the giant',
+    pull.dot.every((d) => d >= 4 && d <= 140) && pull.giantDot >= 20,
     `dot=${pull.dot.map((d) => d.toFixed(1)).join(',')} giantDot=${pull.giantDot.toFixed(1)}`,
   );
   check('GRV-2: debug state exposes gravityPulls counter', pull.after.pulls > 0, `pulls=${pull.after.pulls}`);
@@ -1123,8 +1152,8 @@ await page.evaluate(() => {
     };
   });
   check(
-    'GRV-2: elite pull resistance matches documented ratios (vulture/magcrane ~0.65, giant ~0.35)',
-    Math.abs(pullRatios.vulture - 0.65) < 0.02 && Math.abs(pullRatios.magcrane - 0.65) < 0.02 && Math.abs(pullRatios.giant - 0.35) < 0.02,
+    'GRV-2: elite pull resistance matches documented ratios (vulture/magcrane ~0.88, giant ~0.78)',
+    Math.abs(pullRatios.vulture - 0.88) < 0.02 && Math.abs(pullRatios.magcrane - 0.88) < 0.02 && Math.abs(pullRatios.giant - 0.78) < 0.02,
     `vulture=${pullRatios.vulture.toFixed(3)} magcrane=${pullRatios.magcrane.toFixed(3)} giant=${pullRatios.giant.toFixed(3)}`,
   );
 
@@ -1143,7 +1172,8 @@ await page.evaluate(() => {
     g.player.shieldTimer = 0;
     g.player.vel.set(0, 0, 0);
     const center = g.player.pos.clone().set(0, 1.3, 48);
-    const enemy = T.spawn(g, 'brute', 1.0, null, 48.5, 5000);
+    // 8 m from the axis: survives the 0.3 s vortex and is executed by the collapse.
+    const enemy = T.spawn(g, 'brute', 0.0, null, 36.5, 5000);
     if (enemy) enemy.stunT = 300;
     let block = null;
     const def = { ...g.launcher.states.gravity.def, vortexDuration: 0.3 };
@@ -1157,6 +1187,8 @@ await page.evaluate(() => {
       activeAfter: bp.state().activeVortices,
       countAfter: bp.state().activeVortexCount,
       enemyDmg: enemy ? hpBefore - enemy.hp : 0,
+      enemyAlive: enemy ? enemy.alive : null,
+      executed: bp.state().gravityExecuted,
       playerDmg: playerBefore - g.player.health,
       playerHealth: g.player.health,
       playerState: g.state,
@@ -1169,10 +1201,10 @@ await page.evaluate(() => {
     return res;
   });
   check(
-    'GRV-2: implosion damages enemy (~340 base + falloff) at end of vortex',
-    implode.activeAtStart === 1 && implode.enemyDmg > 180 && implode.enemyDmg < 560 && implode.implosions >= 1 &&
-      implode.last && implode.last.radius >= 13 && implode.last.radius <= 14,
-    `enemyDmg=${implode.enemyDmg.toFixed(1)} last=${JSON.stringify(implode.last)}`,
+    'GRV-2: implosion executes surviving enemies inside collapse radius (lethal, no double kill)',
+    implode.activeAtStart === 1 && implode.enemyDmg > 180 && implode.enemyAlive === false && implode.executed >= 1 &&
+      implode.implosions >= 1 && implode.last && implode.last.radius >= 13 && implode.last.radius <= 14 && implode.last.executed >= 1,
+    `enemyDmg=${implode.enemyDmg.toFixed(1)} alive=${implode.enemyAlive} executed=${implode.executed} last=${JSON.stringify(implode.last)}`,
   );
   check(
     'GRV-2: implosion hurts nearby player with horizontal falloff (scaled by difficulty) without self-kill',
@@ -1180,6 +1212,75 @@ await page.evaluate(() => {
     `playerDmg=${implode.playerDmg.toFixed(1)} health=${implode.playerHealth.toFixed(1)} state=${implode.playerState}`,
   );
   check('GRV-2: vortex expires cleanly (pool hidden, count 0)', implode.activeAfter === 0 && implode.countAfter === 0 && implode.vortices === 0 && implode.poolVisible === 0, JSON.stringify({ after: implode.activeAfter, pool: implode.poolVisible }));
+
+  // ---- boss caught in the well: visible spin/tumble + shred death ------------
+  const bossWell = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const T = window.__T;
+    T.clear(g);
+    g.gravity.clear();
+    g.gravity.resetStats();
+    T.disableProps(g);
+    T.prep(g, 0, 74, 0, 1.3, 48);
+    const center = g.player.pos.clone().set(0, 1.3, 48);
+    const id = bp.spawnEnemy('behemoth', 0, null, 36);
+    const boss = g.enemies.enemies.find((q) => q.id === id);
+    if (boss) boss.stunT = 300;
+    const kills0 = g.kills || 0;
+    const bossKills0 = g.bossKills || 0;
+    const hp0 = boss ? boss.hp : 0;
+    g.gravity._spawnVortex(g, center, g.launcher.states.gravity.def);
+    let maxSpinY = 0;
+    let maxTilt = 0;
+    let spinSamples = 0;
+    const rotations = [];
+    for (let i = 0; i < 10; i++) {
+      await new Promise((r) => setTimeout(r, 60));
+      if (!boss || !boss.alive) break;
+      const dy = Math.abs(boss.root.rotation.y - (boss.yaw || 0));
+      const tilt = Math.max(Math.abs(boss.root.rotation.x), Math.abs(boss.root.rotation.z));
+      maxSpinY = Math.max(maxSpinY, dy);
+      maxTilt = Math.max(maxTilt, tilt);
+      if (dy > 0.3) spinSamples++;
+      rotations.push(+dy.toFixed(2));
+    }
+    const t0 = performance.now();
+    while (boss && boss.alive && performance.now() - t0 < 2600) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+    const res = {
+      spawned: !!boss,
+      alive: boss ? boss.alive : null,
+      maxSpinY,
+      maxTilt,
+      spinSamples,
+      rotations,
+      hp0,
+      kills: (g.kills || 0) - kills0,
+      bossKills: (g.bossKills || 0) - bossKills0,
+      shredded: bp.state().gravityShredded,
+      shreddedBosses: bp.state().gravityShreddedBosses,
+      maxAngle: bp.state().gravityMaxSpinAngle,
+      spins: bp.state().gravityEnemySpins,
+      caught: bp.state().gravityCaughtSpins,
+      rootTiltAfter: boss ? Math.max(Math.abs(boss.root.rotation.x), Math.abs(boss.root.rotation.z)) : null,
+      state: g.state,
+    };
+    g.gravity.clear();
+    T.clear(g);
+    return res;
+  });
+  check(
+    'GRV-2: caught Behemoth boss visibly spins/tumbles (root rotation advances across frames)',
+    bossWell.spawned && bossWell.maxSpinY > 1.0 && bossWell.maxTilt > 0.2 && bossWell.spinSamples >= 3 && bossWell.spins >= 1 && bossWell.maxAngle > 1.0,
+    JSON.stringify({ spinY: +bossWell.maxSpinY.toFixed(2), tilt: +bossWell.maxTilt.toFixed(2), samples: bossWell.spinSamples, rot: bossWell.rotations }),
+  );
+  check(
+    'GRV-2: caught Behemoth boss is shredded (dead, kill + bossKill increment once, spin cleaned)',
+    bossWell.alive === false && bossWell.kills === 1 && bossWell.bossKills === 1 && bossWell.shredded >= 1 && bossWell.shreddedBosses >= 1 && bossWell.caught === 0 && bossWell.rootTiltAfter < 0.05 && bossWell.state === 'playing',
+    JSON.stringify({ alive: bossWell.alive, kills: bossWell.kills, bossKills: bossWell.bossKills, shredded: bossWell.shredded, bosses: bossWell.shreddedBosses, caught: bossWell.caught, tiltAfter: bossWell.rootTiltAfter }),
+  );
 
   // ---- block implosion + single active cap + reset cleanup --------------------
   const misc = await page.evaluate(async () => {

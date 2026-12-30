@@ -10,7 +10,7 @@ import fs from 'node:fs';
 const CHROME = '/Users/joereuter/Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing';
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const PAGE_URL = pathToFileURL(path.join(ROOT, 'index.html')).href;
-const SHOT_DIR = '/tmp/bp_gravity3_shots';
+const SHOT_DIR = '/tmp/bp_gravity4_shots';
 
 let passed = 0;
 let failed = 0;
@@ -79,6 +79,10 @@ await page.evaluate(() => {
     prep(g, x, z, aimX, aimY, aimZ) {
       bp.setPlayer(x, z, 0, 0);
       this.aim(g, aimX, aimY, aimZ);
+    },
+    disableProps(g) {
+      for (const b of g.world.barrels) b.dead = true;
+      for (const c of g.world.cars.list) c.alive = false;
     },
   };
   g._updateEncounters = () => {};
@@ -476,6 +480,207 @@ await page.waitForTimeout(380);
 }
 
 // ==========================================================================
+// 4b. Bosses caught in the well: visible spin/tumble + lethal shred
+// ==========================================================================
+{
+  const bossRes = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const T = window.__T;
+    T.clear(g);
+    g.gravity.clear();
+    g.gravity.resetStats();
+    T.disableProps(g);
+    T.prep(g, 0, 74, 0, 1.3, 48); // 26 m from axis → safe observer
+    const center = g.player.pos.clone().set(0, 1.3, 48);
+    const spawn = (type, x, z) => {
+      const id = bp.spawnEnemy(type, x, null, z);
+      const e = g.enemies.enemies.find((q) => q.id === id) || null;
+      if (e) e.stunT = 300;
+      return e;
+    };
+    const behemoth = spawn('behemoth', 0, 36); // 12 m from axis
+    const goliath = spawn('giant', 0, 60); // 12 m from axis
+    const kill0 = g.kills || 0;
+    const bossKill0 = g.bossKills || 0;
+    const makeTrack = (e) => ({
+      maxDrop: 0,
+      maxSpinY: 0,
+      maxTilt: 0,
+      maxShredFrac: 0,
+      aliveSamples: 0,
+      hp0: e ? e.hp : 0,
+      maxHp: e ? e.maxHp : 1,
+    });
+    const track = { behemoth: makeTrack(behemoth), goliath: makeTrack(goliath) };
+    g.gravity._spawnVortex(g, center, g.launcher.states.gravity.def);
+    const d0 = {
+      behemoth: behemoth ? Math.hypot(behemoth.pos.x - center.x, behemoth.pos.z - center.z) : 0,
+      goliath: goliath ? Math.hypot(goliath.pos.x - center.x, goliath.pos.z - center.z) : 0,
+    };
+    for (let i = 0; i < 46; i++) {
+      await new Promise((r) => setTimeout(r, 55));
+      let anyAlive = false;
+      for (const [key, e] of [['behemoth', behemoth], ['goliath', goliath]]) {
+        if (!e || !e.alive) continue;
+        anyAlive = true;
+        const tr = track[key];
+        tr.aliveSamples++;
+        const d = Math.hypot(e.pos.x - center.x, e.pos.z - center.z);
+        tr.maxDrop = Math.max(tr.maxDrop, d0[key] - d);
+        tr.maxSpinY = Math.max(tr.maxSpinY, Math.abs(e.root.rotation.y - (e.yaw || 0)));
+        tr.maxTilt = Math.max(tr.maxTilt, Math.max(Math.abs(e.root.rotation.x), Math.abs(e.root.rotation.z)));
+        tr.maxShredFrac = Math.max(tr.maxShredFrac, (tr.hp0 - e.hp) / Math.max(1, tr.maxHp));
+      }
+      if (!anyAlive) break;
+    }
+    const t0 = performance.now();
+    while ((behemoth && behemoth.alive || goliath && goliath.alive) && performance.now() - t0 < 2400) {
+      await new Promise((r) => setTimeout(r, 70));
+    }
+    const res = {
+      spawned: !!behemoth && !!goliath,
+      track,
+      behemothAlive: behemoth ? behemoth.alive : null,
+      goliathAlive: goliath ? goliath.alive : null,
+      kills: (g.kills || 0) - kill0,
+      bossKills: (g.bossKills || 0) - bossKill0,
+      shredded: bp.state().gravityShredded,
+      shreddedBosses: bp.state().gravityShreddedBosses,
+      spins: bp.state().gravityEnemySpins,
+      maxAngle: bp.state().gravityMaxSpinAngle,
+      caught: bp.state().gravityCaughtSpins,
+      tiltAfter: {
+        behemoth: behemoth ? Math.max(Math.abs(behemoth.root.rotation.x), Math.abs(behemoth.root.rotation.z)) : null,
+        goliath: goliath ? Math.max(Math.abs(goliath.root.rotation.x), Math.abs(goliath.root.rotation.z)) : null,
+      },
+      lastShred: bp.state().gravityLastShred,
+      state: g.state,
+    };
+    g.gravity.clear();
+    T.clear(g);
+    return res;
+  });
+  const bt = bossRes.track.behemoth;
+  const gt = bossRes.track.goliath;
+  check('SWALLOW: Behemoth + Goliath are dragged inward and visibly spun/tumbled across frames', bossRes.spawned && bt.maxDrop > 2 && gt.maxDrop > 2 && bt.maxSpinY > 1.0 && gt.maxSpinY > 1.0 && bt.maxTilt > 0.2 && gt.maxTilt > 0.2 && bt.aliveSamples >= 3 && gt.aliveSamples >= 3 && bossRes.spins >= 2 && bossRes.maxAngle > 1.0, JSON.stringify({ bt, gt, spins: bossRes.spins, maxAngle: bossRes.maxAngle }));
+  check('SWALLOW: proximity shred melts bosses while caught (%max-HP ticks, not chip damage)', bt.maxShredFrac > 0.03 && gt.maxShredFrac > 0.03, `behemoth=${(bt.maxShredFrac * 100).toFixed(1)}% goliath=${(gt.maxShredFrac * 100).toFixed(1)}%`);
+  check('SWALLOW: Behemoth + Goliath are shredded by the event horizon (never survive, no double kills, spin cleaned)', bossRes.behemothAlive === false && bossRes.goliathAlive === false && bossRes.kills === 2 && bossRes.bossKills === 2 && bossRes.shredded >= 2 && bossRes.shreddedBosses >= 2 && bossRes.caught === 0 && bossRes.state === 'playing' && bossRes.tiltAfter.behemoth < 0.05 && bossRes.tiltAfter.goliath < 0.05 && bossRes.lastShred && bossRes.lastShred.cause === 'core' && bossRes.lastShred.boss === true, JSON.stringify({ alive: [bossRes.behemothAlive, bossRes.goliathAlive], kills: bossRes.kills, bossKills: bossRes.bossKills, shredded: bossRes.shredded, bosses: bossRes.shreddedBosses, caught: bossRes.caught, tilt: bossRes.tiltAfter, last: bossRes.lastShred }));
+}
+
+// ==========================================================================
+// 4c. Implosion execute: a boss survivor inside the collapse radius dies once
+// ==========================================================================
+{
+  const execRes = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const T = window.__T;
+    T.clear(g);
+    g.gravity.clear();
+    g.gravity.resetStats();
+    T.disableProps(g);
+    T.prep(g, 0, 74, 0, 1.3, 48);
+    const center = g.player.pos.clone().set(0, 1.3, 48);
+    const id = bp.spawnEnemy('behemoth', 0, null, 36);
+    const boss = g.enemies.enemies.find((q) => q.id === id) || null;
+    if (boss) boss.stunT = 300;
+    const kill0 = g.kills || 0;
+    const bossKill0 = g.bossKills || 0;
+    const def = { ...g.launcher.states.gravity.def, vortexDuration: 0.4 };
+    g.gravity._spawnVortex(g, center, def);
+    await new Promise((r) => setTimeout(r, 980));
+    const res = {
+      spawned: !!boss,
+      alive: boss ? boss.alive : null,
+      executed: bp.state().gravityExecuted,
+      executedBosses: bp.state().gravityExecutedBosses,
+      kills: (g.kills || 0) - kill0,
+      bossKills: (g.bossKills || 0) - bossKill0,
+      lastImplosion: bp.state().gravityLastImplosion,
+      caught: bp.state().gravityCaughtSpins,
+      active: bp.state().activeVortices,
+      state: g.state,
+    };
+    g.gravity.clear();
+    T.clear(g);
+    return res;
+  });
+  check('SWALLOW: implosion executes a surviving boss inside collapse radius exactly once', execRes.spawned && execRes.alive === false && execRes.executed >= 1 && execRes.executedBosses >= 1 && execRes.kills === 1 && execRes.bossKills === 1 && execRes.lastImplosion && execRes.lastImplosion.executed >= 1 && execRes.lastImplosion.executedBosses >= 1 && execRes.caught === 0 && execRes.active === 0 && execRes.state === 'playing', JSON.stringify(execRes));
+}
+
+// ==========================================================================
+// 4d. Spin cleanup: release restores rotations; reset/restart clears counters
+// ==========================================================================
+{
+  const cleanup = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const T = window.__T;
+    T.clear(g);
+    g.gravity.clear();
+    g.gravity.resetStats();
+    T.disableProps(g);
+    T.prep(g, 0, 74, 0, 1.3, 48);
+    const center = g.player.pos.clone().set(0, 1.3, 48);
+    const id = bp.spawnEnemy('brute', 0, null, 36);
+    const brute = g.enemies.enemies.find((q) => q.id === id) || null;
+    if (brute) {
+      brute.hp = 5000;
+      brute.stunT = 300;
+    }
+    g.gravity._spawnVortex(g, center, { ...g.launcher.states.gravity.def, vortexDuration: 5.0 });
+    await new Promise((r) => setTimeout(r, 320));
+    const spinning = brute
+      ? {
+          alive: brute.alive,
+          spinY: Math.abs(brute.root.rotation.y - (brute.yaw || 0)),
+          tilt: Math.max(Math.abs(brute.root.rotation.x), Math.abs(brute.root.rotation.z)),
+          caught: bp.state().gravityCaughtSpins,
+          spins: bp.state().gravityEnemySpins,
+        }
+      : null;
+    g.gravity.clear();
+    const afterClear = brute
+      ? {
+          alive: brute.alive,
+          yaw: brute.yaw,
+          rotY: brute.root.rotation.y,
+          rotX: brute.root.rotation.x,
+          rotZ: brute.root.rotation.z,
+          caught: bp.state().gravityCaughtSpins,
+          active: bp.state().activeVortices,
+        }
+      : null;
+    const beforeRestart = {
+      spins: bp.state().gravityEnemySpins,
+      maxAngle: bp.state().gravityMaxSpinAngle,
+    };
+    T.clear(g);
+    bp.start();
+    await new Promise((r) => setTimeout(r, 320));
+    T.rearm();
+    const afterRestart = {
+      state: g.state,
+      active: bp.state().activeVortices,
+      markers: bp.state().gravityMarkers,
+      shredded: bp.state().gravityShredded,
+      shreddedBosses: bp.state().gravityShreddedBosses,
+      executed: bp.state().gravityExecuted,
+      executedBosses: bp.state().gravityExecutedBosses,
+      spins: bp.state().gravityEnemySpins,
+      maxAngle: bp.state().gravityMaxSpinAngle,
+      caught: bp.state().gravityCaughtSpins,
+      lastShred: bp.state().gravityLastShred,
+    };
+    return { spinning, afterClear, beforeRestart, afterRestart };
+  });
+  check('SWALLOW: caught enemy visibly spins/tumbles while held', cleanup.spinning && cleanup.spinning.alive && cleanup.spinning.spinY > 0.5 && cleanup.spinning.tilt > 0.1 && cleanup.spinning.caught === 1 && cleanup.spinning.spins === 1, JSON.stringify(cleanup.spinning));
+  check('SWALLOW: clear releases spin state and restores enemy root rotation (AI yaw intact)', cleanup.afterClear && cleanup.afterClear.alive && cleanup.afterClear.caught === 0 && cleanup.afterClear.active === 0 && Math.abs(cleanup.afterClear.rotX) < 1e-6 && Math.abs(cleanup.afterClear.rotZ) < 1e-6 && Math.abs(cleanup.afterClear.rotY - cleanup.afterClear.yaw) < 1e-6, JSON.stringify(cleanup.afterClear));
+  check('SWALLOW: restart resets shred/spin counters and last-shred debug state', cleanup.afterRestart.state === 'playing' && cleanup.afterRestart.active === 0 && cleanup.afterRestart.markers === 0 && cleanup.afterRestart.shredded === 0 && cleanup.afterRestart.shreddedBosses === 0 && cleanup.afterRestart.executed === 0 && cleanup.afterRestart.executedBosses === 0 && cleanup.afterRestart.spins === 0 && cleanup.afterRestart.maxAngle === 0 && cleanup.afterRestart.caught === 0 && cleanup.afterRestart.lastShred === null, JSON.stringify({ before: cleanup.beforeRestart, after: cleanup.afterRestart }));
+}
+
+// ==========================================================================
 // 5. FPS sanity under load (vortex + objects + 8 enemies)
 // ==========================================================================
 {
@@ -575,6 +780,92 @@ await page.waitForTimeout(380);
   });
   check('SWALLOW: screenshots captured with orbiting + swallowed props', shotState.sw.barrels + shotState.sw.cars > 0 && shotState.sw.blocks > 0 && shotState.playerState === 'playing', JSON.stringify(shotState));
   await page.evaluate(() => window.__BREAKPOINT__.game.gravity.clear());
+}
+
+// ==========================================================================
+// 7. Screenshots: spinning boss + event-horizon shred + implosion
+// ==========================================================================
+{
+  await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const T = window.__T;
+    g.gravity.clear();
+    bp.start();
+    await new Promise((r) => setTimeout(r, 320));
+    T.rearm();
+    g.gravity.clear();
+    g.gravity.resetStats();
+    T.disableProps(g);
+    const CX = -20;
+    const CZ = 40;
+    bp.setPlayer(8, 40, 0, 0); // 28 m from the well → safe observer, aimed at the singularity
+    T.aim(g, CX, 14, CZ);
+    const id = bp.spawnEnemy('behemoth', CX + 12, null, CZ); // 12 m from the axis, in view
+    const boss = g.enemies.enemies.find((q) => q.id === id) || null;
+    if (boss) boss.stunT = 300;
+    window.__bossRef = boss;
+    g.gravity._spawnVortex(g, g.player.pos.clone().set(CX, 1.3, CZ), g.launcher.states.gravity.def);
+    return !!boss;
+  });
+  await page.waitForTimeout(420);
+  const spinShot = await page.evaluate(() => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const b = window.__bossRef;
+    // Frame the spinning boss in the foreground with the singularity behind it.
+    if (b) window.__T.aim(g, b.pos.x, b.pos.y, b.pos.z);
+    return {
+      alive: b ? b.alive : null,
+      spinY: b ? +(Math.abs(b.root.rotation.y - (b.yaw || 0))).toFixed(2) : 0,
+      tilt: b ? +(Math.max(Math.abs(b.root.rotation.x), Math.abs(b.root.rotation.z))).toFixed(2) : 0,
+      hp: b ? +b.hp.toFixed(0) : 0,
+      active: bp.state().activeVortices,
+      state: g.state,
+    };
+  });
+  await page.screenshot({ path: path.join(SHOT_DIR, 'gravity4_boss_spin.png') });
+  const shredState = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const b = window.__bossRef;
+    const t0 = performance.now();
+    while (b && b.alive && performance.now() - t0 < 2800) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return {
+      alive: b ? b.alive : null,
+      shredded: bp.state().gravityShredded,
+      shreddedBosses: bp.state().gravityShreddedBosses,
+      zapsActive: g.fx.zapBeams.filter((z) => z.active).length,
+      lastShred: bp.state().gravityLastShred,
+      state: g.state,
+    };
+  });
+  await page.evaluate(() => {
+    const g = window.__BREAKPOINT__.game;
+    const b = window.__bossRef;
+    if (b) window.__T.aim(g, b.pos.x, b.pos.y + 1, b.pos.z);
+  });
+  await page.waitForTimeout(40);
+  await page.screenshot({ path: path.join(SHOT_DIR, 'gravity4_boss_shred.png') });
+  const spinPath = path.join(SHOT_DIR, 'gravity4_boss_spin.png');
+  const shredPath = path.join(SHOT_DIR, 'gravity4_boss_shred.png');
+  check(
+    'SWALLOW: boss spin screenshot captured while visibly spun/tumbled',
+    spinShot.alive === true && spinShot.spinY > 0.8 && spinShot.tilt > 0.15 && spinShot.active === 1 && spinShot.state === 'playing' && fs.existsSync(spinPath) && fs.statSync(spinPath).size > 5000,
+    JSON.stringify(spinShot),
+  );
+  check(
+    'SWALLOW: boss shred screenshot captured at event-horizon death (shreddedBosses increments)',
+    shredState.alive === false && shredState.shredded >= 1 && shredState.shreddedBosses >= 1 && shredState.lastShred && shredState.lastShred.boss === true && fs.existsSync(shredPath) && fs.statSync(shredPath).size > 5000,
+    JSON.stringify(shredState),
+  );
+  await page.evaluate(() => {
+    const g = window.__BREAKPOINT__.game;
+    g.gravity.clear();
+    window.__T.clear(g);
+  });
 }
 
 check('zero console/page errors', errs.length === 0, errs.slice(0, 4).join(' | '));

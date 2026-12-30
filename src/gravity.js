@@ -4,14 +4,20 @@ import { ARENA, BLOCK_TYPES, CELL, CHAIN_WINDOW, MAX_CHAIN, WEAPONS } from './co
 const clamp = THREE.MathUtils.clamp;
 const MAX_VORTICES = Math.max(1, WEAPONS.gravity?.maxVortices ?? 1);
 const AIR_PULL_MULT = 1.15; // direct air pull before elite resistance
+// Heavy elites/bosses still resist slightly so they read as massive, but the
+// singularity drags them in (and shreds them) like everything else.
 const PULL_RESIST = {
-  giant: 0.35,
-  behemoth: 0.35,
-  carrier: 0.35,
-  magcrane: 0.65,
-  // Air pulls multiply by AIR_PULL_MULT, so pre-divide to land on ~0.65.
-  vulture: 0.65 / AIR_PULL_MULT,
+  giant: 0.78,
+  behemoth: 0.78,
+  carrier: 0.78,
+  magcrane: 0.88,
+  // Air pulls multiply by AIR_PULL_MULT, so pre-divide to land on ~0.88.
+  vulture: 0.88 / AIR_PULL_MULT,
 };
+// Root spin/tumble rates (rad/s) applied on top of enemy yaw while caught.
+const SPIN_RATE = { heavy: 4.4, light: 6.4 };
+const TUMBLE_RATE = { heavy: 2.3, light: 3.1 };
+const TUMBLE_AMP = { heavy: 0.78, light: 0.55 };
 const STREAM_COUNT = 150;
 const MAX_ORBIT_CHUNKS = 40;
 const MAX_BLOCKS_PER_VORTEX = 32;
@@ -104,6 +110,15 @@ export class GravitySystem {
     this.swallowedScore = 0;
     this.lastSwallowed = null;
     this.swallowEvents = 0;
+    this.shredded = 0;          // enemies shredded at the event horizon
+    this.shreddedBosses = 0;
+    this.executed = 0;          // survivors executed by the implosion
+    this.executedBosses = 0;
+    this.enemySpins = 0;        // enemies that have been caught and spun
+    this.maxSpinAngle = 0;      // largest accumulated root spin (rad)
+    this.lastShred = null;
+    this.spinState = new Map();
+    this._spinFrame = 0;
 
     this.coreGeo = new THREE.SphereGeometry(1, 24, 16);
     this.ringGeo = new THREE.TorusGeometry(1, 0.04, 8, 56);
@@ -361,6 +376,10 @@ export class GravitySystem {
       gulpLightT: 0,
       orbit: null,
       swallowed: { barrels: 0, cars: 0, blocks: 0, deployables: 0 },
+      shredded: 0,
+      shreddedBosses: 0,
+      executed: 0,
+      executedBosses: 0,
     };
   }
 
@@ -475,6 +494,13 @@ export class GravitySystem {
     this.swallowedScore = 0;
     this.lastSwallowed = null;
     this.swallowEvents = 0;
+    this.shredded = 0;
+    this.shreddedBosses = 0;
+    this.executed = 0;
+    this.executedBosses = 0;
+    this.enemySpins = 0;
+    this.maxSpinAngle = 0;
+    this.lastShred = null;
   }
 
   /** Only one black hole may exist or be forming at a time. */
@@ -670,6 +696,10 @@ export class GravitySystem {
     slot.gulp = 0;
     slot.gulpLightT = 0;
     slot.swallowed = { barrels: 0, cars: 0, blocks: 0, deployables: 0 };
+    slot.shredded = 0;
+    slot.shreddedBosses = 0;
+    slot.executed = 0;
+    slot.executedBosses = 0;
     slot.orbit = { barrels: [], cars: [], blocks: [], deployables: [], blocksTaken: 0 };
     slot.group.position.copy(slot.pos);
     slot.group.visible = true;
@@ -1360,6 +1390,175 @@ export class GravitySystem {
     }
   }
 
+  _releaseEnemySpin(e) {
+    if (!e) return;
+    const st = this.spinState.get(e);
+    if (!st) return;
+    this.spinState.delete(e);
+    if (!e.root) return;
+    e.root.rotation.x = st.origX;
+    e.root.rotation.z = st.origZ;
+    e.root.rotation.y = Number.isFinite(e.yaw) ? e.yaw : 0;
+  }
+
+  _releaseAllSpins() {
+    for (const [e, st] of this.spinState) {
+      if (!e || !e.root) continue;
+      e.root.rotation.x = st.origX;
+      e.root.rotation.z = st.origZ;
+      e.root.rotation.y = Number.isFinite(e.yaw) ? e.yaw : 0;
+    }
+    this.spinState.clear();
+  }
+
+  /** Restore away-from-vortex enemies once they are no longer being caught. */
+  _cleanupSpins() {
+    for (const [e, st] of this.spinState) {
+      if (e && e.alive && st.frame === this._spinFrame) continue;
+      this.spinState.delete(e);
+      if (e && e.root) {
+        e.root.rotation.x = st.origX;
+        e.root.rotation.z = st.origZ;
+        e.root.rotation.y = Number.isFinite(e.yaw) ? e.yaw : 0;
+      }
+    }
+  }
+
+  /** Accumulate visible spin/tumble on the enemy root (AI yaw is preserved). */
+  _applyCaughtSpin(e, dt, falloff, heavy) {
+    if (!e || !e.root) return null;
+    let st = this.spinState.get(e);
+    if (!st) {
+      const seed = Number.isFinite(e.id) ? e.id : this.enemySpins + 1;
+      const key = heavy ? 'heavy' : 'light';
+      st = {
+        spin: 0,
+        tumble: Math.random() * Math.PI * 2,
+        dir: seed % 2 === 0 ? 1 : -1,
+        rate: SPIN_RATE[key] * (heavy ? 0.72 + 0.28 * falloff : 0.55 + 0.45 * falloff),
+        tumbleRate: TUMBLE_RATE[key],
+        amp: TUMBLE_AMP[key],
+        origX: e.root.rotation.x || 0,
+        origZ: e.root.rotation.z || 0,
+        frame: this._spinFrame,
+      };
+      this.spinState.set(e, st);
+      this.enemySpins++;
+    }
+    st.frame = this._spinFrame;
+    st.spin += st.dir * st.rate * dt;
+    st.tumble += st.tumbleRate * dt;
+    const absSpin = Math.abs(st.spin);
+    if (absSpin > this.maxSpinAngle) this.maxSpinAngle = absSpin;
+    e.root.position.copy(e.pos);
+    e.root.rotation.y = (Number.isFinite(e.yaw) ? e.yaw : 0) + st.spin;
+    e.root.rotation.x = st.origX + Math.sin(st.tumble) * st.amp;
+    e.root.rotation.z = st.origZ + Math.cos(st.tumble * 0.83 + 1.1) * st.amp * 0.85;
+    return st;
+  }
+
+  /**
+   * Event-horizon / implosion kill: a single lethal damageEnemy call so normal
+   * kill score, drops, bossKills and death cascades run exactly once.
+   */
+  _shredEnemy(v, e, game, cause = 'core') {
+    if (!v || !e || !e.alive || !e.pos) return false;
+    const enemies = game && game.enemies;
+    if (!enemies || typeof enemies.damageEnemy !== 'function') return false;
+    const isBoss = !!(e.boss || (e.spec && (e.spec.boss || e.spec.giant || e.spec.behemoth || e.spec.carrier)));
+    const pos = e.pos.clone();
+    this._releaseEnemySpin(e);
+    const maxHp = Number.isFinite(e.maxHp) ? Math.max(0, e.maxHp) : Math.max(0, e.spec?.hp || 0);
+    const lethal = Math.max(0, e.hp || 0) + maxHp * 2 + 9999;
+    const res = enemies.damageEnemy(e, lethal, _zero, pos);
+    if (!res || !res.killed || e.alive) return false;
+    if (cause === 'implosion') {
+      this.executed++;
+      if (isBoss) {
+        this.executedBosses++;
+        v.executedBosses = (v.executedBosses || 0) + 1;
+      }
+      v.executed = (v.executed || 0) + 1;
+    } else {
+      this.shredded++;
+      if (isBoss) {
+        this.shreddedBosses++;
+        v.shreddedBosses = (v.shreddedBosses || 0) + 1;
+      }
+      v.shredded = (v.shredded || 0) + 1;
+    }
+    this.lastShred = {
+      type: e.typeId,
+      boss: isBoss,
+      cause,
+      x: +pos.x.toFixed(2),
+      y: +pos.y.toFixed(2),
+      z: +pos.z.toFixed(2),
+      at: +v.age.toFixed(2),
+    };
+    this._shredFx(game, v, e, pos, isBoss);
+    if (game.hud && game.hud.hitmarker) game.hud.hitmarker(true);
+    return true;
+  }
+
+  /** Bounded shred FX: lightning arcs, spiral streaks, sparks and smoke. */
+  _shredFx(game, v, e, pos, boss) {
+    const fx = game && game.fx;
+    if (!fx) return;
+    const heavy = !!boss || (e && (e.radius || 0) >= 1.5);
+    if (fx.zapBeam) {
+      const arcs = heavy ? 4 : 2;
+      for (let i = 0; i < arcs; i++) {
+        _tmp2.set(pos.x + (Math.random() - 0.5) * 1.8, pos.y + (Math.random() - 0.5) * 1.8, pos.z + (Math.random() - 0.5) * 1.8);
+        fx.zapBeam(v.pos, _tmp2, i % 2 === 0 ? 0x9f7dff : 0x7fe8ff, heavy ? 0.26 : 0.18);
+      }
+    }
+    if (fx.impactSparks) fx.impactSparks(pos, heavy ? '#ffb066' : '#d6c8ff', heavy ? 2.0 : 1.1);
+    const streaks = heavy ? 12 : 6;
+    for (let i = 0; i < streaks; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = heavy ? 1.4 + Math.random() * 2.2 : 0.7 + Math.random() * 1.3;
+      const sx = pos.x + Math.cos(a) * r;
+      const sy = pos.y + (Math.random() - 0.5) * (heavy ? 2.4 : 1.2);
+      const sz = pos.z + Math.sin(a) * r;
+      emitStreak(
+        fx,
+        sx,
+        sy,
+        sz,
+        (v.pos.x - sx) * 2.6 - Math.sin(a) * 7,
+        (v.pos.y - sy) * 2.2,
+        (v.pos.z - sz) * 2.6 + Math.cos(a) * 7,
+        i % 2 === 0 ? '#e6d6ff' : '#8ff4ff',
+        '#5fe6ff',
+        heavy ? 0.34 : 0.24,
+        heavy ? 0.42 : 0.32,
+      );
+    }
+    if (fx.smoke && typeof fx.smoke.emit === 'function') {
+      const puffs = heavy ? 4 : 2;
+      for (let i = 0; i < puffs; i++) {
+        const a = Math.random() * Math.PI * 2;
+        fx.smoke.emit({
+          pos: _tmp2.set(pos.x + Math.cos(a) * 0.5, pos.y, pos.z + Math.sin(a) * 0.5),
+          vel: _tmp.set(Math.cos(a) * 2.4, 1.0 + Math.random() * 1.4, Math.sin(a) * 2.4),
+          life: 0.36 + Math.random() * 0.3,
+          size0: heavy ? 0.9 : 0.55,
+          size1: heavy ? 2.8 : 1.7,
+          color0: heavy ? '#ffcf9a' : '#d9ccff',
+          color1: '#4a3d66',
+          alpha0: 0.34,
+          alpha1: 0,
+          gravity: -0.5,
+          drag: 1.7,
+          sizePow: 0.7,
+        });
+      }
+    }
+    v.gulp = Math.min(1.5, (v.gulp || 0) + (heavy ? 0.7 : 0.4));
+    if (fx.enemyLightPulse) fx.enemyLightPulse(v.pos, '#b08cff', heavy ? 2.8 : 1.8, heavy ? 0.26 : 0.18);
+  }
+
   _pullEnemy(e, v, dt, world, playing) {
     if (!e || !e.pos) return false;
     if (!Number.isFinite(e.pos.x) || !Number.isFinite(e.pos.y) || !Number.isFinite(e.pos.z)) return false;
@@ -1371,10 +1570,14 @@ export class GravitySystem {
     const radius = v.radius || v.def?.vortexRadius || 22;
     if (horiz > radius) return false;
     const resist = PULL_RESIST[e.typeId] ?? 1;
+    const heavy = resist < 1;
     const falloff = 0.35 + 0.65 * Math.max(0, 1 - horiz / radius);
     const airMult = e.ground ? 1 : AIR_PULL_MULT;
     const speed = (v.def?.vortexPullSpeed ?? 18) * resist * falloff * airMult * step;
     const swirl = (v.def?.vortexSwirl ?? 2.4) * resist * falloff * step;
+    // Bosses ignore building collision while pulled (never stall outside the
+    // horizon); other enemies stop colliding once inside the inner half.
+    const skipBlock = heavy || horiz <= radius * 0.45;
 
     // Rotate the offset around the well axis (tangential swirl), then pull in.
     let nx = e.pos.x;
@@ -1401,7 +1604,7 @@ export class GravitySystem {
       if (e.ground) {
         const gy = world.groundHeightAt(nx, nz);
         const hitR = Math.min(1.0, (e.radius || 0.6) * 0.55);
-        if (!directlyBelow && world.sphereHit(_tmp.set(nx, gy + (e.spec?.centerH || 0), nz), hitR)) {
+        if (!skipBlock && !directlyBelow && world.sphereHit(_tmp.set(nx, gy + (e.spec?.centerH || 0), nz), hitR)) {
           // Slide on one axis rather than clipping into geometry.
           const moveX = nx - e.pos.x;
           const moveZ = nz - e.pos.z;
@@ -1432,7 +1635,7 @@ export class GravitySystem {
         const liftK = 1 - Math.exp(-(v.def?.vortexLiftRate ?? 4.0) * falloff * resist * step);
         let ny = curY + (v.pos.y - curY) * liftK;
         ny = clamp(ny, gy + 0.4, v.pos.y + 2.0);
-        if (!directlyBelow && world.sphereHit(_tmp.set(nx, ny, nz), hitR)) return false;
+        if (!skipBlock && !directlyBelow && world.sphereHit(_tmp.set(nx, ny, nz), hitR)) return false;
         if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) return false;
         e.pos.set(nx, ny, nz);
       }
@@ -1444,7 +1647,7 @@ export class GravitySystem {
     }
     if (e.root) {
       e.root.position.copy(e.pos);
-      e.root.rotation.y += swirl * 0.8;
+      this._applyCaughtSpin(e, step, falloff, heavy);
     }
     if (!directlyBelow && playing && e.vel && typeof e.vel.addScaledVector === 'function') {
       // Small inward nudge keeps AI momentum from fighting the pull.
@@ -1619,6 +1822,9 @@ export class GravitySystem {
       this._swallowRemainingOrbits(v, game);
       this._restoreOrbits(v, game);
     }
+    // Nothing stays tumbled after the collapse (dead big bosses keep their
+    // own death animation; only living enemies are restored here).
+    this._releaseAllSpins();
     if (this.vortices.length === 0) this._setWarpOverlay(0);
     if (!game || !game.world) return;
 
@@ -1633,6 +1839,8 @@ export class GravitySystem {
 
     let res = null;
     let enemyRes = { kills: 0 };
+    let executed = 0;
+    let executedBosses = 0;
     if (active) {
       // Ground-projected block damage so the collapse guts the selected block area.
       res = game.world.applyExplosion(groundPos, radius, (def.implodeBlockDamage ?? 220) * dmgScale, {});
@@ -1641,6 +1849,22 @@ export class GravitySystem {
         : { kills: 0 };
       if (game.deployables && typeof game.deployables.damageArea === 'function') {
         game.deployables.damageArea(groundPos, radius * 0.7, (def.implodeEnemyDamage ?? 360) * 0.35 * dmgScale, { source: 'gravity' });
+      }
+      // Implosion execute: anything still alive inside the collapse radius is
+      // shredded outright (bosses included) so no survivor escapes the well.
+      if (game.enemies && Array.isArray(game.enemies.enemies)) {
+        const snapshot = game.enemies.enemies.slice();
+        for (const e of snapshot) {
+          if (!e || !e.alive || !e.pos) continue;
+          const d = Math.hypot(e.pos.x - pos.x, e.pos.z - pos.z);
+          if (d > radius) continue;
+          const bossesBefore = this.executedBosses;
+          if (this._shredEnemy(v, e, game, 'implosion')) {
+            executed++;
+            if (this.executedBosses > bossesBefore) executedBosses++;
+          }
+        }
+        enemyRes.kills = (enemyRes.kills || 0) + executed;
       }
     }
 
@@ -1673,6 +1897,10 @@ export class GravitySystem {
       radius,
       destroyed: res ? res.destroyedCount : 0,
       kills: enemyRes ? enemyRes.kills : 0,
+      executed,
+      executedBosses,
+      shredded: v.shredded || 0,
+      shreddedBosses: v.shreddedBosses || 0,
       swallowed: swallowedSnapshot,
     };
 
@@ -1769,10 +1997,16 @@ export class GravitySystem {
     if (playing) {
       // Radial pull + tangential swirl on enemies, deployables and the player.
       const list = game.enemies ? game.enemies.enemies : null;
+      const killR = def.coreKillRadius ?? 4.4;
       if (list) {
         for (let i = 0; i < list.length; i++) {
           const e = list[i];
           if (!e || !e.alive) continue;
+          // Event horizon: anything reaching the core is shredded outright.
+          if (Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z) <= killR) {
+            this._shredEnemy(v, e, game, 'core');
+            continue;
+          }
           if (this._pullEnemy(e, v, dt, world, playing)) this.pulls++;
         }
       }
@@ -1787,13 +2021,17 @@ export class GravitySystem {
       // Self-kill / death cleared the system and hid the slot.
       if (!v.active || game.state !== 'playing') return;
 
-      // Tick damage with falloff, including resistant elites/bosses.
+      // Escalating tick damage: base DoT ramps sharply toward the core, plus
+      // %max-HP shred that melts anything in the inner half and always applies
+      // to heavy bosses/elites caught in the pull.
       v.tickAcc += dt;
       const interval = def.vortexTickInterval ?? 0.35;
       if (v.tickAcc >= interval) {
         const dmgScale = typeof game._damageScale === 'function' ? game._damageScale() : 1;
         const steps = Math.min(4, Math.floor(v.tickAcc / interval));
         v.tickAcc %= interval;
+        const shredFrac = def.vortexShredMaxHpFrac ?? 0.12;
+        const innerR = v.radius * 0.75;
         for (let s = 0; s < steps; s++) {
           if (list) {
             for (let i = 0; i < list.length; i++) {
@@ -1801,12 +2039,18 @@ export class GravitySystem {
               if (!e || !e.alive) continue;
               const d = Math.hypot(e.pos.x - v.pos.x, e.pos.z - v.pos.z);
               if (d > v.radius) continue;
-              const fall = 0.5 + 0.5 * Math.max(0, 1 - d / v.radius);
-              const dmg = (def.vortexTickDamage ?? 32) * interval * fall * dmgScale;
+              const prox = Math.max(0, 1 - d / v.radius);
+              const fall = 0.15 + 0.85 * Math.pow(prox, 1.6);
+              let dmg = (def.vortexTickDamage ?? 32) * interval * fall * dmgScale;
+              const heavy = (PULL_RESIST[e.typeId] ?? 1) < 1;
+              const maxHp = Number.isFinite(e.maxHp) ? Math.max(1, e.maxHp) : Math.max(1, e.spec?.hp || 1);
+              const inner = Math.max(0, 1 - d / innerR);
+              const shredInner = heavy ? 0.35 + 0.65 * inner : inner;
+              if (shredInner > 0) dmg += maxHp * shredFrac * shredInner * interval * dmgScale;
               const hitPos = e.pos.clone();
               const res = game.enemies.damageEnemy(e, dmg, _zero, hitPos);
               if (res && res.killed && game.hud && game.hud.hitmarker) game.hud.hitmarker(true);
-              emitStreak(game.fx, e.pos.x, e.pos.y + 0.2, e.pos.z, 0, 1.2, 0, '#d6c8ff', '#5fe6ff', 0.2, 0.3);
+              emitStreak(game.fx, e.pos.x, e.pos.y + 0.2, e.pos.z, 0, 1.2, 0, heavy ? '#ffd0a0' : '#d6c8ff', '#5fe6ff', heavy ? 0.26 : 0.2, 0.3);
             }
           }
           if (game.deployables && Array.isArray(game.deployables.list)) {
@@ -1873,6 +2117,7 @@ export class GravitySystem {
   update(dt, game) {
     if (game) this._game = game;
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.05) : 0;
+    this._spinFrame++;
     if (this.markerSlot.active && game && game.state === 'playing') this._updateMarker(step, game);
     if (this.markers.length === 0 && this.markerSlot.active === false && this.markerSlot.group.visible) {
       this.markerSlot.group.visible = false;
@@ -1882,10 +2127,14 @@ export class GravitySystem {
       if (!v || !v.active) continue;
       this._updateVortex(v, step, game);
     }
+    // Enemies that left the pull (or died) get their original root rotations
+    // back so AI / death animations are not corrupted after release.
+    this._cleanupSpins();
   }
 
   clear() {
     this.projectiles.length = 0;
+    this._releaseAllSpins();
     const game = this._game;
     for (const v of this.vortices) {
       if (v.orbit) {
