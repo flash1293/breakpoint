@@ -32,6 +32,82 @@ const ZAP_SEGMENTS = ZAP_STRANDS * ZAP_SEG_PER_STRAND;
 const CONFETTI_COLORS = ['#ff7a5a', '#ffd166', '#5ad1e6', '#f06fae', '#9be36b', '#f4f0e4'];
 const SHELL_POOL = 10;
 const STREAK_POOL = 24;
+const ROCKET_RIBBON_POOL = 64;
+const SMOKE_RIBBON_POOL = 48;
+
+// Per-style palette for rocket exhaust trails + launch backblasts.
+// Numeric hex values feed ParticleSystem.emit() (THREE.Color) and _triggerFlash.
+const ROCKET_TRAIL_STYLES = {
+  // R-6: orange/white hot core + billowing pale smoke
+  r6: {
+    hot: 0xff5a12,
+    core: 0xffd070,
+    flash: 0xfff6d8,
+    shock: 0xffe6b8,
+    ember0: 0xfff6dc,
+    ember1: 0xff7a1e,
+    ribbon: 0xffa24a,
+    smokeRibbon: 0xd8cec0,
+    smokeLight: 0xe3d7c6,
+    smokeMid: 0x73675f,
+    smokeDark: 0x5c524c,
+    smokeEdge: 0x352f2c,
+    smokeAlpha: 0.34,
+    edgeAlpha: 0.24,
+  },
+  // WASP seeker: violet/blue core + lavender-grey smoke
+  wasp: {
+    hot: 0x7a5cff,
+    core: 0xb9a4ff,
+    flash: 0xf1ecff,
+    shock: 0xe6deff,
+    ember0: 0xe9e2ff,
+    ember1: 0x6c8cff,
+    ribbon: 0x9a86ff,
+    smokeRibbon: 0xb4aed6,
+    smokeLight: 0xd8d4ea,
+    smokeMid: 0x5c5674,
+    smokeDark: 0x4e4864,
+    smokeEdge: 0x2a263a,
+    smokeAlpha: 0.32,
+    edgeAlpha: 0.22,
+  },
+  // Rocketeer: orange/red core + dark smoke
+  rocketeer: {
+    hot: 0xff3a10,
+    core: 0xff8a4a,
+    flash: 0xffe8c8,
+    shock: 0xffe2b8,
+    ember0: 0xffd9a0,
+    ember1: 0xff4a12,
+    ribbon: 0xff6a2a,
+    smokeRibbon: 0x6d625b,
+    smokeLight: 0x6a5c54,
+    smokeMid: 0x3a312d,
+    smokeDark: 0x312a27,
+    smokeEdge: 0x1a1614,
+    smokeAlpha: 0.36,
+    edgeAlpha: 0.28,
+  },
+  // Behemoth heavy siege shell: heavy dark smoke + deep orange core
+  behemoth: {
+    hot: 0xff5a1a,
+    core: 0xffb060,
+    flash: 0xfff0d0,
+    shock: 0xffd9a8,
+    ember0: 0xffdcae,
+    ember1: 0xff6a20,
+    ribbon: 0xff7a2a,
+    smokeRibbon: 0x554c46,
+    smokeLight: 0x4e453f,
+    smokeMid: 0x2b2522,
+    smokeDark: 0x241f1d,
+    smokeEdge: 0x120f0e,
+    smokeAlpha: 0.44,
+    edgeAlpha: 0.32,
+  },
+};
+const _ribbonTarget = new THREE.Vector3();
 
 // ---------------------------------------------------------------------------
 // Soft, camera-facing point particles with per-particle colour / size / alpha
@@ -2213,6 +2289,82 @@ export class FX {
       });
     }
 
+    // pooled rocket exhaust ribbons: additive core line + soft normal-blend smoke line
+    this.rocketRibbons = [];
+    this.rocketRibbonCursor = 0;
+    this.smokeRibbons = [];
+    this.smokeRibbonCursor = 0;
+    const ribbonGeo = new THREE.BoxGeometry(1, 1, 1);
+    for (let i = 0; i < ROCKET_RIBBON_POOL; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: glowTexture,
+        color: 0xffa24a,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(ribbonGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 7;
+      scene.add(mesh);
+      this.rocketRibbons.push({
+        mesh,
+        mat,
+        active: false,
+        age: 0,
+        life: 0.17,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        len: 1,
+        thick: 0.2,
+        alpha: 0.82,
+      });
+    }
+    for (let i = 0; i < SMOKE_RIBBON_POOL; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: glowTexture,
+        color: 0xd8cec0,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(ribbonGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 4;
+      scene.add(mesh);
+      this.smokeRibbons.push({
+        mesh,
+        mat,
+        active: false,
+        age: 0,
+        life: 0.42,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        len: 1,
+        thick: 0.55,
+        alpha: 0.18,
+      });
+    }
+    // rocket trail / launch telemetry (tests + perf review)
+    this.rocketFxStats = {
+      trailTicks: 0,
+      styles: { r6: 0, wasp: 0, rocketeer: 0, behemoth: 0 },
+      launches: 0,
+      launchBursts: 0,
+      ribbons: 0,
+      smokeRibbons: 0,
+      shockDiamonds: 0,
+      embers: 0,
+      smokePuffs: 0,
+    };
+
     // hitscan tracer streaks
     this.tracers = [];
     this.tracerCursor = 0;
@@ -3476,6 +3628,29 @@ export class FX {
     return this.shells.trigger(x, y, z, opts);
   }
 
+  _triggerRibbon(pool, cursorField, x, y, z, vx, vy, vz, life, len, thick, alpha, color) {
+    if (!pool.length) return null;
+    const r = pool[this[cursorField]];
+    this[cursorField] = (this[cursorField] + 1) % pool.length;
+    r.active = true;
+    r.age = 0;
+    r.life = Math.max(0.05, life);
+    r.len = len;
+    r.thick = thick;
+    r.alpha = alpha;
+    r.pos.set(x, y, z);
+    r.vel.set(vx, vy, vz);
+    r.mesh.position.set(x, y, z);
+    _ribbonTarget.set(x + vx, y + vy, z + vz);
+    if (Math.abs(vx) + Math.abs(vy) + Math.abs(vz) < 1e-4) _ribbonTarget.set(x, y, z - 1);
+    r.mesh.lookAt(_ribbonTarget);
+    r.mesh.scale.set(thick, thick, len);
+    r.mat.color.set(color);
+    r.mat.opacity = alpha;
+    r.mesh.visible = true;
+    return r;
+  }
+
   _triggerStreak(x, y, z, vx, vy, vz, life, len, thick, alpha, color = 0xffe6b0) {
     const s = this.streaks[this.streakCursor];
     this.streakCursor = (this.streakCursor + 1) % this.streaks.length;
@@ -4274,69 +4449,103 @@ export class FX {
     }
   }
 
+  _rocketTrailStyle(style) {
+    return ROCKET_TRAIL_STYLES[style] || ROCKET_TRAIL_STYLES.r6;
+  }
+
   /**
-   * Rocket exhaust: orange/white by default; pass a color (e.g. '#7fe8ff')
-   * for look-specific variants such as seekers.
+   * Core multi-layer rocket exhaust emitter. Draws from the shared smoke/fire
+   * particle pools plus the pooled core/smoke ribbon sets, so cadence stays
+   * bounded no matter how many rockets are airborne.
    */
-  rocketTrail(pos, vel, color = null) {
-    const hot = color || '#ff5a12';
-    const core = color || '#ffd070';
-    // grey exhaust puff
-    this.smoke.emit({
-      pos: _v1.set(pos.x + rr(-0.07, 0.07), pos.y + rr(-0.07, 0.07), pos.z + rr(-0.07, 0.07)),
-      vel: _v2.set(-vel.x * 0.035 + rr(-0.45, 0.45), -vel.y * 0.02 + rr(-0.15, 0.55), -vel.z * 0.035 + rr(-0.45, 0.45)),
-      life: rr(0.55, 0.95),
-      size0: rr(0.26, 0.38),
-      size1: rr(1.0, 1.45),
-      color0: '#e3d7c6',
-      color1: '#73675f',
-      alpha0: 0.32,
-      alpha1: 0,
-      gravity: 0.35,
-      drag: 1.3,
-      floorClamp: 0.12,
-      sizePow: 0.68,
-    });
-    // hot little flame
+  _emitRocketTrail(pos, vel, styleKey, size = 1, hotOverride = null, coreOverride = null) {
+    const pal = this._rocketTrailStyle(styleKey);
+    const stats = this.rocketFxStats;
+    const hot = hotOverride || pal.hot;
+    const core = coreOverride || pal.core;
+    const speed = Math.hypot(vel.x, vel.y, vel.z) || 1;
+    const vx = vel.x / speed;
+    const vy = vel.y / speed;
+    const vz = vel.z / speed;
+    const s = Math.max(0.55, size);
+
+    // 1. thick billowing smoke puffs (expanding, turbulent, long linger)
+    if (rand() < 0.62) {
+      this.smoke.emit({
+        pos: _v1.set(pos.x + rr(-0.08, 0.08) * s, pos.y + rr(-0.08, 0.08) * s, pos.z + rr(-0.08, 0.08) * s),
+        vel: _v2.set(
+          -vel.x * 0.02 + rr(-0.42, 0.42) * s,
+          -vel.y * 0.02 + rr(-0.1, 0.62) * s,
+          -vel.z * 0.02 + rr(-0.42, 0.42) * s,
+        ),
+        life: rr(0.95, 1.65) * (0.9 + 0.1 * s),
+        size0: rr(0.34, 0.5) * s,
+        size1: rr(1.65, 2.45) * s,
+        color0: pal.smokeLight,
+        color1: pal.smokeMid,
+        alpha0: pal.smokeAlpha,
+        alpha1: 0,
+        gravity: 0.28,
+        drag: 1.05,
+        floorClamp: 0.12,
+        sizePow: 0.7,
+      });
+      stats.smokePuffs++;
+    }
+    // 2. darker turbulent edges wrapping the bright core
+    if (rand() < 0.46) {
+      this.smoke.emit({
+        pos: _v1.set(pos.x + rr(-0.1, 0.1) * s, pos.y + rr(-0.09, 0.09) * s, pos.z + rr(-0.1, 0.1) * s),
+        vel: _v2.set(
+          -vel.x * 0.018 + rr(-0.55, 0.55) * s,
+          -vel.y * 0.015 + rr(-0.1, 0.52) * s,
+          -vel.z * 0.018 + rr(-0.55, 0.55) * s,
+        ),
+        life: rr(1.1, 1.9) * (0.9 + 0.1 * s),
+        size0: rr(0.38, 0.56) * s,
+        size1: rr(1.9, 2.9) * s,
+        color0: pal.smokeDark,
+        color1: pal.smokeEdge,
+        alpha0: pal.edgeAlpha,
+        alpha1: 0,
+        gravity: 0.24,
+        drag: 0.95,
+        floorClamp: 0.12,
+        sizePow: 0.72,
+      });
+      stats.smokePuffs++;
+    }
+
+    // 3. bright core flame streak
     this.fire.emit({
       pos: _v1.set(pos.x, pos.y, pos.z),
-      vel: _v2.set(-vel.x * 0.06 + rr(-0.3, 0.3), -vel.y * 0.06 + rr(-0.1, 0.3), -vel.z * 0.06 + rr(-0.3, 0.3)),
-      life: rr(0.16, 0.3),
-      size0: rr(0.4, 0.58),
+      vel: _v2.set(
+        -vel.x * 0.04 + rr(-0.3, 0.3),
+        -vel.y * 0.04 + rr(-0.1, 0.3),
+        -vel.z * 0.04 + rr(-0.3, 0.3),
+      ),
+      life: rr(0.15, 0.28),
+      size0: rr(0.44, 0.62) * s,
       size1: 0.06,
-      color0: '#fff6d8',
+      color0: pal.flash,
       color1: hot,
       alpha0: 0.98,
       alpha1: 0,
       drag: 2.4,
       sizePow: 0.5,
     });
-    // darker smoke edges wrap the bright exhaust core
-    if (rand() < 0.7) {
-      this.smoke.emit({
-        pos: _v1.set(pos.x + rr(-0.1, 0.1), pos.y + rr(-0.09, 0.09), pos.z + rr(-0.1, 0.1)),
-        vel: _v2.set(-vel.x * 0.025 + rr(-0.55, 0.55), -vel.y * 0.015 + rr(-0.1, 0.5), -vel.z * 0.025 + rr(-0.55, 0.55)),
-        life: rr(0.65, 1.1),
-        size0: rr(0.34, 0.5),
-        size1: rr(1.35, 2.0),
-        color0: '#6a5f58',
-        color1: '#3b3532',
-        alpha0: 0.24,
-        alpha1: 0,
-        gravity: 0.3,
-        drag: 1.15,
-        floorClamp: 0.12,
-        sizePow: 0.7,
-      });
-    }
-    if (rand() < 0.8) {
+    if (rand() < 0.82) {
       this.fire.emit({
         pos: _v1.set(pos.x, pos.y, pos.z),
-        vel: _v2.set(-vel.x * 0.08 + rr(-0.25, 0.25), -vel.y * 0.08 + rr(-0.1, 0.25), -vel.z * 0.08 + rr(-0.25, 0.25)),
+        vel: _v2.set(
+          -vel.x * 0.05 + rr(-0.25, 0.25),
+          -vel.y * 0.05 + rr(-0.1, 0.25),
+          -vel.z * 0.05 + rr(-0.25, 0.25),
+        ),
         life: rr(0.1, 0.2),
-        size0: rr(0.24, 0.36),
+        size0: rr(0.26, 0.38) * s,
         size1: 0.03,
-        color0: '#ffffff',
+        color0: 0xffffff,
         color1: core,
         alpha0: 1,
         alpha1: 0,
@@ -4344,25 +4553,285 @@ export class FX {
         sizePow: 0.5,
       });
     }
-    // stray sparks flicking off the exhaust
-    if (rand() < 0.4) {
-      const a = rand() * TAU;
-      const sp = rr(1.2, 3.6);
+
+    // 4. shock-diamond / heat flicker beads hugging the nozzle
+    const shockN = rand() < 0.7 ? 2 : 1;
+    for (let i = 0; i < shockN; i++) {
+      const back = rr(0.28, 0.72) + i * 0.22;
+      const dsz = (i === 0 ? rr(0.2, 0.3) : rr(0.12, 0.18)) * s;
       this.fire.emit({
-        pos: _v1.set(pos.x, pos.y, pos.z),
-        vel: _v2.set(-vel.x * 0.15 + Math.cos(a) * sp, -vel.y * 0.1 + rr(0.2, 2.2), -vel.z * 0.15 + Math.sin(a) * sp),
-        life: rr(0.22, 0.46),
-        size0: rr(0.07, 0.13),
+        pos: _v1.set(pos.x - vx * back, pos.y - vy * back, pos.z - vz * back),
+        vel: _v2.set(-vel.x * 0.02 + rr(-0.2, 0.2), -vel.y * 0.02 + rr(-0.1, 0.2), -vel.z * 0.02 + rr(-0.2, 0.2)),
+        life: rr(0.06, 0.13),
+        size0: dsz,
+        size1: dsz * 0.25,
+        color0: 0xffffff,
+        color1: pal.shock,
+        alpha0: 0.95,
+        alpha1: 0,
+        drag: 1.5,
+        sizePow: 0.5,
+      });
+      stats.shockDiamonds++;
+    }
+    if (rand() < 0.4) {
+      const back = rr(0.25, 0.6);
+      this.fire.emit({
+        pos: _v1.set(pos.x - vx * back + rr(-0.08, 0.08), pos.y - vy * back + rr(-0.08, 0.08), pos.z - vz * back + rr(-0.08, 0.08)),
+        vel: _v2.set(rr(-0.3, 0.3), rr(-0.1, 0.3), rr(-0.3, 0.3)),
+        life: rr(0.05, 0.1),
+        size0: rr(0.16, 0.26) * s,
         size1: 0.02,
-        color0: '#fff6dc',
-        color1: hot,
+        color0: pal.core,
+        color1: pal.hot,
+        alpha0: 0.85,
+        alpha1: 0,
+        drag: 1.8,
+        sizePow: 0.5,
+      });
+    }
+
+    // 5. pooled core ribbon gives a crisp continuous flame line
+    const ribbonLen = clamp(speed * 0.045, 0.9, 2.6) * s;
+    this._triggerRibbon(
+      this.rocketRibbons,
+      'rocketRibbonCursor',
+      pos.x - vx * ribbonLen * 0.4,
+      pos.y - vy * ribbonLen * 0.4,
+      pos.z - vz * ribbonLen * 0.4,
+      -vx * 1.1,
+      -vy * 1.1,
+      -vz * 1.1,
+      0.17,
+      ribbonLen,
+      0.2 * s,
+      0.82,
+      pal.ribbon,
+    );
+    stats.ribbons++;
+    // 6. subtle normal-blend smoke ribbon so the path reads against the skyline
+    if (rand() < 0.72) {
+      const smokeLen = clamp(speed * 0.075, 1.2, 3.6) * s;
+      this._triggerRibbon(
+        this.smokeRibbons,
+        'smokeRibbonCursor',
+        pos.x - vx * smokeLen * 0.45,
+        pos.y - vy * smokeLen * 0.45,
+        pos.z - vz * smokeLen * 0.45,
+        -vx * 1.4,
+        -vy * 1.4,
+        -vz * 1.4,
+        0.42,
+        smokeLen,
+        0.55 * s,
+        pal.edgeAlpha * 0.72,
+        pal.smokeRibbon,
+      );
+      stats.smokeRibbons++;
+    }
+
+    // 7. glowing embers / sparks flicking off the exhaust
+    const emberCount = rand() < 0.35 ? 2 : 1;
+    for (let i = 0; i < emberCount; i++) {
+      if (i === 1 && rand() < 0.45) break;
+      const a = rand() * TAU;
+      const sp = rr(1.2, 3.8) * s;
+      const back = rr(0.2, 0.7);
+      this.fire.emit({
+        pos: _v1.set(pos.x - vx * back, pos.y - vy * back, pos.z - vz * back),
+        vel: _v2.set(
+          -vel.x * 0.12 + Math.cos(a) * sp,
+          -vel.y * 0.1 + rr(0.2, 2.2) * s,
+          -vel.z * 0.12 + Math.sin(a) * sp,
+        ),
+        life: rr(0.22, 0.5),
+        size0: rr(0.07, 0.14) * s,
+        size1: 0.02,
+        color0: pal.ember0,
+        color1: pal.ember1,
         alpha0: 0.95,
         alpha1: 0,
         gravity: -6,
         drag: 0.9,
         sizePow: 0.5,
       });
+      stats.embers++;
     }
+  }
+
+  /**
+   * Rocket exhaust: orange/white by default; pass a color (e.g. '#7fe8ff')
+   * for look-specific variants, or opts.style for the richer palettes
+   * ('r6' | 'wasp' | 'rocketeer' | 'behemoth').
+   */
+  rocketTrail(pos, vel, color = null, opts = null) {
+    if (!pos || !vel) return;
+    const style = opts && opts.style && ROCKET_TRAIL_STYLES[opts.style] ? opts.style : 'r6';
+    const size = opts && Number.isFinite(opts.size) ? opts.size : 1;
+    const stats = this.rocketFxStats;
+    stats.trailTicks++;
+    stats.styles[style] = (stats.styles[style] || 0) + 1;
+    this._emitRocketTrail(pos, vel, style, size, color, color);
+  }
+
+  /** Heavy enemy rocket/shell exhaust (Rocketeer orange/dark, Behemoth dark). */
+  enemyRocketTrail(pos, vel, kind = 'rocketeer') {
+    if (!pos || !vel) return;
+    const style = kind === 'behemoth' ? 'behemoth' : 'rocketeer';
+    const stats = this.rocketFxStats;
+    stats.trailTicks++;
+    stats.styles[style] = (stats.styles[style] || 0) + 1;
+    this._emitRocketTrail(pos, vel, style, style === 'behemoth' ? 1.4 : 1.05);
+  }
+
+  /**
+   * Launch backblast: expanding smoke ring + hot flame gust + spark spray + flash.
+   * Shared by player R-6/WASP launches and enemy Rocketeer/Behemoth shots.
+   */
+  rocketLaunch(pos, dir, style = 'r6') {
+    if (!pos) return;
+    const pal = this._rocketTrailStyle(style);
+    const stats = this.rocketFxStats;
+    const scale = style === 'behemoth' ? 1.55 : style === 'rocketeer' ? 1.15 : 1.0;
+    let dx = dir && Number.isFinite(dir.x) ? dir.x : 0;
+    let dy = dir && Number.isFinite(dir.y) ? dir.y : 0;
+    let dz = dir && Number.isFinite(dir.z) ? dir.z : -1;
+    const dl = Math.hypot(dx, dy, dz) || 1;
+    dx /= dl;
+    dy /= dl;
+    dz /= dl;
+    // perpendicular basis (a, b) around the launch axis
+    let ux = 0;
+    let uy = 1;
+    let uz = 0;
+    if (Math.abs(dy) > 0.9) {
+      ux = 1;
+      uy = 0;
+    }
+    let ax = dy * uz - dz * uy;
+    let ay = dz * ux - dx * uz;
+    let az = dx * uy - dy * ux;
+    const al = Math.hypot(ax, ay, az) || 1;
+    ax /= al;
+    ay /= al;
+    az /= al;
+    const bx = dy * az - dz * ay;
+    const by = dz * ax - dx * az;
+    const bz = dx * ay - dy * ax;
+
+    // 1. expanding backblast smoke ring / dust kicked off the muzzle
+    const ringN = style === 'r6' ? 12 : 10;
+    for (let i = 0; i < ringN; i++) {
+      const a = (i / ringN) * TAU + rr(-0.2, 0.2);
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const rx = ax * ca + bx * sa;
+      const ry = ay * ca + by * sa;
+      const rz = az * ca + bz * sa;
+      const out = rr(2.4, 5.2) * scale;
+      const back = rr(1.2, 3.4) * scale;
+      const r0 = rr(0.15, 0.4);
+      this.smoke.emit({
+        pos: _v1.set(pos.x + rx * r0 - dx * 0.15, pos.y + ry * r0 - dy * 0.15, pos.z + rz * r0 - dz * 0.15),
+        vel: _v2.set(rx * out - dx * back + rr(-0.3, 0.3), ry * out - dy * back + rr(0.1, 0.7), rz * out - dz * back + rr(-0.3, 0.3)),
+        life: rr(0.8, 1.45),
+        size0: rr(0.32, 0.5) * scale,
+        size1: rr(1.7, 2.6) * scale,
+        color0: pal.smokeLight,
+        color1: pal.smokeMid,
+        alpha0: 0.36,
+        alpha1: 0,
+        gravity: 0.25,
+        drag: 1.5,
+        floorClamp: 0.12,
+        sizePow: 0.68,
+      });
+      stats.smokePuffs++;
+    }
+    // 2. hot flame gust out of the nozzle
+    for (let i = 0; i < 7; i++) {
+      const a = rand() * TAU;
+      const r = rr(0.4, 1.4) * scale;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const rx = ax * ca + bx * sa;
+      const ry = ay * ca + by * sa;
+      const rz = az * ca + bz * sa;
+      const f0 = rr(0.05, 0.35);
+      const fwd = rr(2.5, 6.5) * scale;
+      this.fire.emit({
+        pos: _v1.set(pos.x + dx * f0, pos.y + dy * f0, pos.z + dz * f0),
+        vel: _v2.set(
+          dx * fwd + rx * r + rr(-0.3, 0.3),
+          dy * fwd + ry * r + rr(0.1, 0.6),
+          dz * fwd + rz * r + rr(-0.3, 0.3),
+        ),
+        life: rr(0.16, 0.3),
+        size0: rr(0.42, 0.7) * scale,
+        size1: 0.06,
+        color0: pal.flash,
+        color1: pal.hot,
+        alpha0: 0.95,
+        alpha1: 0,
+        drag: 2.4,
+        sizePow: 0.5,
+      });
+    }
+    // 3. spark spray + lingering embers
+    for (let i = 0; i < 8; i++) {
+      const a = rand() * TAU;
+      const r = rr(0.5, 1.6) * scale;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const rx = ax * ca + bx * sa;
+      const ry = ay * ca + by * sa;
+      const rz = az * ca + bz * sa;
+      const back = rr(1.0, 4.5) * scale;
+      const fwd = rr(1.5, 5.0) * scale;
+      this.fire.emit({
+        pos: _v1.set(pos.x + dx * rr(0.05, 0.4), pos.y + dy * rr(0.05, 0.4), pos.z + dz * rr(0.05, 0.4)),
+        vel: _v2.set(rx * r + dx * fwd - dx * back, ry * r + dy * fwd - dy * back + rr(0.2, 1.2), rz * r + dz * fwd - dz * back),
+        life: rr(0.24, 0.55),
+        size0: rr(0.08, 0.15) * scale,
+        size1: 0.02,
+        color0: pal.ember0,
+        color1: pal.ember1,
+        alpha0: 0.95,
+        alpha1: 0,
+        gravity: -7,
+        drag: 0.85,
+        sizePow: 0.5,
+      });
+      stats.embers++;
+    }
+    // 4. muzzle flash + a short hot ribbon kicked backward
+    this._triggerFlash(
+      pos.x + dx * 0.25,
+      pos.y + dy * 0.25,
+      pos.z + dz * 0.25,
+      0.12,
+      0.65 * scale,
+      2.8 * scale,
+      0.58,
+      pal.flash,
+    );
+    this._triggerRibbon(
+      this.rocketRibbons,
+      'rocketRibbonCursor',
+      pos.x - dx * 0.4,
+      pos.y - dy * 0.4,
+      pos.z - dz * 0.4,
+      -dx * 3.5,
+      -dy * 3.5,
+      -dz * 3.5,
+      0.16,
+      1.3 * scale,
+      0.22 * scale,
+      0.8,
+      pal.ribbon,
+    );
+    stats.launches++;
+    stats.launchBursts++;
   }
 
   muzzle(pos, dir) {
@@ -5342,6 +5811,42 @@ export class FX {
       s.mesh.scale.set(w, w, s.len * (0.5 + 0.5 * fade));
     }
 
+    // rocket exhaust ribbons: additive core line + soft smoke line
+    for (const s of this.rocketRibbons) {
+      if (!s.active) continue;
+      s.age += dt;
+      const k = s.age / s.life;
+      if (k >= 1) {
+        s.active = false;
+        s.mesh.visible = false;
+        s.mat.opacity = 0;
+        continue;
+      }
+      s.pos.addScaledVector(s.vel, dt);
+      s.mesh.position.copy(s.pos);
+      const fade = 1 - k;
+      s.mat.opacity = s.alpha * fade * fade;
+      const w = s.thick * (0.5 + 0.65 * (1 - fade));
+      s.mesh.scale.set(w, w, s.len * (0.65 + 0.35 * fade));
+    }
+    for (const s of this.smokeRibbons) {
+      if (!s.active) continue;
+      s.age += dt;
+      const k = s.age / s.life;
+      if (k >= 1) {
+        s.active = false;
+        s.mesh.visible = false;
+        s.mat.opacity = 0;
+        continue;
+      }
+      s.pos.addScaledVector(s.vel, dt);
+      s.mesh.position.copy(s.pos);
+      const fade = 1 - k;
+      s.mat.opacity = s.alpha * fade * (0.45 + 0.55 * fade);
+      const w = s.thick * (1 + 0.9 * k);
+      s.mesh.scale.set(w, w, s.len * (0.8 + 0.4 * k));
+    }
+
     // lightning beams
     this._updateZapBeams(dt);
 
@@ -5418,6 +5923,31 @@ export class FX {
       s.mat.opacity = 0;
     }
     this.streakCursor = 0;
+    for (const s of this.rocketRibbons) {
+      s.active = false;
+      s.age = 0;
+      s.mesh.visible = false;
+      s.mat.opacity = 0;
+    }
+    this.rocketRibbonCursor = 0;
+    for (const s of this.smokeRibbons) {
+      s.active = false;
+      s.age = 0;
+      s.mesh.visible = false;
+      s.mat.opacity = 0;
+    }
+    this.smokeRibbonCursor = 0;
+    this.rocketFxStats = {
+      trailTicks: 0,
+      styles: { r6: 0, wasp: 0, rocketeer: 0, behemoth: 0 },
+      launches: 0,
+      launchBursts: 0,
+      ribbons: 0,
+      smokeRibbons: 0,
+      shockDiamonds: 0,
+      embers: 0,
+      smokePuffs: 0,
+    };
     for (const d of this.decals) {
       d.active = false;
       d.mesh.visible = false;

@@ -180,6 +180,9 @@ export class RocketSystem {
         target: null,
         reacquire: 0,
         roll: 0,
+        trailStyle: 'wasp',
+        trailOpts: { style: 'wasp' },
+        launched: false,
       });
       return;
     }
@@ -198,6 +201,9 @@ export class RocketSystem {
       age: 0,
       trailAcc: 0,
       alive: true,
+      trailStyle: 'r6',
+      trailOpts: { style: 'r6' },
+      launched: false,
     });
   }
 
@@ -257,6 +263,12 @@ export class RocketSystem {
     const def = rocket.def;
     const radius = def.rocketRadius ?? 0.085;
     if (rocket.kind === 'seeker') this._steerSeeker(rocket, dt, game);
+    if (!rocket.launched) {
+      rocket.launched = true;
+      if (game.fx && game.fx.rocketLaunch) {
+        game.fx.rocketLaunch(rocket.pos, rocket.dir || rocket.vel, rocket.trailStyle || 'r6');
+      }
+    }
 
     const dist = rocket.vel.length() * dt;
     const steps = Math.max(1, Math.min(10, Math.ceil(dist / 0.4)));
@@ -267,7 +279,7 @@ export class RocketSystem {
       rocket.trailAcc += stepDt;
       while (rocket.trailAcc >= 0.02) {
         rocket.trailAcc -= 0.02;
-        game.fx.rocketTrail(rocket.pos, rocket.vel);
+        game.fx.rocketTrail(rocket.pos, rocket.vel, null, rocket.trailOpts || null);
       }
 
       const p = rocket.pos;

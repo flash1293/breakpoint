@@ -3,6 +3,7 @@ import { ARENA, CANAL, CELL, CHUNK_LEN, DISTRICTS, ENEMIES, NUM_CHUNKS } from '.
 import { mulberry32 } from './textures.js';
 import { EXPANSION_PLUGINS, EXPANSION_PLUGIN_LIST } from './expansions/index.js';
 import { getEnemyMaterialKit } from './enemy_materials.js';
+import { BoosterFX } from './booster_fx.js';
 
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
@@ -208,6 +209,7 @@ export class EnemySystem {
     this.scene = game.scene;
     this.world = game.world;
     this.fx = game.fx;
+    this.boosterFx = new BoosterFX(this.scene, this.fx);
     this.audio = game.audio;
     this.player = game.player;
     this.time = 0;
@@ -5459,6 +5461,7 @@ export class EnemySystem {
 
   _disposeEnemyVisual(enemy) {
     if (!enemy) return;
+    if (this.boosterFx) this.boosterFx.releaseEnemy(enemy);
     if (enemy.expPlugin && typeof enemy.expPlugin.onRemove === 'function') {
       try {
         enemy.expPlugin.onRemove(this, enemy);
@@ -5578,6 +5581,7 @@ export class EnemySystem {
   }
 
   reset() {
+    if (this.boosterFx) this.boosterFx.clear();
     this.clearMines();
     this._hideShieldRings();
     for (const e of this.enemies) {
@@ -7357,6 +7361,11 @@ export class EnemySystem {
       source: enemy,
     });
     enemy.fireFlash = 1;
+    if (this.fx && this.fx.rocketLaunch) {
+      _v1.set(ox, oy, oz);
+      _v2.set(vx, vy, vz);
+      this.fx.rocketLaunch(_v1, _v2, 'rocketeer');
+    }
     if (this.audio.rocketeerLaunch) this.audio.rocketeerLaunch();
     else if (this.audio.enemyShot) this.audio.enemyShot(true);
   }
@@ -7554,6 +7563,9 @@ export class EnemySystem {
         this._updateAirEnemy(e, dt, playing, tx, ty, tz);
       }
     }
+
+    // pooled rocket-booster plumes / exhaust for airborne enemies
+    if (this.boosterFx) this.boosterFx.update(dt, this.enemies, playing);
 
     if (playing && this.expTargets.length) {
       let hasUpdaters = false;
@@ -8134,6 +8146,11 @@ export class EnemySystem {
       source: e,
     });
     e.fireFlash = 1;
+    if (this.fx && this.fx.rocketLaunch) {
+      _v1.set(ox, oy, oz);
+      _v2.set(vx, vy, vz);
+      this.fx.rocketLaunch(_v1, _v2, 'behemoth');
+    }
     if (this.fx && this.fx.dustPuff) this.fx.dustPuff(group.position, 1.15);
     if (this.audio.enemyShot) this.audio.enemyShot(true);
     else if (this.audio.artilleryFire) this.audio.artilleryFire();
@@ -12753,30 +12770,34 @@ export class EnemySystem {
         if (p.artillery || p.rocket || p.heavyShell) p.smokeAcc += h;
         while (p.trailAcc >= 0.03) {
           p.trailAcc -= 0.03;
-          this.fx.enemyTrail(
-            p.pos,
-            p.typeId === 'lancer'
-              ? '#c0a8ff'
-              : p.typeId === 'overseer'
-                ? '#b28cff'
-                : p.typeId === 'splitter'
-                  ? '#74e8ff'
-                  : p.typeId === 'behemoth'
-                    ? '#ff9a3a'
-                    : p.typeId === 'carrier'
-                      ? '#ffc45a'
-                      : p.typeId === 'artillery'
-                      ? '#ffb03a'
-                      : p.typeId === 'rocketeer'
-                        ? '#ff7040'
-                        : p.typeId === 'gnat'
-                          ? '#ffe24a'
-                          : p.heavy
-                            ? '#ff5a2a'
-                            : p.ground
-                              ? '#ffd45a'
-                              : '#ff9a3a',
-          );
+          if (p.rocket || p.heavyShell) {
+            this.fx.enemyRocketTrail(p.pos, p.vel, p.heavyShell ? 'behemoth' : 'rocketeer');
+          } else {
+            this.fx.enemyTrail(
+              p.pos,
+              p.typeId === 'lancer'
+                ? '#c0a8ff'
+                : p.typeId === 'overseer'
+                  ? '#b28cff'
+                  : p.typeId === 'splitter'
+                    ? '#74e8ff'
+                    : p.typeId === 'behemoth'
+                      ? '#ff9a3a'
+                      : p.typeId === 'carrier'
+                        ? '#ffc45a'
+                        : p.typeId === 'artillery'
+                        ? '#ffb03a'
+                        : p.typeId === 'rocketeer'
+                          ? '#ff7040'
+                          : p.typeId === 'gnat'
+                            ? '#ffe24a'
+                            : p.heavy
+                              ? '#ff5a2a'
+                              : p.ground
+                                ? '#ffd45a'
+                                : '#ff9a3a',
+            );
+          }
         }
         if ((p.artillery || p.rocket || p.heavyShell) && p.smokeAcc >= (p.rocket || p.heavyShell ? 0.05 : 0.16)) {
           p.smokeAcc = 0;
