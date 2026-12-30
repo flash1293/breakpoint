@@ -31,6 +31,7 @@ import { Input } from './input.js';
 import { Launcher } from './launcher.js';
 import { RocketSystem } from './rockets.js';
 import { GravitySystem } from './gravity.js';
+import { LancetSystem } from './lancet.js';
 import { EnemySystem } from './enemies.js';
 import { PickupSystem, PICKUP_TYPES, PICKUP_ORDER } from './pickups.js';
 import { DeployableSystem } from './deployables.js';
@@ -315,6 +316,7 @@ class Game {
     this.launcher = new Launcher(this.camera, glowTexture);
     this.rockets = new RocketSystem(this.scene, glowTexture);
     this.gravity = new GravitySystem(this.scene, glowTexture);
+    this.lancet = new LancetSystem();
     this.input = new Input(this.canvas);
     this.enemies = new EnemySystem(this);
     this.world.game = this;
@@ -966,6 +968,9 @@ class Game {
     this.launcher.reset();
     this.rockets.clear();
     if (this.gravity) this.gravity.clear();
+    if (this.gravity && this.gravity.resetStats) this.gravity.resetStats();
+    if (this.lancet) this.lancet.clear();
+    if (this.lancet && this.lancet.resetStats) this.lancet.resetStats();
     this.fx.clear();
     this.input.reset();
     this.input.fallbackLook = false;
@@ -3122,6 +3127,7 @@ class Game {
     }
     if (this.rockets && typeof this.rockets.clear === 'function') this.rockets.clear();
     if (this.gravity && typeof this.gravity.clear === 'function') this.gravity.clear();
+    if (this.lancet && typeof this.lancet.clear === 'function') this.lancet.clear();
     this.delayedBlasts.length = 0;
     this.blastQueue.length = 0;
     // Defuse armed props/cars so no stale fuse detonates at the checkpoint.
@@ -3289,25 +3295,27 @@ class Game {
     }
     _vBeamDir.divideScalar(len);
     const q = new THREE.Quaternion().setFromUnitVectors(_upVec, _vBeamDir);
+    // Layered beam: white-hot core + wider amber/gold outer glow, longer afterglow.
     this.railCore.position.copy(from);
     this.railCore.quaternion.copy(q);
-    this.railCore.scale.set(0.075, len, 0.075);
+    this.railCore.scale.set(0.09, len, 0.09);
     this.railGlow.position.copy(from);
     this.railGlow.quaternion.copy(q);
-    this.railGlow.scale.set(0.34, len, 0.34);
+    this.railGlow.scale.set(0.52, len, 0.52);
     this.railCore.visible = true;
     this.railGlow.visible = true;
-    this.railBeamT = 0.15;
+    this.railBeamT = 0.24;
     this.railCoreMat.opacity = 1;
-    this.railGlowMat.opacity = 0.72;
+    this.railGlowMat.opacity = 0.82;
   }
 
   _updateRailBeam(dt) {
     if (this.railBeamT > 0) {
       this.railBeamT = Math.max(0, this.railBeamT - dt);
-      const k = clamp(this.railBeamT / 0.15, 0, 1);
-      this.railCoreMat.opacity = k;
-      this.railGlowMat.opacity = 0.72 * k;
+      const k = clamp(this.railBeamT / 0.24, 0, 1);
+      const flick = 0.88 + 0.12 * Math.sin(this.elapsed * 92);
+      this.railCoreMat.opacity = Math.min(1, k * (0.92 + 0.08 * flick));
+      this.railGlowMat.opacity = 0.82 * k * (0.72 + 0.28 * Math.sin(this.elapsed * 71 + 1.3));
       if (this.railBeamT <= 0) this.hideRailBeam();
     }
   }
@@ -3467,6 +3475,12 @@ class Game {
     if (this.launcher.reloading) return false;
     if (!this.launcher.canFire()) return false;
     const def = this.launcher.def;
+    // GRV-2 allows only one singularity (active or forming) at a time; deny
+    // without consuming a charge when one is already open.
+    if (def.kind === 'gravity' && this.gravity && typeof this.gravity.canSelect === 'function' && !this.gravity.canSelect()) {
+      if (this.audio && typeof this.audio.empty === 'function') this.audio.empty();
+      return false;
+    }
     if (!this.launcher.fire()) return false;
 
     if (def.kind === 'hitscan') {
@@ -3846,6 +3860,7 @@ class Game {
   _fireRailgun(def) {
     if (typeof this.audio.railShot === 'function') this.audio.railShot();
     else if (this.audio.laserShot) this.audio.laserShot();
+    const shotId = (this._lancetShotId = (this._lancetShotId || 0) + 1);
 
     this.camera.updateMatrixWorld(true);
     this.camera.getWorldDirection(_vDir);
@@ -3859,9 +3874,9 @@ class Game {
     _vOrigin.copy(this.camera.position);
 
     const recoilK = this.player.aiming ? 0.68 : 1;
-    this.player.kick((def.kickPitch + Math.random() * 0.012) * recoilK, (Math.random() - 0.5) * 0.009 * recoilK);
-    this.player.addShake((def.kickShake + Math.random() * 0.06) * recoilK);
-    this.fovKick = Math.max(this.fovKick, this.player.aiming ? 1.8 : 2.8);
+    this.player.kick((def.kickPitch + Math.random() * 0.012) * recoilK, (Math.random() - 0.5) * 0.01 * recoilK);
+    this.player.addShake((def.kickShake + Math.random() * 0.08) * recoilK);
+    this.fovKick = Math.max(this.fovKick, this.player.aiming ? 2.6 : 4.0);
     this.launcher.getMuzzleWorld(_vMuzzle);
 
     const dmgMult = this._damageScale();
@@ -3926,8 +3941,23 @@ class Game {
         _vRailHit.copy(_vPoint);
         const dmg = def.damageEnemy * dmgMult * Math.pow(falloff, pen);
         const r = this.enemies.damageEnemy(enemy, dmg, _vDir, _vRailHit);
+        if (this.lancet) {
+          // RAILBURN + PLASMA PRIMING on every enemy hit.
+          this.lancet.ignite(enemy, this, shotId);
+          if (r && r.killed) this.lancet.onKill(enemy, this);
+        }
         if (r && r.hit) this.hud.hitmarker(r.killed);
-        this.fx.impactSparks(_vRailHit, '#fff2c8', 1.25);
+        this.fx.impactSparks(_vRailHit, '#fff2c8', 1.4);
+        if (this.fx.laserImpact) this.fx.laserImpact(_vRailHit, '#ffe2a8');
+        if (this.fx.enemyLightPulse) this.fx.enemyLightPulse(_vRailHit, '#ffd28a', 2.2, 0.22);
+        if (this.fx.zapBeam) {
+          _vArcPos.set(
+            _vRailHit.x + (Math.random() - 0.5) * 1.8,
+            _vRailHit.y + 0.35 + Math.random() * 0.9,
+            _vRailHit.z + (Math.random() - 0.5) * 1.8,
+          );
+          this.fx.zapBeam(_vRailHit, _vArcPos, Math.random() < 0.5 ? 0x9ff4ff : 0xffe6a8, 0.15);
+        }
         enemiesHit++;
         pen++;
         if (enemiesHit >= maxEnemies) {
@@ -3963,13 +3993,58 @@ class Game {
 
     this._setRailBeam(_vMuzzle, _vRailEnd);
     this.fx.tracer(_vMuzzle, _vRailEnd);
-    this.fx.impactSparks(_vRailEnd, '#fff2c8', 0.9);
-    this.fx.dustPuff(_vRailEnd, 0.55);
-    if (this.fx.enemyLightPulse) this.fx.enemyLightPulse(_vRailEnd, '#ffd28a', 1.6, 0.2);
-    // brief steam plume at the slug impact point
+    this.fx.impactSparks(_vRailEnd, '#fff2c8', 1.25);
+    if (this.fx.laserImpact) this.fx.laserImpact(_vRailEnd, '#fff0c8');
+    if (this.fx.sonicRing) this.fx.sonicRing(_vRailEnd, 1.9, 0xffd27a);
+    if (this.fx.dustPuff) this.fx.dustPuff(_vRailEnd, 0.55);
+    if (this.fx.enemyLightPulse) this.fx.enemyLightPulse(_vRailEnd, '#ffd28a', 2.6, 0.26);
+
+    // Muzzle shock ring + smoke/steam puffs + coil sparks.
+    if (this.fx.sonicRing) this.fx.sonicRing(_vMuzzle, 1.15, 0xffd27a);
+    if (this.fx.impactSparks) this.fx.impactSparks(_vMuzzle, '#ffe9b8', 1.0);
+    if (this.fx.enemyLightPulse) this.fx.enemyLightPulse(_vMuzzle, '#ffd27a', 1.8, 0.15);
+
+    // Plasma arcs + embers strung along the rail beam.
+    if (this.fx.zapBeam) {
+      for (let i = 0; i < 2; i++) {
+        const t0 = 0.18 + Math.random() * 0.45;
+        const t1 = Math.min(1, t0 + 0.16 + Math.random() * 0.22);
+        _vArcDir.copy(_vMuzzle).lerp(_vRailEnd, t0);
+        _vArcPos.copy(_vMuzzle).lerp(_vRailEnd, t1);
+        _vArcPos.x += (Math.random() - 0.5) * 1.1;
+        _vArcPos.y += (Math.random() - 0.5) * 1.1;
+        _vArcPos.z += (Math.random() - 0.5) * 1.1;
+        this.fx.zapBeam(_vArcDir, _vArcPos, i === 0 ? 0xfff0c4 : 0x9ff4ff, 0.17);
+      }
+    }
+    if (this.fx.fire && typeof this.fx.fire.emit === 'function') {
+      for (let i = 0; i < 16; i++) {
+        const t = Math.random();
+        _vArcDir.copy(_vMuzzle).lerp(_vRailEnd, t);
+        _vArcDir.x += (Math.random() - 0.5) * 0.4;
+        _vArcDir.y += (Math.random() - 0.5) * 0.4 + 0.1;
+        _vArcDir.z += (Math.random() - 0.5) * 0.4;
+        _vArcPos.set((Math.random() - 0.5) * 0.7, 0.5 + Math.random() * 1.8, (Math.random() - 0.5) * 0.7);
+        this.fx.fire.emit({
+          pos: _vArcDir,
+          vel: _vArcPos,
+          life: 0.32 + Math.random() * 0.55,
+          size0: 0.1 + Math.random() * 0.12,
+          size1: 0.02,
+          color0: i % 3 === 0 ? '#fffdf0' : i % 3 === 1 ? '#ffd27a' : '#9ff4ff',
+          color1: '#ff9a3a',
+          alpha0: 0.9,
+          alpha1: 0,
+          gravity: -0.4,
+          drag: 1.3,
+          sizePow: 0.5,
+        });
+      }
+    }
     if (this.fx.smoke && typeof this.fx.smoke.emit === 'function') {
-      _vPoint.copy(_vRailEnd);
+      // Brief steam plume at the impact point + muzzle coil puffs.
       for (let i = 0; i < 3; i++) {
+        _vPoint.copy(_vRailEnd);
         _vBeamDir.set((Math.random() - 0.5) * 1.1, 0.9 + Math.random() * 0.9, (Math.random() - 0.5) * 1.1);
         this.fx.smoke.emit({
           pos: _vPoint,
@@ -3986,31 +4061,42 @@ class Game {
           sizePow: 0.65,
         });
       }
+      for (let i = 0; i < 3; i++) {
+        _vPoint.copy(_vMuzzle);
+        _vBeamDir.set((Math.random() - 0.5) * 0.9, 0.7 + Math.random() * 0.8, (Math.random() - 0.5) * 0.9);
+        this.fx.smoke.emit({
+          pos: _vPoint,
+          vel: _vBeamDir,
+          life: 0.28 + Math.random() * 0.16,
+          size0: 0.12,
+          size1: 0.62,
+          color0: '#ffe9c4',
+          color1: '#9aa3ad',
+          alpha0: 0.2,
+          alpha1: 0,
+          gravity: -0.5,
+          drag: 1.8,
+          sizePow: 0.65,
+        });
+      }
     }
-    this.screenFlash = Math.max(this.screenFlash, 0.16);
+    this.screenFlash = Math.max(this.screenFlash, 0.22);
   }
 
   _fireGravity(def) {
-    if (typeof this.audio.gravityLaunch === 'function') this.audio.gravityLaunch();
-    else if (this.audio.grenadeLaunch) this.audio.grenadeLaunch();
-    else this.audio.fire();
-
+    // GRV-2 target-selection shot: no ballistic projectile is launched. The
+    // aim point gains a holographic formation marker, then the black hole
+    // opens there 10 m above the ground.
+    if (this.audio && typeof this.audio.weaponSwitch === 'function') this.audio.weaponSwitch();
     this.camera.updateMatrixWorld(true);
     this.camera.getWorldDirection(_vDir);
-    _vRight.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
-    _vUp.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
     const aimK = this.player.aiming ? 0.62 : 1;
-    this.player.kick((def.kickPitch + Math.random() * 0.006) * aimK, (Math.random() - 0.5) * 0.006 * aimK);
-    this.player.addShake(def.kickShake * aimK);
-
-    _vOrigin
-      .copy(this.camera.position)
-      .addScaledVector(_vDir, 0.55)
-      .addScaledVector(_vRight, 0.075)
-      .addScaledVector(_vUp, -0.06);
-    this.gravity.spawn(_vOrigin, _vDir, def);
+    this.player.kick((def.kickPitch + Math.random() * 0.004) * aimK, (Math.random() - 0.5) * 0.004 * aimK);
+    this.player.addShake(def.kickShake * aimK * 0.5);
     this.launcher.getMuzzleWorld(_vMuzzle);
-    this.fx.muzzle(_vMuzzle, _vDir);
+    if (this.fx.impactSparks) this.fx.impactSparks(_vMuzzle, '#c9b8ff', 0.7);
+    if (this.fx.enemyLightPulse) this.fx.enemyLightPulse(_vMuzzle, '#b08cff', 1.1, 0.14);
+    if (this.gravity && typeof this.gravity.selectTarget === 'function') this.gravity.selectTarget(this, def);
   }
 
   _castHitscan(origin, dir, range) {
@@ -5525,6 +5611,7 @@ class Game {
     this._restoreHoldSpawnOverride();
     if (this.hold) this.hold.active = false;
     if (this.gravity) this.gravity.clear();
+    if (this.lancet) this.lancet.clear();
     this._resetArcState(false);
     this.hideLaserBeam();
     this.hideRailBeam();
@@ -5545,6 +5632,7 @@ class Game {
     if (this.state !== 'playing') return;
     this._resetHold();
     if (this.gravity) this.gravity.clear();
+    if (this.lancet) this.lancet.clear();
     this._resetArcState(true);
     this.hideLaserBeam();
     this.hideRailBeam();
@@ -6317,6 +6405,7 @@ class Game {
 
     this.enemies.update(dt);
     if (this.gravity) this.gravity.update(dt, this);
+    if (this.lancet) this.lancet.update(dt, this);
     this._updateEnemyLights(dt);
     this._updateBlastQueue(dt);
     this._updateSlamImpacts();
@@ -7225,6 +7314,28 @@ class Game {
       laserBatteryPct: Math.round((this.launcher.ammo / Math.max(1, this.launcher.def.magSize)) * 100),
       activeVortices: this.gravity ? this.gravity.activeCount : 0,
       activeVortexCount: this.gravity ? this.gravity.activeCount : 0,
+      gravityMarkers: this.gravity ? this.gravity.markerCount : 0,
+      gravityTarget: this.gravity && this.gravity.target
+        ? {
+            x: +this.gravity.target.x.toFixed(2),
+            y: +this.gravity.target.y.toFixed(2),
+            z: +this.gravity.target.z.toFixed(2),
+          }
+        : null,
+      vortexCenterY: this.gravity ? +Number(this.gravity.centerY || 0).toFixed(2) : 0,
+      gravityPulls: this.gravity ? this.gravity.pulls : 0,
+      gravityPlayerPulls: this.gravity ? this.gravity.playerPulls : 0,
+      gravitySelfKills: this.gravity ? this.gravity.selfKills : 0,
+      gravityWarnings: this.gravity ? this.gravity.warnings : 0,
+      gravityOpened: this.gravity ? this.gravity.opened : 0,
+      gravityImplosions: this.gravity ? this.gravity.implosions : 0,
+      gravityLastImplosion: this.gravity ? this.gravity.lastImplosion : null,
+      lancetBurns: this.lancet ? this.lancet.burnCount : 0,
+      lancetBursts: this.lancet ? this.lancet.bursts : 0,
+      lancetRefunds: this.lancet ? this.lancet.refunds : 0,
+      lancetBurnTicks: this.lancet ? this.lancet.burnTicks : 0,
+      lancetChains: this.lancet ? this.lancet.chains : 0,
+      lancetLastBurst: this.lancet ? this.lancet.lastBurst : null,
       destroyedTotal: this.world.destroyedCount,
       regenDelay: this.player.regenDelay,
       regenerating: !!this.player.regenerating,

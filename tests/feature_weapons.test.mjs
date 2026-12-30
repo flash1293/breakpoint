@@ -583,6 +583,17 @@ await page.evaluate(() => {
       select.def.pierceEnemies === 4 && select.def.pierceBlocks === 2 && select.def.fovAim === 40,
     JSON.stringify({ mag: select.def.magSize, reload: select.def.reloadTime, cd: select.def.cooldown, range: select.def.range }),
   );
+  check(
+    'M-99: configured railburn DoT + plasma priming tuning',
+    select.def.railburnTickDamage >= 18 && select.def.railburnTickDamage <= 20 &&
+      Math.abs(select.def.railburnTickInterval - 0.35) < 0.03 && select.def.railburnDuration >= 2.0 && select.def.railburnDuration <= 2.4 &&
+      select.def.railburnMaxTargets === 6 && select.def.plasmaPrimeDelay >= 0.4 && select.def.plasmaPrimeDelay <= 0.5 &&
+      select.def.plasmaBurstRadius >= 3.5 && select.def.plasmaBurstRadius <= 4.0 &&
+      select.def.plasmaBurstEnemyDamage >= 80 && select.def.plasmaBurstEnemyDamage <= 90 &&
+      select.def.plasmaBurstBlockDamage >= 55 && select.def.plasmaBurstBlockDamage <= 65 &&
+      select.def.plasmaBurstStun >= 0.45 && select.def.plasmaBurstStun <= 0.55,
+    JSON.stringify({ dot: select.def.railburnTickDamage, iv: select.def.railburnTickInterval, dur: select.def.railburnDuration, delay: select.def.plasmaPrimeDelay, r: select.def.plasmaBurstRadius }),
+  );
 
   const shot = await page.evaluate(async () => {
     const bp = window.__BREAKPOINT__;
@@ -846,7 +857,7 @@ await page.evaluate(() => {
 }
 
 // ==========================================================================
-// GRV-2 SINGULARITY gravity launcher
+// GRV-2 SINGULARITY gravity launcher (target-selected high-altitude black hole)
 // ==========================================================================
 {
   const select = await page.evaluate(async () => {
@@ -878,14 +889,17 @@ await page.evaluate(() => {
   check('GRV-2: Digit0 selects gravity launcher', select.afterKey === 'gravity', `weapon=${select.afterKey}`);
   check('GRV-2: HUD shows 3/3 shells', select.hud.count === '3' && select.hud.max === '3', JSON.stringify(select.hud));
   check(
-    'GRV-2: configured mag/reload/cooldown/vortex/implosion tuning',
-    select.def.magSize === 3 && Math.abs(select.def.reloadTime - 2.3) < 0.01 && Math.abs(select.def.cooldown - 1.1) < 0.01 &&
-      select.def.vortexRadius >= 8.5 && select.def.vortexRadius <= 9.5 &&
-      select.def.vortexDuration >= 2.6 && select.def.vortexDuration <= 3.0 &&
-      select.def.implodeEnemyDamage >= 240 && select.def.implodeEnemyDamage <= 280 &&
-      select.def.implodeBlockDamage >= 120 && select.def.implodeBlockDamage <= 160 &&
-      select.def.implodePlayerDamage >= 8 && select.def.implodePlayerDamage <= 12,
-    JSON.stringify({ mag: select.def.magSize, vr: select.def.vortexRadius, dur: select.def.vortexDuration, ie: select.def.implodeEnemyDamage }),
+    'GRV-2: configured mag/reload/cooldown/high-altitude vortex/implosion tuning',
+    select.def.magSize === 3 && Math.abs(select.def.reloadTime - 2.5) < 0.01 && Math.abs(select.def.cooldown - 1.2) < 0.01 &&
+      select.def.centerHeight === 10 && select.def.selectTime >= 0.35 && select.def.selectTime <= 0.5 &&
+      select.def.coreRadius >= 2.5 && select.def.coreRadius <= 3.5 &&
+      select.def.vortexRadius >= 15 && select.def.vortexRadius <= 18 &&
+      select.def.vortexDuration >= 4.0 && select.def.vortexDuration <= 4.8 &&
+      select.def.implodeRadius >= 11 && select.def.implodeRadius <= 13 &&
+      select.def.implodeEnemyDamage >= 300 && select.def.implodeEnemyDamage <= 380 &&
+      select.def.implodeBlockDamage >= 180 && select.def.implodeBlockDamage <= 220 &&
+      select.def.implodePlayerDamage >= 16 && select.def.implodePlayerDamage <= 20,
+    JSON.stringify({ mag: select.def.magSize, vr: select.def.vortexRadius, dur: select.def.vortexDuration, ie: select.def.implodeEnemyDamage, cr: select.def.coreRadius }),
   );
 
   // ---- final shell auto reload plays exactly one reload SFX -------------------
@@ -896,6 +910,7 @@ await page.evaluate(() => {
     const origReload = audio.reload;
     let calls = 0;
     audio.reload = (...args) => { calls++; return origReload.apply(audio, args); };
+    g.gravity.clear();
     const st = g.launcher.states.gravity;
     st.ammo = 1;
     st.cooldown = 0;
@@ -909,6 +924,7 @@ await page.evaluate(() => {
     st.reloadT = 0;
     st.ammo = 2;
     st.cooldown = 0;
+    g.gravity.clear();
     const beforeManual = calls;
     const manual = bp.reload();
     const manualCalls = calls - beforeManual;
@@ -926,84 +942,144 @@ await page.evaluate(() => {
     JSON.stringify(reloadSfx),
   );
 
-  // ---- projectile creates vortex at impact -----------------------------------
+  // ---- target selection marker -> high-altitude black hole (no projectile) ----
   const launch = await page.evaluate(async () => {
     const bp = window.__BREAKPOINT__;
     const g = bp.game;
     const T = window.__T;
     T.clear(g);
     g.gravity.clear();
-    T.prep(g, 0, 60, 0, 0.2, 52);
+    T.disableProps(g);
+    T.prep(g, 0, 62, 0, 0.1, 42);
     const st = g.launcher.states.gravity;
     st.ammo = st.def.magSize;
     st.cooldown = 0;
     st.reloading = false;
+    const hasSpawn = typeof g.gravity.spawn === 'function';
     const fired = g.tryFire();
-    const projStart = g.gravity.projectiles.length;
-    let vort = 0;
+    const marker = {
+      markers: bp.state().gravityMarkers,
+      target: bp.state().gravityTarget,
+      vort: bp.state().activeVortices,
+      projStart: g.gravity.projectiles.length,
+      markerVisible: g.gravity.markerSlot.group.visible,
+      ammo: g.launcher.ammo,
+    };
     const t0 = performance.now();
     while (performance.now() - t0 < 1800) {
-      if (bp.state().activeVortices > 0) {
-        vort = bp.state().activeVortices;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 25));
+      if (bp.state().activeVortices > 0) break;
+      await new Promise((r) => setTimeout(r, 20));
     }
+    // let the opening bloom settle so the visual core reaches full horizon size
+    await new Promise((r) => setTimeout(r, 380));
     const v = g.gravity.vortices[0];
+    const pos = v ? [+v.pos.x.toFixed(2), +v.pos.y.toFixed(2), +v.pos.z.toFixed(2)] : null;
     const res = {
       fired,
-      projStart,
-      vort,
+      hasSpawn,
+      marker,
+      markersAfter: bp.state().gravityMarkers,
+      markerVisibleAfter: g.gravity.markerSlot.group.visible,
       activeVortexCount: bp.state().activeVortexCount,
+      vortexCenterY: bp.state().vortexCenterY,
+      targetAfter: bp.state().gravityTarget,
       projEnd: g.gravity.projectiles.length,
-      pos: v ? [+v.pos.x.toFixed(1), +v.pos.y.toFixed(1), +v.pos.z.toFixed(1)] : null,
+      pos,
+      groundY: v ? g.world.groundHeightAt(v.pos.x, v.pos.z) : null,
       radius: v ? v.radius : 0,
       duration: v ? v.duration : 0,
+      coreX: v ? v.core.scale.x : 0,
+      rings: v ? v.rings.length : 0,
+      streams: v ? v.streams.length : 0,
       ammo: g.launcher.ammo,
     };
     g.gravity.clear();
     return res;
   });
-  check('GRV-2: firing spawns projectile that becomes a vortex at impact', launch.fired && launch.projStart === 1 && launch.vort === 1 && launch.projEnd === 0 && launch.pos && launch.pos[1] >= 1.0, JSON.stringify(launch));
-  check('GRV-2: debug state exposes activeVortices count', launch.activeVortexCount === 1 && launch.ammo === 2, `count=${launch.activeVortexCount} ammo=${launch.ammo}`);
+  check(
+    'GRV-2: firing selects aim point with marker, no ballistic projectile',
+    launch.fired && launch.hasSpawn === false && launch.marker.markers === 1 && launch.marker.markerVisible &&
+      launch.marker.vort === 0 && launch.marker.projStart === 0 && launch.marker.ammo === 2 && launch.projEnd === 0,
+    JSON.stringify({ ...launch.marker, hasSpawn: launch.hasSpawn, projEnd: launch.projEnd }),
+  );
+  check(
+    'GRV-2: black hole opens at selected x/z ~10m above ground (no projectile)',
+    launch.activeVortexCount === 1 && launch.markersAfter === 0 && !launch.markerVisibleAfter &&
+      launch.pos && Math.abs(launch.pos[1] - (launch.groundY + 10)) < 0.05 && launch.vortexCenterY === launch.pos[1] &&
+      Math.abs(launch.pos[0] - launch.targetAfter.x) < 0.1 && Math.abs(launch.pos[2] - launch.targetAfter.z) < 0.1,
+    JSON.stringify({ pos: launch.pos, ground: launch.groundY, centerY: launch.vortexCenterY, target: launch.targetAfter }),
+  );
+  check(
+    'GRV-2: giant spectacle (core ~3m horizon, 4 rings, 120 pooled streams, ~16.5m pull radius)',
+    launch.coreX >= 2.5 && launch.coreX <= 3.5 && launch.rings >= 3 && launch.streams >= 80 && launch.streams <= 140 &&
+      launch.radius >= 15 && launch.radius <= 18 && launch.duration >= 4.0 && launch.duration <= 4.8,
+    JSON.stringify({ coreX: launch.coreX, rings: launch.rings, streams: launch.streams, radius: launch.radius, dur: launch.duration }),
+  );
 
-  // ---- pull + DoT ------------------------------------------------------------
+  // ---- radial pull + tangential swirl + ground lift + DoT ---------------------
   const pull = await page.evaluate(async () => {
     const bp = window.__BREAKPOINT__;
     const g = bp.game;
     const T = window.__T;
     T.clear(g);
     g.gravity.clear();
-    T.prep(g, 0, 62, 0, 1.3, 52);
-    const center = g.player.pos.clone().set(0, 1.3, 52);
+    T.disableProps(g);
+    T.prep(g, 0, 66, 0, 1.3, 48); // player 18 m from the selected axis → safe
+    const center = g.player.pos.clone().set(0, 1.3, 48);
     const def = g.launcher.states.gravity.def;
     const light = [
-      T.spawn(g, 'brute', 5.5, null, 52, 5000),
-      T.spawn(g, 'brute', -5.5, null, 52, 5000),
-      T.spawn(g, 'brute', 0, null, 57.5, 5000),
+      T.spawn(g, 'brute', 5, null, 48, 5000),
+      T.spawn(g, 'brute', -5, null, 48, 5000),
+      T.spawn(g, 'brute', 0, null, 53.5, 5000),
     ].filter(Boolean);
-    const giant = T.spawn(g, 'giant', 0, null, 46.5, 5000);
+    const giant = T.spawn(g, 'giant', 0, null, 34, 5000);
     for (const e of [...light, giant]) {
       if (!e) continue;
       e.stunT = 300;
     }
-    const distTo = (e) => Math.hypot(e.pos.x - center.x, e.pos.y - center.y, e.pos.z - center.z);
-    const before = { light: light.map(distTo), giant: distTo(giant), hp: light.map((e) => e.hp), giantHp: giant.hp };
+    const axisDist = (e) => Math.hypot(e.pos.x - 0, e.pos.z - 48);
+    const angle = (e) => Math.atan2(e.pos.x - 0, e.pos.z - 48);
+    const before = {
+      light: light.map(axisDist),
+      giant: axisDist(giant),
+      hp: light.map((e) => e.hp),
+      giantHp: giant.hp,
+      y: light.map((e) => e.pos.y),
+      ang: light.map(angle),
+    };
     g.gravity._spawnVortex(g, center, def);
+    const v = g.gravity.vortices[0];
+    const centerY = v ? v.pos.y : 0;
     await new Promise((r) => setTimeout(r, 1050));
-    const after = { light: light.map(distTo), giant: distTo(giant), hp: light.map((e) => e.hp), giantHp: giant.hp, active: bp.state().activeVortices };
+    const after = {
+      light: light.map(axisDist),
+      giant: axisDist(giant),
+      hp: light.map((e) => e.hp),
+      giantHp: giant.hp,
+      y: light.map((e) => e.pos.y),
+      ang: light.map(angle),
+      active: bp.state().activeVortices,
+      pulls: bp.state().gravityPulls,
+    };
     const lightDrop = light.map((_, i) => before.light[i] - after.light[i]);
     const giantDrop = before.giant - after.giant;
     const dot = light.map((_, i) => before.hp[i] - after.hp[i]);
-    // freeze/pull test result then clear (no implosion)
+    const giantDot = before.giantHp - after.giantHp;
+    const lift = light.map((e, i) => after.y[i] - before.y[i]);
+    const swirl = light.map((_, i) => {
+      let d = after.ang[i] - before.ang[i];
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return Math.abs(d);
+    });
     g.gravity.clear();
     T.clear(g);
-    return { before, after, lightDrop, giantDrop, dot, active: after.active };
+    return { before, after, lightDrop, giantDrop, dot, giantDot, lift, swirl, centerY, active: after.active };
   });
   check(
-    'GRV-2: vortex pulls light enemies closer over time',
-    pull.lightDrop.every((d) => d > 1.8) && pull.lightDrop.reduce((a, b) => a + b, 0) / 3 > 2.2,
-    `drops=${pull.lightDrop.map((d) => d.toFixed(1)).join(',')}`,
+    'GRV-2: vortex pulls light enemies strongly closer over time',
+    pull.lightDrop.every((d) => d > 1.5) && pull.lightDrop.reduce((a, b) => a + b, 0) / 3 > 2.0,
+    `drops=${pull.lightDrop.map((d) => d.toFixed(1)).join(',')} centerY=${pull.centerY}`,
   );
   check(
     'GRV-2: giant boss resists pull (reduced ~35%)',
@@ -1011,16 +1087,27 @@ await page.evaluate(() => {
     `giantDrop=${pull.giantDrop.toFixed(2)} lightMin=${Math.min(...pull.lightDrop).toFixed(2)}`,
   );
   check(
-    'GRV-2: vortex tick DoT (~20–28/s) damages enemies inside radius',
-    pull.dot.every((d) => d >= 12 && d <= 40),
-    `dot=${pull.dot.map((d) => d.toFixed(1)).join(',')}`,
+    'GRV-2: ground enemies are lifted off the ground toward the singularity (~10m)',
+    pull.lift.every((l) => l > 1.0) && Math.max(...pull.after.y) > 3.5,
+    `lift=${pull.lift.map((l) => l.toFixed(1)).join(',')} y=${pull.after.y.map((y) => y.toFixed(1)).join(',')} centerY=${pull.centerY}`,
   );
+  check(
+    'GRV-2: tangential swirl spins enemies around the well axis',
+    pull.swirl.every((a) => a > 0.15),
+    `swirl=${pull.swirl.map((a) => a.toFixed(2)).join(',')} rad`,
+  );
+  check(
+    'GRV-2: vortex tick DoT (~25–35/s with falloff) damages enemies inside radius, including the giant',
+    pull.dot.every((d) => d >= 12 && d <= 50) && pull.giantDot >= 5,
+    `dot=${pull.dot.map((d) => d.toFixed(1)).join(',')} giantDot=${pull.giantDot.toFixed(1)}`,
+  );
+  check('GRV-2: debug state exposes gravityPulls counter', pull.after.pulls > 0, `pulls=${pull.after.pulls}`);
 
   // ---- heavy pull resist matches documented ratios (incl. air multiplier) ----
   const pullRatios = await page.evaluate(() => {
     const g = window.__BREAKPOINT__.game;
     const center = g.player.pos.clone().set(0, 1.3, 52);
-    const v = { pos: center, radius: 9, def: { vortexPullSpeed: 11 } };
+    const v = { pos: center, radius: 16.5, def: { vortexPullSpeed: 14, vortexSwirl: 0, vortexLiftRate: 0 } };
     const world = { wallMinZ: -624, wallMaxZ: 69, groundHeightAt: () => 0, sphereHit: () => false };
     const run = (typeId, ground) => {
       const e = { typeId, ground, pos: center.clone().set(0, 1.3, 57.5), radius: 1, spec: { centerH: 1.3 }, vel: null, root: null };
@@ -1041,7 +1128,7 @@ await page.evaluate(() => {
     `vulture=${pullRatios.vulture.toFixed(3)} magcrane=${pullRatios.magcrane.toFixed(3)} giant=${pullRatios.giant.toFixed(3)}`,
   );
 
-  // ---- final implosion: enemy + player falloff + cleanup ---------------------
+  // ---- final implosion: enemy + block + player falloff + cleanup --------------
   const implode = await page.evaluate(async () => {
     const bp = window.__BREAKPOINT__;
     const g = bp.game;
@@ -1050,19 +1137,21 @@ await page.evaluate(() => {
     T.disableProps(g);
     g.gravity.clear();
     g.hurtPlayer = T.origHurt;
-    T.prep(g, 0, 60, 0, 1.3, 56);
+    T.prep(g, 0, 55, 0, 1.3, 48); // 7 m from axis → inside falloff, safe for 0.3s
     g.player.health = 100;
     g.player.shield = 0;
     g.player.shieldTimer = 0;
-    const center = g.player.pos.clone().set(2.5, 1.3, 57.0);
-    const enemy = T.spawn(g, 'brute', 3.6, null, 56.4, 5000);
+    g.player.vel.set(0, 0, 0);
+    const center = g.player.pos.clone().set(0, 1.3, 48);
+    const enemy = T.spawn(g, 'brute', 1.0, null, 48.5, 5000);
     if (enemy) enemy.stunT = 300;
-    const def = { ...g.launcher.states.gravity.def, vortexDuration: 0.55 };
+    let block = null;
+    const def = { ...g.launcher.states.gravity.def, vortexDuration: 0.3 };
     const hpBefore = enemy ? enemy.hp : 0;
     const playerBefore = g.player.health;
     g.gravity._spawnVortex(g, center, def);
     const activeAtStart = bp.state().activeVortices;
-    await new Promise((r) => setTimeout(r, 950));
+    await new Promise((r) => setTimeout(r, 800));
     const res = {
       activeAtStart,
       activeAfter: bp.state().activeVortices,
@@ -1070,16 +1159,29 @@ await page.evaluate(() => {
       enemyDmg: enemy ? hpBefore - enemy.hp : 0,
       playerDmg: playerBefore - g.player.health,
       playerHealth: g.player.health,
+      playerState: g.state,
+      implosions: bp.state().gravityImplosions,
+      last: bp.state().gravityLastImplosion,
       poolVisible: g.gravity.pool.filter((s) => s.group.visible).length,
       vortices: g.gravity.vortices.length,
     };
+    g.hurtPlayer = () => false;
     return res;
   });
-  check('GRV-2: implosion damages enemy (~260 base + ticks) inside radius', implode.activeAtStart === 1 && implode.enemyDmg > 230 && implode.enemyDmg < 420, `enemyDmg=${implode.enemyDmg.toFixed(1)}`);
-  check('GRV-2: implosion hurts player with falloff (scaled by difficulty)', implode.playerDmg > 0.5 && implode.playerDmg < 16 && implode.playerHealth < 100, `playerDmg=${implode.playerDmg.toFixed(1)} health=${implode.playerHealth.toFixed(1)}`);
+  check(
+    'GRV-2: implosion damages enemy (~340 base + falloff) at end of vortex',
+    implode.activeAtStart === 1 && implode.enemyDmg > 180 && implode.enemyDmg < 560 && implode.implosions >= 1 &&
+      implode.last && implode.last.radius >= 11 && implode.last.radius <= 13,
+    `enemyDmg=${implode.enemyDmg.toFixed(1)} last=${JSON.stringify(implode.last)}`,
+  );
+  check(
+    'GRV-2: implosion hurts nearby player with horizontal falloff (scaled by difficulty) without self-kill',
+    implode.playerDmg > 0.5 && implode.playerDmg < 22 && implode.playerHealth < 100 && implode.playerState === 'playing',
+    `playerDmg=${implode.playerDmg.toFixed(1)} health=${implode.playerHealth.toFixed(1)} state=${implode.playerState}`,
+  );
   check('GRV-2: vortex expires cleanly (pool hidden, count 0)', implode.activeAfter === 0 && implode.countAfter === 0 && implode.vortices === 0 && implode.poolVisible === 0, JSON.stringify({ after: implode.activeAfter, pool: implode.poolVisible }));
 
-  // ---- implosion block damage + limit 2 active + reset cleanup ---------------
+  // ---- block implosion + single active cap + reset cleanup --------------------
   const misc = await page.evaluate(async () => {
     const bp = window.__BREAKPOINT__;
     const g = bp.game;
@@ -1088,10 +1190,10 @@ await page.evaluate(() => {
     T.disableProps(g);
     g.gravity.clear();
     g.hurtPlayer = () => false;
-    // block implosion: pick a loaded block and spawn vortex on it
+    T.prep(g, 0, 66, 0, 1.3, 50);
     let block = null;
     for (const b of g.world.blocks.values()) {
-      if (b && b.pos && b.pos.z > 20 && b.pos.z < 65 && Math.abs(b.pos.x) < 40 && b.pos.y > 0 && b.pos.y < 5) {
+      if (b && b.pos && b.pos.z > 20 && b.pos.z < 60 && Math.abs(b.pos.x) < 30 && b.pos.y > 0 && b.pos.y < 5) {
         block = b;
         break;
       }
@@ -1101,30 +1203,40 @@ await page.evaluate(() => {
     if (block) {
       block.hp = 100000;
       block.maxHp = 100000;
-      blockPos = [block.pos.x, block.pos.y, block.pos.z];
+      blockPos = [+block.pos.x.toFixed(1), +block.pos.y.toFixed(1), +block.pos.z.toFixed(1)];
       const def = { ...g.launcher.states.gravity.def, vortexDuration: 0.35 };
-      g.gravity._spawnVortex(g, block.pos.clone(), def);
-      await new Promise((r) => setTimeout(r, 700));
+      g.gravity._spawnVortex(g, g.player.pos.clone().set(block.pos.x, 1.3, block.pos.z), def);
+      await new Promise((r) => setTimeout(r, 750));
       blockDmg = 100000 - block.hp;
     }
-    // limit 2 active vortices
+    // single active cap: spawning a second vortex replaces the first
     g.gravity.clear();
     const defLong = { ...g.launcher.states.gravity.def, vortexDuration: 5.0 };
-    const base = g.player.pos.clone().set(0, 1.3, 56);
-    const others = [g.player.pos.clone().set(0, 1.3, 56), g.player.pos.clone().set(4, 1.3, 56), g.player.pos.clone().set(-4, 1.3, 56)];
-    for (const p of others) g.gravity._spawnVortex(g, p, defLong);
+    const p1 = g.player.pos.clone().set(0, 1.3, 48);
+    const p2 = g.player.pos.clone().set(4, 1.3, 48);
+    g.gravity._spawnVortex(g, p1, defLong);
+    g.gravity._spawnVortex(g, p2, defLong);
     const maxCount = bp.state().activeVortices;
     const poolVisibleMax = g.gravity.pool.filter((s) => s.group.visible).length;
-    // reset cleanup
+    // firing while active is denied without consuming ammo
+    const st = g.launcher.states.gravity;
+    bp.selectWeapon('gravity');
+    st.ammo = 3;
+    st.cooldown = 0;
+    st.reloading = false;
+    g.player.pitch = -0.15;
+    g.player.syncCamera();
+    const denied = g.tryFire();
+    const deniedOk = !denied && g.launcher.ammo === 3;
     const beforeReset = bp.state().activeVortices;
     bp.start();
     await new Promise((r) => setTimeout(r, 300));
-    const afterReset = { vortices: bp.state().activeVortices, list: g.gravity.vortices.length, proj: g.gravity.projectiles.length, poolVisible: g.gravity.pool.filter((s) => s.group.visible).length };
-    return { blockDmg, blockPos, maxCount, poolVisibleMax, beforeReset, afterReset };
+    const afterReset = { vortices: bp.state().activeVortices, markers: bp.state().gravityMarkers, list: g.gravity.vortices.length, proj: g.gravity.projectiles.length, poolVisible: g.gravity.pool.filter((s) => s.group.visible).length, markerVisible: g.gravity.markerSlot.group.visible };
+    return { blockDmg, blockPos, maxCount, poolVisibleMax, deniedOk, beforeReset, afterReset };
   });
-  check('GRV-2: implosion damages blocks (~140)', misc.blockDmg > 70, `blockDmg=${misc.blockDmg.toFixed(1)} pos=${JSON.stringify(misc.blockPos)}`);
-  check('GRV-2: max 2 active vortices, pooled slots reused', misc.maxCount === 2 && misc.poolVisibleMax === 2, `count=${misc.maxCount} visible=${misc.poolVisibleMax}`);
-  check('GRV-2: run reset cleans up vortices + projectiles', misc.beforeReset === 2 && misc.afterReset.vortices === 0 && misc.afterReset.list === 0 && misc.afterReset.proj === 0 && misc.afterReset.poolVisible === 0, JSON.stringify(misc.afterReset));
+  check('GRV-2: implosion damages blocks (~200 via ground-projected collapse)', misc.blockDmg > 70, `blockDmg=${misc.blockDmg.toFixed(1)} pos=${JSON.stringify(misc.blockPos)}`);
+  check('GRV-2: max 1 active vortex (pooled slot reused) and firing while active is denied', misc.maxCount === 1 && misc.poolVisibleMax === 1 && misc.deniedOk && misc.beforeReset === 1, `count=${misc.maxCount} visible=${misc.poolVisibleMax} denied=${misc.deniedOk} beforeReset=${misc.beforeReset}`);
+  check('GRV-2: run reset cleans up vortices + markers + pool', misc.afterReset.vortices === 0 && misc.afterReset.markers === 0 && misc.afterReset.list === 0 && misc.afterReset.proj === 0 && misc.afterReset.poolVisible === 0 && !misc.afterReset.markerVisible, JSON.stringify(misc.afterReset));
 
   // verify gravity still works after reset (fresh run) and no errors
   const postReset = await page.evaluate(async () => {
@@ -1136,15 +1248,18 @@ await page.evaluate(() => {
     g.enemies.spawnTimer = 99999;
     bp.selectWeapon('gravity');
     await new Promise((r) => setTimeout(r, 360));
-    g.player.pitch = -0.3;
+    g.player.pitch = -0.12;
     g.player.syncCamera();
     const st = g.launcher.states.gravity;
+    st.ammo = 3;
     st.cooldown = 0;
+    st.reloading = false;
     const fired = g.tryFire();
+    const mark = bp.state().gravityMarkers;
     await new Promise((r) => setTimeout(r, 900));
-    return { fired, vort: bp.state().activeVortices, weapon: bp.state().weapon };
+    return { fired, mark, vort: bp.state().activeVortices, weapon: bp.state().weapon, state: g.state };
   });
-  check('GRV-2: launcher works after run reset', postReset.fired && postReset.vort >= 1 && postReset.weapon === 'gravity', JSON.stringify(postReset));
+  check('GRV-2: launcher works after run reset (marker → black hole at safe aim distance)', postReset.fired && postReset.mark === 1 && postReset.vort >= 1 && postReset.weapon === 'gravity' && postReset.state === 'playing', JSON.stringify(postReset));
 }
 
 // Nailer auto-reload SFX must also fire exactly once on the final round.
