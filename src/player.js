@@ -10,6 +10,27 @@ const approach = (value, target, maxDelta) => {
 };
 const clamp = THREE.MathUtils.clamp;
 
+// Camera shake tuning. Trauma is driven by a multi-frequency decaying envelope
+// (punchier than linear shake thanks to the ^1.25 response curve) plus a
+// short-lived directional push / roll kick from the blast side. All amplitudes
+// are capped so heavy chains stay readable and ADS remains usable.
+const SHAKE = {
+  maxTrauma: 1.4,
+  baseDecay: 0.62, // trauma/s decay floor
+  traumaDecay: 1.15, // extra decay per unit trauma (big blasts ring out ~1 s)
+  pitchAmp: 0.078,
+  yawAmp: 0.07,
+  rollAmp: 0.058,
+  rollCap: 0.115, // total roll clamp (rad, ~6.6 deg)
+  posJitterAmp: 0.038,
+  dirPosAmp: 0.105, // directional camera push (m)
+  dirDecay: 4.2, // directional push decay/s
+  rollKickDecay: 3.6,
+  punchDecay: 4.4,
+  aimRotScale: 0.55, // rotation shake scale while ADS
+  aimPosScale: 0.5,
+};
+
 // Ground slam tuning: airborne dive triggered by KeyC / ControlLeft (D-pad Down).
 // Power scales with the height the dive starts from, then drives radius,
 // damage, FX size, audio weight and camera shake.
@@ -125,8 +146,21 @@ export class Player {
     this.bobAmp = 0;
     this.landOffset = 0;
     this.landVel = 0;
+    this.lastLandImpact = 0;
+    this.landCount = 0;
     this.lean = 0;
     this.shake = 0;
+    this.shakeDirX = 0;
+    this.shakeDirZ = 0;
+    this.shakeDirY = 0.35;
+    this.shakeDirMag = 0;
+    this.shakeRoll = 0;
+    this.shakePunch = 0;
+    this.shakePeak = 0;
+    this.shakeCount = 0;
+    this.shakeDirAge = 99;
+    this._shakeApplied = { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0, z: 0, env: 0 };
+    this.sprintK = 0;
     this.time = 0;
     this.wasInWater = false;
 
@@ -185,8 +219,30 @@ export class Player {
     this.bobAmp = 0;
     this.landOffset = 0;
     this.landVel = 0;
+    this.lastLandImpact = 0;
+    this.landCount = 0;
     this.lean = 0;
     this.shake = 0;
+    this.shakeDirX = 0;
+    this.shakeDirZ = 0;
+    this.shakeDirY = 0.35;
+    this.shakeDirMag = 0;
+    this.shakeRoll = 0;
+    this.shakePunch = 0;
+    this.shakePeak = 0;
+    this.shakeCount = 0;
+    this.shakeDirAge = 99;
+    this.sprintK = 0;
+    if (this._shakeApplied) {
+      const a = this._shakeApplied;
+      a.pitch = 0;
+      a.yaw = 0;
+      a.roll = 0;
+      a.x = 0;
+      a.y = 0;
+      a.z = 0;
+      a.env = 0;
+    }
     this.time = 0;
     this.wasInWater = false;
     this.syncCamera();
@@ -215,8 +271,66 @@ export class Player {
     this.yaw += yawKick;
   }
 
-  addShake(amount) {
-    this.shake = Math.min(1.25, Math.max(this.shake, amount));
+  /**
+   * Add camera trauma. Optional `opts` lets blast helpers add a directional
+   * push, roll kick and quick punch (`dirX/dirZ/dirY`, `dirMag`, `roll`, `punch`).
+   * Existing single-argument callers keep working unchanged.
+   */
+  addShake(amount, opts = null) {
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    if (this.dead) return;
+    this.shake = Math.min(SHAKE.maxTrauma, Math.max(this.shake, amount));
+    if (this.shake > this.shakePeak) this.shakePeak = this.shake;
+    this.shakeCount++;
+    if (opts && typeof opts === 'object') {
+      const dx = Number(opts.dirX);
+      const dz = Number(opts.dirZ);
+      if (Number.isFinite(dx) || Number.isFinite(dz)) {
+        const fx = Number.isFinite(dx) ? dx : 0;
+        const fz = Number.isFinite(dz) ? dz : 0;
+        const len = Math.hypot(fx, fz);
+        if (len > 1e-4) {
+          this.shakeDirX = fx / len;
+          this.shakeDirZ = fz / len;
+          this.shakeDirY = Number.isFinite(opts.dirY) ? clamp(opts.dirY, -1, 1) : 0.35;
+          this.shakeDirMag = clamp(Number.isFinite(opts.dirMag) ? opts.dirMag : amount, 0, 1.35);
+          this.shakeDirAge = 0;
+        }
+      }
+      const roll = Number(opts.roll);
+      if (Number.isFinite(roll)) {
+        this.shakeRoll = clamp(this.shakeRoll + roll, -SHAKE.rollCap * 2, SHAKE.rollCap * 2);
+      }
+      const punch = Number(opts.punch);
+      if (Number.isFinite(punch)) {
+        this.shakePunch = Math.max(this.shakePunch, clamp(punch, 0, 1.4));
+      }
+    }
+  }
+
+  /** Debug telemetry for the shake model (tests / movement diagnostics). */
+  getShakeDebug() {
+    const a = this._shakeApplied || { pitch: 0, yaw: 0, roll: 0, x: 0, y: 0, z: 0, env: 0 };
+    const r = (v, d = 4) => +Number(v || 0).toFixed(d);
+    return {
+      trauma: r(this.shake),
+      peak: r(this.shakePeak),
+      count: this.shakeCount | 0,
+      env: r(a.env),
+      pitch: r(a.pitch, 5),
+      yaw: r(a.yaw, 5),
+      roll: r(a.roll, 5),
+      rollKick: r(this.shakeRoll, 5),
+      punch: r(this.shakePunch),
+      posX: r(a.x),
+      posY: r(a.y),
+      posZ: r(a.z),
+      offsetMag: r(Math.hypot(a.x || 0, a.y || 0, a.z || 0)),
+      dirX: r(this.shakeDirX, 3),
+      dirZ: r(this.shakeDirZ, 3),
+      dirMag: r(this.shakeDirMag),
+      decayRate: r(SHAKE.baseDecay + this.shake * SHAKE.traumaDecay, 3),
+    };
   }
 
   // ---- jetpack super jump -------------------------------------------------
@@ -996,8 +1110,17 @@ export class Player {
       if (impact > 3.2) {
         const strength = clamp(impact / 16, 0.25, 1);
         this.landVel -= impact * 0.034;
+        this.lastLandImpact = impact;
+        this.landCount++;
         this.audio.land(strength);
-        this.addShake(Math.min(0.35, impact * 0.018));
+        this.addShake(Math.min(0.42, impact * 0.02 + 0.04), {
+          dirY: -0.2,
+          punch: Math.min(0.5, strength * 0.45),
+        });
+        const fx = this.world && this.world.fx;
+        if (fx && typeof fx.sprintDust === 'function') {
+          fx.sprintDust(this.pos, 0, 0, 0.5 + strength * 0.75);
+        }
       }
     }
 
@@ -1010,10 +1133,14 @@ export class Player {
       this.jetFuel >= PLAYER.jetpack.minFuelToStart;
     const hSpeed = Math.hypot(this.vel.x, this.vel.z);
     this.speed2d = hSpeed;
-    const bobTarget = this.grounded ? clamp(hSpeed / PLAYER.walkSpeed, 0, 1.5) : 0;
+    // Sprint dash feedback: smoothed sprint intensity drives extra bob/sway.
+    const sprintTarget = this.sprinting && !this.aiming ? clamp((hSpeed - 5.1) / (PLAYER.sprintSpeed - 5.1), 0, 1) : 0;
+    this.sprintK += (sprintTarget - this.sprintK) * (1 - Math.exp(-(sprintTarget > this.sprintK ? 11 : 8) * dt));
+    if (this.sprintK < 0.002) this.sprintK = 0;
+    const bobTarget = this.grounded ? clamp(hSpeed / PLAYER.walkSpeed, 0, 1.5 + 0.3 * this.sprintK) : 0;
     this.bobAmp += (bobTarget - this.bobAmp) * (1 - Math.exp(-10 * dt));
     if (this.grounded && hSpeed > 0.4) {
-      this.bobPhase += dt * (3.4 + hSpeed * 1.1);
+      this.bobPhase += dt * (3.4 + hSpeed * 1.1 + this.sprintK * 1.3);
     }
 
     // landing spring (critically-ish damped)
@@ -1027,8 +1154,23 @@ export class Player {
     const leanTarget = clamp(lateral / PLAYER.sprintSpeed, -1, 1) * (this.aiming ? 0.004 : 0.011);
     this.lean += (leanTarget - this.lean) * (1 - Math.exp(-9 * dt));
 
-    // shake decay
-    this.shake = Math.max(0, this.shake - dt * (1.6 + this.shake * 2.2));
+    // shake decay: trauma rings down, directional push / roll kick / punch
+    // fade on their own faster clocks.
+    if (this.shake > 0) {
+      this.shake = Math.max(0, this.shake - dt * (SHAKE.baseDecay + this.shake * SHAKE.traumaDecay));
+    }
+    if (this.shakePunch > 0) {
+      this.shakePunch = Math.max(0, this.shakePunch - dt * (SHAKE.punchDecay + this.shakePunch * 7));
+    }
+    this.shakeDirAge += dt;
+    if (this.shakeDirMag > 0) {
+      this.shakeDirMag *= Math.exp(-SHAKE.dirDecay * dt);
+      if (this.shakeDirMag < 0.0015) this.shakeDirMag = 0;
+    }
+    if (this.shakeRoll !== 0) {
+      this.shakeRoll *= Math.exp(-SHAKE.rollKickDecay * dt);
+      if (Math.abs(this.shakeRoll) < 0.0005) this.shakeRoll = 0;
+    }
 
     this.syncCamera();
   }
@@ -1042,25 +1184,65 @@ export class Player {
 
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
-    // right vector in world space: (cos, 0, -sin)
-    cam.position.set(
-      this.pos.x + cos * bobX,
-      this.pos.y + this.eye + bobY + this.landOffset,
-      this.pos.z - sin * bobX,
-    );
 
+    // ---- upgraded trauma shake -------------------------------------------
     const t = this.time;
     const s = this.shake;
-    const shakePitch = (Math.sin(t * 73.1) * 0.6 + Math.sin(t * 41.7 + 1.3) * 0.4) * 0.034 * s;
-    const shakeYaw = (Math.sin(t * 61.3 + 0.7) * 0.6 + Math.sin(t * 37.1 + 2.1) * 0.4) * 0.028 * s;
-    const shakeRoll = Math.sin(t * 55.9 + 0.4) * 0.03 * s;
+    const env = s > 0 ? Math.pow(s, 1.25) : 0;
+    const rotScale = this.aiming ? SHAKE.aimRotScale : 1;
+    const posScale = this.aiming ? SHAKE.aimPosScale : 1;
+    const shakePitch =
+      (Math.sin(t * 71.3) * 0.5 + Math.sin(t * 43.9 + 1.3) * 0.3 + Math.sin(t * 113.7 + 2.6) * 0.2) *
+      SHAKE.pitchAmp *
+      env *
+      rotScale;
+    const shakeYaw =
+      (Math.sin(t * 59.7 + 0.7) * 0.5 + Math.sin(t * 36.1 + 2.1) * 0.3 + Math.sin(t * 97.3 + 1.1) * 0.2) *
+      SHAKE.yawAmp *
+      env *
+      rotScale;
+    const oscRoll =
+      (Math.sin(t * 53.6 + 0.4) * 0.55 + Math.sin(t * 29.3 + 1.9) * 0.45) * SHAKE.rollAmp * env * rotScale;
+    const punchPitch = this.shakePunch * Math.sin(t * 131.0 + 0.5) * 0.022 * rotScale;
+    const shakeRoll = clamp(oscRoll + this.shakeRoll * rotScale + punchPitch * 0.55, -SHAKE.rollCap, SHAKE.rollCap);
+
+    // Directional blast push + high-frequency positional jitter (capped).
+    const dirMag = this.shakeDirMag;
+    const dirEnv = dirMag > 0 ? dirMag * (0.62 + 0.38 * Math.sin(t * 44.0 + 0.7)) * posScale : 0;
+    const pushX = this.shakeDirX * dirEnv * SHAKE.dirPosAmp;
+    const pushY = this.shakeDirY * dirEnv * SHAKE.dirPosAmp * 0.6;
+    const pushZ = this.shakeDirZ * dirEnv * SHAKE.dirPosAmp;
+    const jitX = Math.cos(t * 67.1) * SHAKE.posJitterAmp * env * posScale;
+    const jitY = Math.sin(t * 79.3 + 0.4) * SHAKE.posJitterAmp * 0.8 * env * posScale;
+    const jitZ = Math.sin(t * 71.7 + 0.9) * SHAKE.posJitterAmp * env * posScale;
+    const shakeX = clamp(pushX + jitX, -0.22, 0.22);
+    const shakeY = clamp(pushY + jitY, -0.18, 0.18);
+    const shakeZ = clamp(pushZ + jitZ, -0.22, 0.22);
+
+    cam.position.set(
+      this.pos.x + cos * bobX + shakeX,
+      this.pos.y + this.eye + bobY + this.landOffset + shakeY,
+      this.pos.z - sin * bobX + shakeZ,
+    );
+
     const bobRoll = Math.cos(this.bobPhase) * 0.006 * bob;
+    // extra sprint sway reads as a subtle forward-leaning dash lean
+    const sprintRoll = this.sprintK > 0 ? (Math.sin(this.bobPhase) * 0.011 + Math.sin(this.bobPhase * 0.5) * 0.005) * this.sprintK : 0;
 
     cam.rotation.set(
-      clamp(this.pitch + shakePitch, -1.52, 1.52),
+      clamp(this.pitch + shakePitch + punchPitch, -1.52, 1.52),
       this.yaw + shakeYaw,
-      this.lean + shakeRoll + bobRoll,
+      clamp(this.lean + shakeRoll + bobRoll + sprintRoll, -SHAKE.rollCap, SHAKE.rollCap),
     );
+
+    const ap = this._shakeApplied || (this._shakeApplied = {});
+    ap.pitch = shakePitch + punchPitch;
+    ap.yaw = shakeYaw;
+    ap.roll = shakeRoll + sprintRoll;
+    ap.x = shakeX;
+    ap.y = shakeY;
+    ap.z = shakeZ;
+    ap.env = env;
   }
 
   /** World-space eye position (camera position). */

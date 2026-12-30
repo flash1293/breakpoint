@@ -403,7 +403,7 @@ class FireballShells {
 // Bouncy cosmetic chunks
 // ---------------------------------------------------------------------------
 class DebrisSystem {
-  constructor(scene, max = 280) {
+  constructor(scene, max = 480) {
     this.max = max;
     this.cursor = 0;
     this.group = new THREE.Group();
@@ -423,13 +423,23 @@ class DebrisSystem {
       ring: new THREE.TorusGeometry(0.48, 0.1, 5, 12),
       rod: new THREE.CylinderGeometry(0.07, 0.09, 1.2, 5),
       glass: new THREE.TetrahedronGeometry(0.45, 0),
+      chunk: new THREE.IcosahedronGeometry(0.34, 0),
+      flake: new THREE.BoxGeometry(0.55, 0.03, 0.4),
+      ash: new THREE.BoxGeometry(0.34, 0.02, 0.22),
     };
     this.groundFn = () => 0;
     this.smoke = null;
+    this.fire = null;
     // Debug/telemetry counters for tests and perf reviews.
     this.clock = 0;
     this.totalSpawned = 0;
     this.airSpawned = 0;
+    this.flakeSpawned = 0;
+    this.emberSpawned = 0;
+    this.activeCount = 0;
+    this.airborneCount = 0;
+    this.peakActive = 0;
+    this.peakAirborne = 0;
     this.lastProfile = 'ground';
     this.lastBurstCount = 0;
     // Short-lived world-space zones where delayed queued explosions should
@@ -452,6 +462,11 @@ class DebrisSystem {
         baseScale: new THREE.Vector3(1, 1, 1),
         restY: 0.1,
         resting: false,
+        gravityScale: 1,
+        drag: 0,
+        flutter: 0,
+        flutterPhase: 0,
+        isAir: false,
       });
     }
   }
@@ -485,6 +500,15 @@ class DebrisSystem {
           emissiveIntensity: 0.22,
           roughness: 0.12,
           metalness: 0.2,
+        });
+      } else if (kind === 'paper') {
+        m = new THREE.MeshStandardMaterial({
+          color,
+          emissive: color,
+          emissiveIntensity: 0.04,
+          roughness: 0.96,
+          metalness: 0,
+          side: THREE.DoubleSide,
         });
       } else {
         m = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.78 });
@@ -545,6 +569,9 @@ class DebrisSystem {
     shape = null,
     kind = null,
     spin = 1,
+    gravityScale = 1,
+    drag = 0,
+    flutter = 0,
   }) {
     const item = this.items[this.cursor];
     this.cursor = (this.cursor + 1) % this.max;
@@ -564,7 +591,68 @@ class DebrisSystem {
     item.life = life * rr(0.8, 1.2);
     item.active = true;
     item.resting = false;
+    item.gravityScale = gravityScale;
+    item.drag = drag;
+    item.flutter = flutter;
+    item.flutterPhase = rand() * 6.28;
+    item.isAir = true;
     this.totalSpawned++;
+    if (shape === 'flake' || shape === 'ash') this.flakeSpawned++;
+  }
+
+  /** Slow-burning glowing embers / sparks drifting out of a blast. */
+  _emberBurst(pos, count = 16, power = 1, spread = 1.5) {
+    if (!this.fire || !pos) return 0;
+    const n = Math.max(0, Math.min(44, Math.round(count)));
+    const s = Math.max(0.5, Math.min(2.2, power));
+    for (let i = 0; i < n; i++) {
+      const a = rand() * Math.PI * 2;
+      const r0 = rr(0.25, 1.1) * spread * s;
+      const sp = rr(1.2, 5.4) * Math.sqrt(s);
+      const bright = i % 4 === 0;
+      this.fire.emit({
+        pos: _v1.set(pos.x + Math.cos(a) * r0 * 0.5, Math.max(0.3, pos.y + rr(0.3, 2.2) * s), pos.z + Math.sin(a) * r0 * 0.5),
+        vel: _v2.set(Math.cos(a) * sp, rr(1.8, 6.4) * s, Math.sin(a) * sp),
+        life: rr(1.6, 3.8),
+        size0: rr(0.06, 0.15) * Math.sqrt(s),
+        size1: rr(0.02, 0.05),
+        color0: bright ? '#fff0b8' : i % 3 === 0 ? '#ffb347' : '#ff8a2a',
+        color1: bright ? '#ff9a36' : '#d83c00',
+        alpha0: 0.95,
+        alpha1: 0,
+        gravity: -1.1,
+        drag: 0.85,
+        sizePow: 0.6,
+      });
+      this.emberSpawned++;
+    }
+    return n;
+  }
+
+  /** Slow lingering smoke/dust wisps and ash motes that hang after a blast. */
+  _airWisps(pos, count = 4, power = 1, ground = 0.65) {
+    if (!this.smoke || !pos) return;
+    const n = Math.max(0, Math.min(10, Math.round(count)));
+    const s = Math.max(0.6, Math.min(1.8, power));
+    for (let i = 0; i < n; i++) {
+      const a = rand() * Math.PI * 2;
+      const r0 = rr(0.3, 1.6) * s;
+      this.smoke.emit({
+        pos: _v1.set(pos.x + Math.cos(a) * r0, Math.max(0.35, pos.y + rr(0.4, 2.2) * s), pos.z + Math.sin(a) * r0),
+        vel: _v2.set(rr(-0.35, 0.35), rr(0.45, 1.35), rr(-0.35, 0.35)),
+        life: rr(2.6, 4.6),
+        size0: rr(0.9, 1.5) * s,
+        size1: rr(3.4, 5.2) * s,
+        color0: i % 2 === 0 ? '#6b615a' : '#857a70',
+        color1: '#a99c90',
+        alpha0: 0.16 + 0.06 * Math.min(1, s - 0.6),
+        alpha1: 0,
+        gravity: ground * 0.4,
+        drag: 0.8,
+        floorClamp: 0.18,
+        sizePow: 0.75,
+      });
+    }
   }
 
   /** Optional soft dust puff through the shared smoke pool (wired by FX). */
@@ -618,52 +706,177 @@ class DebrisSystem {
     if (rand() < 0.35) {
       this._dustPuff(cx, cy, cz, 0.8 + Math.min(1, count * 0.08), '#b9ada0', '#7d736b', 0.24);
     }
+    // occasional paper/ash flake shaken loose from the collapsing masonry
+    if (rand() < 0.55) {
+      const a = rand() * Math.PI * 2;
+      this.spawn({
+        x: cx + rr(-0.5, 0.5),
+        y: Math.max(0.3, cy + rr(-0.2, 0.5)),
+        z: cz + rr(-0.5, 0.5),
+        vx: Math.cos(a) * rr(0.4, 1.8),
+        vy: rr(0.8, 2.6),
+        vz: Math.sin(a) * rr(0.4, 1.8),
+        sx: rr(0.1, 0.2),
+        sy: rr(0.02, 0.04),
+        sz: rr(0.08, 0.16),
+        color: rand() < 0.5 ? '#d9cfbd' : '#9a948c',
+        kind: 'paper',
+        shape: rand() < 0.5 ? 'flake' : 'ash',
+        spin: 1.5,
+        life: rr(2.6, 4.6),
+        gravityScale: rr(0.14, 0.28),
+        drag: rr(0.9, 1.7),
+        flutter: rr(0.3, 0.7),
+      });
+    }
   }
 
-  /** Heavy radial chunk shower flung out by a blast. */
+  /**
+   * Heavy radial chunk + flake + ember shower flung out by a blast. The
+   * upward/outward burst envelope throws masonry, shards, paper/metal flakes
+   * and slow glowing embers into the air before gravity and drag bring them
+   * down. Pooled counts stay bounded; spark/ember/wisp emissions use the
+   * shared fire/smoke particle pools.
+   */
   blastBurst(pos, scale = 1, power = 1, opts = {}) {
     const countMul = opts.countMul ?? 1;
     const sizeMul = opts.sizeMul ?? 1;
-    const baseCount = Math.min(34, 12 + scale * 6 + Math.max(0, power - 1) * 4);
-    const count = Math.max(4, Math.min(64, Math.round(baseCount * countMul)));
+    const baseCount = Math.min(62, 28 + scale * 11 + Math.max(0, power - 1) * 9);
+    const count = Math.max(8, Math.min(88, Math.round(baseCount * countMul)));
     if (opts.profile === 'air') {
       // Flying-enemy blasts throw aircraft wreckage instead of masonry chunks.
       this.airBurst(pos, scale, {
-        count: Math.max(6, Math.min(70, Math.round(count * 1.2))),
+        count: Math.max(8, Math.min(84, Math.round(count * 1.15))),
         carrier: !!opts.carrier,
         power,
         sizeMul: opts.carrier ? 1.32 : Math.max(0.72, sizeMul * 0.9),
       });
-      return;
+      return count;
     }
     this.lastProfile = 'ground';
     this.lastBurstCount = count;
     const palette = ['#8b8177', '#6c6259', '#54504c', '#3a3835', '#a8794f', '#2b2c30', '#c49a6a'];
+    const flakePalette = ['#e4dbc9', '#cfc6b4', '#b8aa92', '#9ea6ad', '#d8b790', '#8d8a86'];
     const sizeBase = Math.sqrt(scale) * sizeMul;
-    for (let i = 0; i < count; i++) {
+    const flakeCount = Math.max(4, Math.round(count * 0.25));
+    const hotCount = Math.max(2, Math.round(count * 0.1));
+    const chunkCount = Math.max(4, count - flakeCount - hotCount);
+    // 1. Tumbling masonry / metal chunks on a lofted arc.
+    for (let i = 0; i < chunkCount; i++) {
       const a = rand() * Math.PI * 2;
-      const speed = rr(4.5, 15.5) * Math.sqrt(scale) * power;
+      const speed = rr(4.5, 15.8) * Math.sqrt(scale) * power;
       const s = (i < 2 ? rr(0.46, 0.86) : rr(0.2, 0.6)) * sizeBase;
+      const shape = i % 6 === 0 ? 'chunk' : i % 5 === 0 ? 'shard' : 'box';
+      const kind = shape === 'box' ? null : 'metal';
       this.spawn({
         x: pos.x + rr(-0.7, 0.7) * scale,
-        y: Math.max(0.35, pos.y + rr(-0.3, 0.9) * scale),
+        y: Math.max(0.35, pos.y + rr(-0.3, 1.1) * scale),
         z: pos.z + rr(-0.7, 0.7) * scale,
         vx: Math.cos(a) * speed,
-        vy: rr(3.0, 11.8) * Math.sqrt(scale) * power,
+        vy: rr(4.6, 14.6) * Math.sqrt(scale) * power,
         vz: Math.sin(a) * speed,
         sx: s * rr(0.7, 1.7),
         sy: s * rr(0.35, 1.0),
         sz: s * rr(0.7, 1.6),
-        color: i % 7 === 0 ? '#ff9a36' : palette[(rand() * palette.length) | 0],
-        life: 6.4,
+        color: palette[(rand() * palette.length) | 0],
+        shape,
+        kind,
+        life: rr(5.4, 7.6),
+        gravityScale: rr(0.72, 0.94),
+        drag: rr(0.08, 0.26),
+        spin: 1.15,
       });
     }
+    // 2. Fluttering ash / paper / thin metal flakes that hang and tumble.
+    for (let i = 0; i < flakeCount; i++) {
+      const a = rand() * Math.PI * 2;
+      const speed = rr(2.2, 9.0) * Math.sqrt(scale) * power;
+      const s = rr(0.12, 0.3) * sizeBase;
+      const metal = i % 3 === 0;
+      this.spawn({
+        x: pos.x + rr(-0.9, 0.9) * scale,
+        y: Math.max(0.4, pos.y + rr(0.0, 1.4) * scale),
+        z: pos.z + rr(-0.9, 0.9) * scale,
+        vx: Math.cos(a) * speed,
+        vy: rr(3.6, 12.2) * Math.sqrt(scale) * power,
+        vz: Math.sin(a) * speed,
+        sx: s * rr(0.8, 1.7),
+        sy: rr(0.02, 0.05),
+        sz: s * rr(0.6, 1.4),
+        color: metal ? '#9aa3ab' : flakePalette[(rand() * flakePalette.length) | 0],
+        kind: metal ? 'metal' : 'paper',
+        shape: i % 5 === 0 ? 'ash' : 'flake',
+        spin: 1.9,
+        life: rr(4.4, 7.8),
+        gravityScale: rr(0.13, 0.3),
+        drag: rr(1.0, 2.1),
+        flutter: rr(0.35, 0.95),
+      });
+    }
+    // 3. Glowing hot fragments that spin and cool as they fall.
+    for (let i = 0; i < hotCount; i++) {
+      const a = rand() * Math.PI * 2;
+      const speed = rr(5.0, 14.0) * Math.sqrt(scale) * power;
+      const s = rr(0.07, 0.18) * sizeBase;
+      this.spawn({
+        x: pos.x + rr(-0.5, 0.5) * scale,
+        y: Math.max(0.35, pos.y + rr(0.2, 1.2) * scale),
+        z: pos.z + rr(-0.5, 0.5) * scale,
+        vx: Math.cos(a) * speed,
+        vy: rr(5.4, 15.5) * Math.sqrt(scale) * power,
+        vz: Math.sin(a) * speed,
+        sx: s * rr(0.5, 1.1),
+        sy: s * rr(0.6, 1.5),
+        sz: s * rr(0.5, 1.0),
+        color: i % 2 === 0 ? '#ffb347' : '#ff7a1a',
+        kind: 'hot',
+        shape: 'shard',
+        spin: 2.1,
+        life: rr(2.2, 4.4),
+        gravityScale: rr(0.32, 0.55),
+        drag: rr(0.35, 0.7),
+        flutter: rr(0.1, 0.3),
+      });
+    }
+    // 4. Embers, sparks and lingering smoke/dust wisps in the shared pools.
+    const emberCount = Math.round(14 + Math.min(22, scale * 4 + Math.max(0, power - 1) * 10));
+    this._emberBurst(pos, emberCount, Math.pow(scale, 0.6) * power, Math.max(1, scale));
+    this._airWisps(pos, Math.round(2 + Math.min(5, scale + power)), Math.min(1.7, Math.pow(scale, 0.55) * Math.sqrt(power)));
+    return count;
+  }
+
+  /** Small light leaf/ash/pebble kick when sprinting through the street. */
+  sprintKick(pos, dirX = 0, dirZ = 0, strength = 1) {
+    if (!pos) return;
+    if (rand() > 0.72 * Math.min(1.2, Math.max(0.3, strength))) return;
+    const a = rand() * Math.PI * 2;
+    const light = rand() < 0.65;
+    const s = light ? rr(0.07, 0.15) : rr(0.06, 0.12);
+    this.spawn({
+      x: pos.x + rr(-0.22, 0.22),
+      y: Math.max(0.14, pos.y + rr(0.05, 0.3)),
+      z: pos.z + rr(-0.22, 0.22),
+      vx: dirX * rr(1.4, 3.4) + Math.cos(a) * rr(0.5, 1.8),
+      vy: rr(1.3, 3.4) * Math.max(0.5, strength),
+      vz: dirZ * rr(1.4, 3.4) + Math.sin(a) * rr(0.5, 1.8),
+      sx: s * rr(0.8, 1.4),
+      sy: rr(0.02, 0.045),
+      sz: s * rr(0.6, 1.2),
+      color: light ? (rand() < 0.5 ? '#d8cdb6' : '#b1a78f') : '#8a8178',
+      kind: light ? 'paper' : null,
+      shape: light ? (rand() < 0.5 ? 'ash' : 'flake') : 'box',
+      spin: 1.6,
+      life: rr(1.1, 2.2),
+      gravityScale: light ? rr(0.16, 0.32) : rr(0.8, 1.0),
+      drag: light ? rr(1.0, 1.8) : rr(0.2, 0.5),
+      flutter: light ? rr(0.25, 0.6) : 0,
+    });
   }
 
   /** Dust + chunks when a collapsing block hits the ground. */
   collapseImpact(pos, blockType) {
     const palette = BLOCK_TYPES[blockType].chunkColors;
-    const n = 4 + ((rand() * 3) | 0);
+    const n = 5 + ((rand() * 3) | 0);
     for (let i = 0; i < n; i++) {
       const a = rand() * Math.PI * 2;
       const speed = rr(1.6, 4.6);
@@ -673,13 +886,39 @@ class DebrisSystem {
         y: Math.max(0.2, pos.y),
         z: pos.z + rr(-0.4, 0.4),
         vx: Math.cos(a) * speed,
-        vy: rr(1.2, 3.6),
+        vy: rr(1.8, 4.4),
         vz: Math.sin(a) * speed,
         sx: s * rr(0.7, 1.4),
         sy: s * rr(0.5, 1),
         sz: s * rr(0.7, 1.3),
         color: palette[(rand() * palette.length) | 0],
-        life: 4.8,
+        life: 5.2,
+        gravityScale: rr(0.8, 0.98),
+        drag: rr(0.1, 0.28),
+      });
+    }
+    // a couple of dust/ash flakes shaken loose from the wall
+    for (let i = 0; i < 2; i++) {
+      const a = rand() * Math.PI * 2;
+      const s = rr(0.1, 0.2);
+      this.spawn({
+        x: pos.x + rr(-0.45, 0.45),
+        y: Math.max(0.3, pos.y + rr(0.1, 0.6)),
+        z: pos.z + rr(-0.45, 0.45),
+        vx: Math.cos(a) * rr(0.6, 2.2),
+        vy: rr(1.6, 3.8),
+        vz: Math.sin(a) * rr(0.6, 2.2),
+        sx: s * rr(0.8, 1.6),
+        sy: rr(0.02, 0.04),
+        sz: s * rr(0.6, 1.2),
+        color: i === 0 ? '#d2c7b4' : '#a29a8e',
+        kind: 'paper',
+        shape: 'flake',
+        spin: 1.7,
+        life: rr(2.1, 3.8),
+        gravityScale: rr(0.14, 0.28),
+        drag: rr(0.95, 1.75),
+        flutter: rr(0.3, 0.65),
       });
     }
     if (rand() < 0.4) {
@@ -694,14 +933,15 @@ class DebrisSystem {
     const hx = car.half.x;
     const hy = car.half.y;
     const hz = car.half.z;
-    const count = 28;
+    const count = 34;
     for (let i = 0; i < count; i++) {
       const a = rand() * Math.PI * 2;
-      const speed = rr(3.5, 12.5);
-      const up = rr(2.4, 9.5);
+      const speed = rr(3.5, 13.5);
+      const up = rr(3.4, 12.0);
       const big = i < 6;
-      const s = big ? rr(0.42, 0.78) : rr(0.2, 0.46);
-      const color = i < 2 ? '#17181b' : palette[(rand() * palette.length) | 0];
+      const flake = i >= 26 && i < 32;
+      const s = flake ? rr(0.12, 0.26) : big ? rr(0.42, 0.78) : rr(0.2, 0.46);
+      const color = flake ? (i % 2 === 0 ? '#9aa3ab' : palette[(rand() * palette.length) | 0]) : i < 2 ? '#17181b' : palette[(rand() * palette.length) | 0];
       this.spawn({
         x: c.x + rr(-hx, hx) * 0.8,
         y: c.y + rr(-hy, hy) * 0.8,
@@ -709,20 +949,27 @@ class DebrisSystem {
         vx: Math.cos(a) * speed + car.vel.x * 0.35,
         vy: up + car.vel.y * 0.3,
         vz: Math.sin(a) * speed + car.vel.z * 0.35,
-        sx: s * rr(0.65, 1.5),
-        sy: s * rr(0.35, 0.9),
-        sz: s * rr(0.65, 1.6),
+        sx: flake ? s * rr(0.9, 1.6) : s * rr(0.65, 1.5),
+        sy: flake ? rr(0.02, 0.05) : s * rr(0.35, 0.9),
+        sz: flake ? s * rr(0.7, 1.3) : s * rr(0.65, 1.6),
         color,
-        life: 6.2,
+        kind: flake ? 'metal' : null,
+        shape: flake ? 'flake' : i % 7 === 0 ? 'chunk' : null,
+        life: flake ? rr(3.6, 5.8) : 6.6,
+        gravityScale: flake ? rr(0.16, 0.3) : rr(0.72, 0.92),
+        drag: flake ? rr(1.0, 1.8) : rr(0.1, 0.28),
+        flutter: flake ? rr(0.3, 0.7) : 0,
       });
     }
+    this._emberBurst(c, 20, 1.3, 1.6);
+    this._airWisps(c, 3, 1.15);
   }
 
-  /** Chunks when a rogue drone is destroyed. */
+  /** Chunks + hot flakes + embers when a rogue drone/walker is destroyed. */
   enemyBurst(pos, scale = 1, opts = {}) {
     if (opts.profile === 'air') {
       const carrier = !!opts.carrier;
-      const count = Math.max(10, Math.min(64, Math.round((opts.count ?? 15) * (carrier ? 2.6 : 1.0))));
+      const count = Math.max(12, Math.min(76, Math.round((opts.count ?? 18) * (carrier ? 2.7 : 1.0))));
       this.airBurst(pos, Math.max(0.7, scale * 1.15), {
         count,
         carrier,
@@ -732,27 +979,36 @@ class DebrisSystem {
       return;
     }
     this.lastProfile = 'ground';
-    this.lastBurstCount = 15;
+    const count = Math.max(14, Math.min(32, Math.round(20 * Math.min(1.5, scale))));
+    this.lastBurstCount = count;
     const palette = ['#2b3037', '#ff9a36', '#ff5a2a', '#8d949a', '#1c1f22', '#ffd28a'];
-    const count = 15;
     for (let i = 0; i < count; i++) {
       const a = rand() * Math.PI * 2;
-      const speed = rr(2.5, 8.5) * scale;
-      const s = rr(0.14, 0.34) * scale;
+      const speed = rr(2.5, 9.4) * scale;
+      const flake = i >= count - 4;
+      const hot = i >= count - 7 && !flake;
+      const s = flake ? rr(0.1, 0.22) : hot ? rr(0.08, 0.16) : rr(0.14, 0.34) * scale;
       this.spawn({
         x: pos.x + rr(-0.35, 0.35),
-        y: pos.y + rr(-0.25, 0.3),
+        y: pos.y + rr(-0.25, 0.45),
         z: pos.z + rr(-0.35, 0.35),
         vx: Math.cos(a) * speed,
-        vy: rr(1.8, 6.5) * scale,
+        vy: rr(2.4, 8.2) * scale,
         vz: Math.sin(a) * speed,
-        sx: s * rr(0.7, 1.5),
-        sy: s * rr(0.4, 1.0),
-        sz: s * rr(0.7, 1.5),
-        color: palette[(rand() * palette.length) | 0],
-        life: 2.8,
+        sx: flake ? s * rr(0.9, 1.5) : s * rr(0.7, 1.5),
+        sy: flake ? rr(0.02, 0.045) : s * rr(0.4, 1.0),
+        sz: flake ? s * rr(0.7, 1.2) : s * rr(0.7, 1.5),
+        color: flake ? '#20242a' : hot ? '#ff8a2a' : palette[(rand() * palette.length) | 0],
+        kind: flake ? 'metal' : hot ? 'hot' : 'metal',
+        shape: flake ? 'flake' : hot ? 'shard' : i % 4 === 0 ? 'chunk' : null,
+        life: flake ? rr(2.6, 4.2) : hot ? rr(1.6, 2.8) : 3.2,
+        gravityScale: flake ? rr(0.16, 0.3) : rr(0.55, 0.82),
+        drag: flake ? rr(1.0, 1.7) : rr(0.15, 0.4),
+        flutter: flake ? rr(0.3, 0.65) : 0,
       });
     }
+    this._emberBurst(pos, 10, scale, 1.1);
+    this._airWisps(pos, 2, Math.min(1.2, scale + 0.25));
   }
 
   /**
@@ -873,9 +1129,13 @@ class DebrisSystem {
         shape,
         kind,
         spin,
+        gravityScale: shape === 'panel' ? 0.78 : 0.86,
+        drag: 0.14,
       });
       this.airSpawned++;
     }
+    this._emberBurst(pos, Math.round(8 + Math.min(18, count * 0.28)), power, carrier ? 2.0 : 1.15);
+    this._airWisps(pos, carrier ? 4 : 2, Math.min(1.7, 0.85 + s * 0.45));
     this.lastProfile = 'air';
     this.lastBurstCount = count;
     return count;
@@ -899,17 +1159,38 @@ class DebrisSystem {
         if (this.clock > this.airZones[i].until) this.airZones.splice(i, 1);
       }
     }
+    let active = 0;
+    let airborne = 0;
     for (const item of this.items) {
       if (!item.active) continue;
       const m = item.mesh;
       item.age += dt;
       if (item.age >= item.life) {
         item.active = false;
+        item.isAir = false;
         m.visible = false;
         continue;
       }
+      active++;
       if (!item.resting) {
-        item.vel.y -= 23 * dt;
+        // Light flakes / ash drift and flutter; chunks get drag so the burst
+        // hangs in the air instead of dropping like a stone.
+        if (item.drag > 0) {
+          const d = Math.exp(-item.drag * dt);
+          item.vel.x *= d;
+          item.vel.z *= d;
+          if (item.gravityScale < 0.65) item.vel.y *= d;
+        }
+        if (item.flutter > 0) {
+          item.flutterPhase += dt * (5.5 + item.flutter * 4.5);
+          const sway = Math.cos(item.flutterPhase) * item.flutter * 7.2 * dt;
+          const vx = item.vel.x;
+          const vz = item.vel.z;
+          const vlen = Math.hypot(vx, vz) || 1;
+          item.vel.x += (-vz / vlen) * sway;
+          item.vel.z += (vx / vlen) * sway;
+        }
+        item.vel.y -= 23 * item.gravityScale * dt;
         m.position.addScaledVector(item.vel, dt);
         m.rotation.x += item.ang.x * dt;
         m.rotation.y += item.ang.y * dt;
@@ -922,8 +1203,10 @@ class DebrisSystem {
             item.vel.x *= 0.62;
             item.vel.z *= 0.62;
             item.ang.multiplyScalar(0.6);
-            if (Math.abs(item.vel.y) < 0.9) {
+            if (Math.abs(item.vel.y) < 0.9 || item.gravityScale < 0.4) {
               item.vel.y = 0;
+              item.vel.x *= 0.35;
+              item.vel.z *= 0.35;
               item.resting = true;
               // settle onto a stable face
               m.rotation.x = Math.round(m.rotation.x / (Math.PI / 2)) * (Math.PI / 2);
@@ -931,23 +1214,55 @@ class DebrisSystem {
             }
           }
         }
+        item.isAir = m.position.y > floorY + 0.5;
+      } else {
+        item.isAir = false;
       }
+      if (item.isAir) airborne++;
       // shrink away at end of life
       const remaining = item.life - item.age;
       const fade = remaining < 0.65 ? Math.max(0, remaining / 0.65) : 1;
       m.scale.copy(item.baseScale).multiplyScalar(fade);
     }
+    this.activeCount = active;
+    this.airborneCount = airborne;
+    if (active > this.peakActive) this.peakActive = active;
+    if (airborne > this.peakAirborne) this.peakAirborne = airborne;
+  }
+
+  /** Snapshot for tests / perf review. */
+  stats() {
+    return {
+      active: this.activeCount,
+      airborne: this.airborneCount,
+      peakActive: this.peakActive,
+      peakAirborne: this.peakAirborne,
+      max: this.max,
+      spawned: this.totalSpawned,
+      airSpawned: this.airSpawned,
+      flakesSpawned: this.flakeSpawned,
+      embersSpawned: this.emberSpawned,
+      lastProfile: this.lastProfile,
+      lastBurstCount: this.lastBurstCount,
+    };
   }
 
   clear() {
     for (const item of this.items) {
       item.active = false;
+      item.isAir = false;
       item.mesh.visible = false;
     }
     this.airZones.length = 0;
     this.clock = 0;
     this.totalSpawned = 0;
     this.airSpawned = 0;
+    this.flakeSpawned = 0;
+    this.emberSpawned = 0;
+    this.activeCount = 0;
+    this.airborneCount = 0;
+    this.peakActive = 0;
+    this.peakAirborne = 0;
     this.lastProfile = 'ground';
     this.lastBurstCount = 0;
   }
@@ -1748,8 +2063,9 @@ export class FX {
 
     this.smoke = new ParticleSystem(scene, { max: 720, additive: false, softness: 0.06, renderOrder: 4 });
     this.fire = new ParticleSystem(scene, { max: 940, additive: true, softness: 0.14, renderOrder: 6 });
-    this.debris = new DebrisSystem(scene, 560);
+    this.debris = new DebrisSystem(scene, 440);
     this.debris.smoke = this.smoke;
+    this.debris.fire = this.fire;
     this.ambient = new AmbientLife(scene, this.smoke);
     this.shells = new FireballShells(scene, SHELL_POOL);
 
@@ -1960,9 +2276,19 @@ export class FX {
     this._grenadeSpin = 0;
     this._grenadeSpark = false;
 
-    // jetpack exhaust emitters (accumulator + pooled light cadence)
+    // jetpack exhaust emitters (accumulator + pooled light / streak / smoke cadence)
     this._jetAcc = 0;
     this._jetLightT = 0;
+    this._jetStreakAcc = 0;
+    this._jetSmokeAcc = 0;
+    this._jetSparkAcc = 0;
+    // telemetry for jetpack ignition bursts (tests / perf review)
+    this.jetIgniteBursts = 0;
+    this.jetIgniteParticles = 0;
+    this.jetIgniteStreaks = 0;
+    this.jetIgniteRings = 0;
+    this.lastJetIgnite = null;
+    this._jetFrameParticles = 0;
 
     // Optional debris profile override while an enemy death is being resolved
     // (e.g. 'air' for flying enemies); null -> ground rubble.
@@ -4290,9 +4616,11 @@ export class FX {
   }
 
   /**
-   * Jetpack exhaust helper: cheap hot orange/cyan flame jets and a pooled
-   * under-glow light around the player. Call every frame while thrusting;
-   * `opts.ignite` adds a one-frame ignition burst on activation.
+   * Jetpack rocket-dash exhaust helper: twin ion/exhaust plumes, pooled streak
+   * trails, sparks/embers, heat/smoke wisps, an under-glow light and a big
+   * ignition burst (ground dust ring + expanding shock rings + radial sparks).
+   * Call every frame while thrusting; `opts.ignite` adds the one-frame burst.
+   * Bounded: emitters are accumulator-gated and draw from shared pools only.
    * @param {THREE.Vector3} pos player feet position
    * @param {THREE.Vector3|null} [vel] player velocity (exhaust inherits a little)
    * @param {number} [dt] frame delta in seconds
@@ -4306,68 +4634,145 @@ export class FX {
     const yaw = Number.isFinite(opts.yaw) ? opts.yaw : 0;
     const backX = Math.sin(yaw);
     const backZ = Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
     const pvx = vel && Number.isFinite(vel.x) ? vel.x : 0;
     const pvy = vel && Number.isFinite(vel.y) ? vel.y : 0;
     const pvz = vel && Number.isFinite(vel.z) ? vel.z : 0;
+    this._jetFrameParticles = 0;
 
-    // reactive flame motes emitted below/behind the camera
-    this._jetAcc += step * (ignite ? 150 : 80) * strength;
-    let count = Math.min(8, Math.floor(this._jetAcc));
+    // 1. Twin ion plumes: cyan-white cores from both backpack nozzles.
+    this._jetAcc += step * (ignite ? 270 : 150) * strength;
+    let count = Math.min(14, Math.floor(this._jetAcc));
     this._jetAcc -= count;
-    if (ignite) count = Math.max(count, 6);
-
+    if (ignite) count = Math.max(count, 10);
     for (let i = 0; i < count; i++) {
-      const side = rr(-0.16, 0.16);
-      const bx = pos.x + backX * rr(0.18, 0.4) + side * backZ;
-      const bz = pos.z + backZ * rr(0.18, 0.4) - side * backX;
-      const by = pos.y + rr(0.35, 1.05);
-      const cyan = i % 5 === 0;
-      const down = rr(7.5, 13.5) * strength;
+      const side = (i % 2 === 0 ? -1 : 1) * rr(0.16, 0.32);
+      const bx = pos.x + backX * rr(0.2, 0.44) + rightX * side;
+      const bz = pos.z + backZ * rr(0.2, 0.44) + rightZ * side;
+      const by = pos.y + rr(0.28, 1.02);
+      const amber = i % 5 === 0;
+      const down = rr(8.5, 15.5) * strength;
       this.fire.emit({
         pos: _v1.set(bx, by, bz),
         vel: _v2.set(
-          pvx * 0.35 + backX * rr(0.4, 2.0) + rr(-0.7, 0.7),
+          pvx * 0.35 + backX * rr(0.5, 2.4) + rr(-0.8, 0.8),
           pvy * 0.2 - down,
-          pvz * 0.35 + backZ * rr(0.4, 2.0) + rr(-0.7, 0.7),
+          pvz * 0.35 + backZ * rr(0.5, 2.4) + rr(-0.8, 0.8),
         ),
-        life: rr(0.12, 0.24),
-        size0: rr(0.12, 0.22) * strength,
-        size1: rr(0.03, 0.06),
-        color0: cyan ? '#d6fdff' : i % 3 === 0 ? '#fff0b8' : '#ff9a36',
-        color1: cyan ? '#2fa8ff' : '#d42c00',
-        alpha0: 0.9,
+        life: rr(0.16, 0.34),
+        size0: rr(0.15, 0.28) * strength,
+        size1: rr(0.03, 0.07),
+        color0: amber ? '#fff0b8' : '#e6feff',
+        color1: amber ? '#ff6a1e' : '#2fa8ff',
+        alpha0: 0.95,
         alpha1: 0,
         gravity: 0.5,
         drag: 2.4,
         sizePow: 0.5,
       });
+      this._jetFrameParticles++;
     }
 
-    if (ignite) {
-      for (let i = 0; i < 4; i++) {
+    // 2. Pooled ion/heat streak trails behind the nozzles.
+    this._jetStreakAcc += step * (ignite ? 42 : 22) * strength;
+    let streaks = Math.floor(this._jetStreakAcc);
+    if (streaks > 0 || ignite) {
+      this._jetStreakAcc -= streaks;
+      streaks = Math.min(5, streaks + (ignite ? 5 : 0));
+      for (let i = 0; i < streaks; i++) {
+        const side = (i % 2 === 0 ? -1 : 1) * rr(0.16, 0.32);
+        const sx = pos.x + backX * rr(0.14, 0.36) + rightX * side;
+        const sz = pos.z + backZ * rr(0.14, 0.36) + rightZ * side;
+        const sy = pos.y + rr(0.2, 0.95);
+        this._triggerStreak(
+          sx,
+          sy,
+          sz,
+          pvx * 0.3 + backX * rr(0.6, 2.6) + rr(-1.4, 1.4),
+          pvy * 0.2 - rr(11, 19) * strength,
+          pvz * 0.3 + backZ * rr(0.6, 2.6) + rr(-1.4, 1.4),
+          rr(0.14, 0.28),
+          rr(0.9, 2.0) * strength,
+          rr(0.045, 0.085) * strength,
+          0.9,
+          i % 3 === 0 ? 0xffb060 : 0x9ff4ff,
+        );
+        this._jetFrameParticles++;
+        if (ignite) this.jetIgniteStreaks++;
+      }
+    }
+
+    // 3. Glowing sparks / embers shed by the thrust.
+    this._jetSparkAcc += step * (ignite ? 120 : 38) * strength;
+    let sparks = Math.floor(this._jetSparkAcc);
+    if (sparks > 0) {
+      this._jetSparkAcc -= sparks;
+      sparks = Math.min(5, sparks);
+      for (let i = 0; i < sparks; i++) {
         const a = rand() * TAU;
+        const r0 = rr(0.15, 0.4);
         this.fire.emit({
-          pos: _v1.set(pos.x + Math.cos(a) * 0.3, pos.y + rr(0.3, 0.9), pos.z + Math.sin(a) * 0.3),
+          pos: _v1.set(pos.x + Math.cos(a) * r0, pos.y + rr(0.2, 1.0), pos.z + Math.sin(a) * r0),
           vel: _v2.set(
-            Math.cos(a) * rr(2, 4.5) + pvx * 0.4,
-            rr(-8, -4),
-            Math.sin(a) * rr(2, 4.5) + pvz * 0.4,
+            Math.cos(a) * rr(1.6, 5.4) + pvx * 0.35,
+            rr(-9, 1.5) + pvy * 0.2,
+            Math.sin(a) * rr(1.6, 5.4) + pvz * 0.35,
           ),
-          life: rr(0.2, 0.36),
-          size0: rr(0.22, 0.34),
-          size1: rr(0.06, 0.1),
-          color0: i % 2 === 0 ? '#fff6d8' : '#b9fbff',
-          color1: i % 2 === 0 ? '#ff7a1e' : '#2fa8ff',
+          life: rr(0.36, 0.9),
+          size0: rr(0.06, 0.14) * strength,
+          size1: 0.02,
+          color0: i % 3 === 0 ? '#fff0b8' : '#bff7ff',
+          color1: i % 3 === 0 ? '#ff7a1e' : '#2fa8ff',
           alpha0: 0.95,
           alpha1: 0,
-          gravity: 0.4,
-          drag: 2.2,
+          gravity: -13,
+          drag: 0.55,
+          bounce: 0.28,
           sizePow: 0.5,
+        });
+        this._jetFrameParticles++;
+        if (ignite) this.jetIgniteParticles++;
+      }
+    }
+
+    // 4. Heat / smoke wisps curling off the thrust plume.
+    this._jetSmokeAcc += step * (ignite ? 42 : 17) * strength;
+    let wisps = Math.floor(this._jetSmokeAcc);
+    if (wisps > 0) {
+      this._jetSmokeAcc -= wisps;
+      wisps = Math.min(3, wisps);
+      for (let i = 0; i < wisps; i++) {
+        const a = rand() * TAU;
+        this.smoke.emit({
+          pos: _v1.set(
+            pos.x + backX * rr(0.1, 0.5) + Math.cos(a) * 0.25,
+            pos.y + rr(0.15, 1.0),
+            pos.z + backZ * rr(0.1, 0.5) + Math.sin(a) * 0.25,
+          ),
+          vel: _v2.set(
+            backX * rr(0.5, 1.8) + pvx * 0.2 + rr(-0.5, 0.5),
+            rr(-2.6, 0.4),
+            backZ * rr(0.5, 1.8) + pvz * 0.2 + rr(-0.5, 0.5),
+          ),
+          life: rr(0.55, 1.25),
+          size0: rr(0.5, 0.85) * strength,
+          size1: rr(1.7, 2.8) * strength,
+          color0: i % 2 === 0 ? '#d9d2c8' : '#a99f93',
+          color1: '#6d655e',
+          alpha0: 0.22,
+          alpha1: 0,
+          gravity: 0.12,
+          drag: 1.8,
+          floorClamp: 0.1,
+          sizePow: 0.68,
         });
       }
     }
 
-    // pooled under-glow light pulse (illuminates nearby walls and street)
+    if (ignite) this._jetIgniteBurst(pos, pvx, pvy, pvz, backX, backZ, rightX, rightZ, strength);
+
+    // 5. Pooled under-glow light pulse (illuminates nearby walls and street).
     this._jetLightT -= step;
     if (ignite || this._jetLightT <= 0) {
       this._jetLightT = ignite ? 0.09 : 0.07;
@@ -4375,11 +4780,137 @@ export class FX {
         pos.x + backX * 0.25,
         pos.y + 0.75,
         pos.z + backZ * 0.25,
-        ignite ? 0xffc27a : 0xff9b45,
-        (ignite ? 300 : 150) * strength,
-        ignite ? 0.24 : 0.12,
+        ignite ? 0xbff4ff : 0xff9b45,
+        (ignite ? 560 : 190) * strength,
+        ignite ? 0.3 : 0.13,
         2,
       );
+      if (ignite) {
+        this._pulseLight(pos.x, pos.y + 0.9, pos.z, 0xffb060, 260 * strength, 0.2, 1, 0.06);
+        this.jetIgniteBursts++;
+        this.jetIgniteParticles += this._jetFrameParticles;
+        this.lastJetIgnite = {
+          particles: this._jetFrameParticles,
+          streaks: this.jetIgniteStreaks,
+          rings: this.jetIgniteRings,
+          at: this.debris ? +this.debris.clock.toFixed(2) : 0,
+        };
+      }
+    }
+  }
+
+  /** One-shot rocket-dash ignition burst: shock rings, ground dust, sparks. */
+  _jetIgniteBurst(pos, pvx, pvy, pvz, backX, backZ, rightX, rightZ, strength) {
+    const gy = this.groundFn ? this.groundFn(pos.x, pos.z) : pos.y;
+    const nearGround = Number.isFinite(gy) && pos.y - gy < 2.4;
+    const ringY = nearGround ? Math.max(gy + 0.06, CANAL.water + 0.04) : pos.y - 0.02;
+    // expanding ion shock rings at the feet
+    this._triggerRing(pos.x, ringY, pos.z, 0, 0.44, 0.35, 3.8, 0.62, 0x9ff4ff);
+    this._triggerRing(pos.x, ringY + 0.015, pos.z, 0.04, 0.6, 0.28, 5.2, 0.36, 0xffc47a);
+    this.jetIgniteRings += 2;
+    this._triggerFlash(pos.x, pos.y + 0.55, pos.z, 0.16, 0.8, 3.2, 0.5, 0xbff7ff);
+    if (nearGround) this._dustWall(pos, 3.2, 1.2, 14);
+
+    // radial ion spark burst + slow embers
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * TAU + rr(-0.2, 0.2);
+      const sp = rr(6, 16) * strength;
+      this.fire.emit({
+        pos: _v1.set(pos.x + Math.cos(a) * 0.28, pos.y + rr(0.2, 0.95), pos.z + Math.sin(a) * 0.28),
+        vel: _v2.set(Math.cos(a) * sp + pvx * 0.35, rr(-9, -1.5) + pvy * 0.25, Math.sin(a) * sp + pvz * 0.35),
+        life: rr(0.3, 0.72),
+        size0: rr(0.12, 0.24) * strength,
+        size1: 0.03,
+        color0: i % 3 === 0 ? '#fff6d8' : '#d6fdff',
+        color1: i % 3 === 0 ? '#ff8a2a' : '#2fa8ff',
+        alpha0: 0.95,
+        alpha1: 0,
+        gravity: -12,
+        drag: 0.6,
+        bounce: 0.3,
+        sizePow: 0.5,
+      });
+      this._jetFrameParticles++;
+      this.jetIgniteParticles++;
+    }
+    // slow lingering embers trailing down
+    for (let i = 0; i < 8; i++) {
+      const a = rand() * TAU;
+      this.fire.emit({
+        pos: _v1.set(pos.x + backX * 0.3 + Math.cos(a) * 0.25, pos.y + rr(0.15, 0.85), pos.z + backZ * 0.3 + Math.sin(a) * 0.25),
+        vel: _v2.set(Math.cos(a) * rr(0.6, 2.2) + backX * 0.8, rr(-2.2, 0.9), Math.sin(a) * rr(0.6, 2.2) + backZ * 0.8),
+        life: rr(0.7, 1.5),
+        size0: rr(0.05, 0.11),
+        size1: 0.02,
+        color0: i % 2 === 0 ? '#ffd98a' : '#9ff4ff',
+        color1: i % 2 === 0 ? '#ff5a1e' : '#1f8dff',
+        alpha0: 0.8,
+        alpha1: 0,
+        gravity: -2.0,
+        drag: 1.0,
+        sizePow: 0.6,
+      });
+      this._jetFrameParticles++;
+      this.jetIgniteParticles++;
+    }
+    // radial shock streaks fanning out and down
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU + rr(-0.22, 0.22);
+      const sp = rr(13, 24) * strength;
+      this._triggerStreak(
+        pos.x + Math.cos(a) * 0.3,
+        pos.y + rr(0.2, 0.9),
+        pos.z + Math.sin(a) * 0.3,
+        Math.cos(a) * sp + pvx * 0.3,
+        rr(-9, 2) + pvy * 0.2,
+        Math.sin(a) * sp + pvz * 0.3,
+        rr(0.16, 0.32),
+        rr(0.9, 1.8),
+        rr(0.05, 0.09) * strength,
+        0.9,
+        i % 2 === 0 ? 0x9ff4ff : 0xffc47a,
+      );
+      this._jetFrameParticles++;
+      this.jetIgniteStreaks++;
+    }
+  }
+
+  /**
+   * Sprint dash dust: low trail puffs kicked behind the feet. `fx.sprintDust`
+   * is emitted by MovementFX on a throttle; uses only shared smoke + debris
+   * pools with tiny counts so sprinting stays cheap.
+   */
+  sprintDust(pos, dirX = 0, dirZ = 0, strength = 1) {
+    if (!pos) return;
+    const st = Math.max(0.3, Math.min(1.6, strength));
+    const puffs = 1 + (rand() < 0.4 ? 1 : 0);
+    for (let i = 0; i < puffs; i++) {
+      this.smoke.emit({
+        pos: _v1.set(
+          pos.x + dirX * rr(0.1, 0.35) + rr(-0.24, 0.24),
+          Math.max(0.12, pos.y + rr(0.04, 0.22)),
+          pos.z + dirZ * rr(0.1, 0.35) + rr(-0.24, 0.24),
+        ),
+        vel: _v2.set(
+          dirX * rr(0.8, 2.3) * st + rr(-0.5, 0.5),
+          rr(0.3, 1.15) * st,
+          dirZ * rr(0.8, 2.3) * st + rr(-0.5, 0.5),
+        ),
+        life: rr(0.45, 0.9),
+        size0: rr(0.3, 0.5) * st,
+        size1: rr(1.25, 2.05) * st,
+        color0: i % 2 === 0 ? '#c9bca8' : '#b3a794',
+        color1: '#7c7168',
+        alpha0: 0.26,
+        alpha1: 0,
+        gravity: 0.12,
+        drag: 2.25,
+        floorClamp: 0.09,
+        sizePow: 0.68,
+      });
+    }
+    if (this.debris && typeof this.debris.sprintKick === 'function') {
+      this.debris.sprintKick(pos, dirX, dirZ, st);
     }
   }
 
@@ -4907,5 +5438,14 @@ export class FX {
     this._grenadeSpark = false;
     this._jetAcc = 0;
     this._jetLightT = 0;
+    this._jetStreakAcc = 0;
+    this._jetSmokeAcc = 0;
+    this._jetSparkAcc = 0;
+    this.jetIgniteBursts = 0;
+    this.jetIgniteParticles = 0;
+    this.jetIgniteStreaks = 0;
+    this.jetIgniteRings = 0;
+    this.lastJetIgnite = null;
+    this._jetFrameParticles = 0;
   }
 }

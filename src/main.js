@@ -35,6 +35,8 @@ import { EnemySystem } from './enemies.js';
 import { PickupSystem, PICKUP_TYPES, PICKUP_ORDER } from './pickups.js';
 import { DeployableSystem } from './deployables.js';
 import { Visor } from './visor.js';
+import { LensFX } from './lens_fx.js';
+import { MovementFX } from './movement_fx.js';
 import { DistrictMechanics } from './districts.js';
 import { HUD } from './hud.js';
 import {
@@ -323,6 +325,9 @@ class Game {
     this._supportNoticeAt = -99;
     this.deployables = new DeployableSystem(this);
     this.visor = new Visor(this);
+    // Feedback/VFX lane: lens grime overlay (z 7) + sprint/jetpack dash overlay (z 9)
+    this.lensFx = new LensFX(this);
+    this.movementFx = new MovementFX(this);
     this.hardGatesOpened = new Array(HARD_SECTION_LOCK_Z.length).fill(false);
     this.districts = new DistrictMechanics(this);
     this._gateBumpAt = -99999;
@@ -439,6 +444,8 @@ class Game {
     this.overdriveFxAcc = 0;
     this._jetWasActive = false;
     this._jetThrustT = 0;
+    this._jetLensT = 0;
+    this._landCountSeen = 0;
     this._hadShield = false;
     this.delayedBlasts = [];
     this.blastQueue = [];
@@ -945,6 +952,7 @@ class Game {
     this._extractFxT = 0;
     this.world.reset();
     this.player.reset();
+    this._landCountSeen = 0;
     this.launcher.reset();
     this.rockets.clear();
     if (this.gravity) this.gravity.clear();
@@ -958,6 +966,8 @@ class Game {
     this._supportNoticeAt = -99;
     if (this.deployables) this.deployables.reset();
     if (this.visor) this.visor.reset();
+    if (this.lensFx) this.lensFx.reset();
+    if (this.movementFx) this.movementFx.reset();
     this.overdriveTimer = 0;
     this.suppressSpawnWarnings = false;
     this.hintFlags.clear();
@@ -1001,6 +1011,7 @@ class Game {
     this.overdriveFxAcc = 0;
     this._jetWasActive = false;
     this._jetThrustT = 0;
+    this._jetLensT = 0;
     this._hadShield = false;
     this._padNavX = 0;
     this._padNavY = 0;
@@ -4131,8 +4142,16 @@ class Game {
     const hadShield = this.player.shield > 0;
     const hpBefore = this.player.health;
     const died = this.player.damage(amount, kx * knock, kz * knock, 1.2 + knock * 0.25);
-    this.player.addShake(Math.min(0.55, 0.1 + amount * 0.016));
+    this.player.addShake(Math.min(0.62, 0.12 + amount * 0.018), {
+      dirX: kx,
+      dirZ: kz,
+      dirY: 0.25,
+      dirMag: Math.min(0.65, 0.2 + amount * 0.014),
+      roll: (Math.random() < 0.5 ? -1 : 1) * Math.min(0.045, amount * 0.0012),
+      punch: Math.min(0.7, amount * 0.02),
+    });
     const hurtHealth = this.player.health < hpBefore;
+    if (this.lensFx) this.lensFx.addDamage(amount, { dirX: kx, dirZ: kz, shielded: hadShield && !hurtHealth });
     this.damageFlash = Math.min(1, this.damageFlash + (hurtHealth ? flash : flash * 0.25));
     this.screenFlash = Math.max(this.screenFlash, hadShield && !hurtHealth ? 0.4 : flash * 0.35);
     this.hud.healthHit();
@@ -4149,6 +4168,61 @@ class Game {
   }
 
   /**
+   * Central blast feedback shared by every explosion source (R-6 rockets,
+   * GL-4 cluster/bomblets, WASP seeker, barrels, cars, enemy blasts, Magcrane
+   * prop blast, ground slam, boss deaths, district hazards). Computes blast
+   * size + distance falloff once, then drives upgraded trauma shake, a
+   * directional push + roll kick, a multiplicative FOV punch and lens grime.
+   */
+  _blastFeedback(pos, opts = {}) {
+    if (!pos || !this.player) return null;
+    const power = Number.isFinite(opts.power) ? clamp(opts.power, 0.4, 2.5) : 1;
+    const radius = Math.max(1, Number.isFinite(opts.radius) ? opts.radius : 6);
+    const cam = this.camera;
+    const cx = cam.position.x;
+    const cy = cam.position.y;
+    const cz = cam.position.z;
+    const dx = cx - pos.x;
+    const dy = cy - pos.y;
+    const dz = cz - pos.z;
+    const dist = Math.hypot(dx, dy, dz);
+    const size = clamp(radius / 6.5, 0.42, 2.4) * clamp(power, 0.4, 2.4);
+    const far = 26 + radius * 1.9;
+    const prox = Math.pow(clamp(1 - dist / far, 0, 1), 1.05);
+    let trauma = (0.2 + 0.58 * size + (Number.isFinite(opts.traumaBonus) ? opts.traumaBonus : 0)) * (0.32 + 0.68 * prox);
+    if (Number.isFinite(opts.trauma)) trauma = Math.max(trauma, opts.trauma);
+    trauma = clamp(trauma, 0, 1.32);
+    const inv = dist > 1e-3 ? 1 / dist : 0;
+    const dirX = dx * inv;
+    const dirZ = dz * inv;
+    const dirY = clamp(dy * inv, -0.35, 1);
+    const yaw = this.player.yaw;
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
+    const side = clamp(((pos.x - cx) * rightX + (pos.z - cz) * rightZ) / Math.max(2.5, dist), -1, 1);
+    const rollKick = clamp(-side * 0.085 * clamp(size, 0.5, 2.0) * (0.35 + 0.65 * prox), -0.09, 0.09);
+    const punch = clamp((Number.isFinite(opts.punch) ? opts.punch : 0.35) * size * (0.3 + 0.7 * prox), 0, 1.1);
+    const fovMul = Number.isFinite(opts.fov) ? opts.fov : 2.2;
+    const fov = clamp(fovMul * size * (0.35 + 0.65 * prox), 0.4, 7.5);
+    let dirt = 0;
+    if (this.state === 'playing' && !this.player.dead) {
+      this.player.addShake(trauma, {
+        dirX,
+        dirZ,
+        dirY,
+        dirMag: clamp(trauma * (0.65 + 0.35 * prox), 0, 1.25),
+        roll: rollKick,
+        punch,
+      });
+      this.fovKick = Math.max(this.fovKick, fov);
+      if (this.lensFx && dist < 46) {
+        dirt = this.lensFx.addBlast(pos, { radius, power, dist, prox, source: opts.source || 'blast' });
+      }
+    }
+    return { dist, prox, size, trauma, fov, rollKick, dirt };
+  }
+
+  /**
    * Goliath Titan bulldozing pass: crushes blocks/vehicles and arms barrels in
    * its path without damaging the player or awarding demolition score.
    */
@@ -4161,7 +4235,14 @@ class Game {
     const prox = clamp(1 - dist / 30, 0, 1);
     this.fx.explosion(pos, radius * 0.86, { power: 0.78 });
     if (res.destroyedCount > 0 || res.collapsed > 0 || res.carsHit > 0) {
-      this.player.addShake(Math.min(0.5, prox * 0.2 + Math.min(80, res.destroyedCount * 6) / 140));
+      this._blastFeedback(pos, {
+        radius,
+        power: 0.78,
+        source: 'bulldoze',
+        trauma: Math.min(0.95, prox * 0.2 + Math.min(80, res.destroyedCount * 6) / 140 + 0.16),
+        fov: 1.2,
+        punch: 0.3,
+      });
       if (this.audio.rammerImpact) this.audio.rammerImpact(0.72);
       else if (this.audio.explosion) this.audio.explosion(dist, 0.5);
       if (
@@ -4201,9 +4282,17 @@ class Game {
       // Initial rupture — the queued sequence below tears the hull apart.
       if (stomp) this._rumbleNear(pos, 1.0, 0.7, 240);
       if (this.fx.stompShockwave && stomp) this.fx.stompShockwave(pos, radius);
-      this.fx.explosion(pos, radius * 1.08, { power: bigKind === 'behemoth' ? 1.4 : 1.45, death: true, heavy: true });
+      const bigPower = bigKind === 'behemoth' ? 1.4 : 1.45;
+      this.fx.explosion(pos, radius * 1.08, { power: bigPower, death: true, heavy: true });
       this.audio.explosion(dist, 1.05, 1.5);
-      this.player.addShake(Math.max(prox * 1.05, 0.55));
+      this._blastFeedback(pos, {
+        radius,
+        power: bigPower,
+        source: 'boss',
+        trauma: Math.max(prox * 1.12, 0.55),
+        fov: 3.2,
+        punch: 0.85,
+      });
       this.screenFlash = Math.max(this.screenFlash, clamp(1 - dist / 32, 0, 1) * 0.82);
       this._rumbleNear(pos, 0.95, 0.65, 260);
       this._queueBigDeath(bigKind, pos);
@@ -4212,14 +4301,28 @@ class Game {
       if (this.fx.stompShockwave) this.fx.stompShockwave(pos, radius);
       this.fx.explosion(pos, radius * 1.02, { power: 1.22, death: false, stomp: true, heavy: true });
       this.audio.explosion(dist, 0.92, 1.35);
-      this.player.addShake(Math.max(prox * 0.95, Math.min(0.9, res.collapsed / 110)));
+      this._blastFeedback(pos, {
+        radius,
+        power: 1.22,
+        source: 'stomp',
+        trauma: Math.max(prox * 1.02, Math.min(1.05, res.collapsed / 110)),
+        fov: 3.0,
+        punch: 0.8,
+      });
       this.screenFlash = Math.max(this.screenFlash, clamp(1 - dist / 28, 0, 1) * 0.46);
     } else {
       const power = opts.death ? 1.12 : 0.9 + Math.min(0.32, radius * 0.045);
       this.fx.explosion(pos, radius * 1.05, { power, death: !!opts.death, heavy });
       this.audio.explosion(dist, opts.death ? 0.96 : 0.76, Math.max(1, radius / 5.5));
       this._rumbleNear(pos, heavy ? 0.65 : 0.42, heavy ? 0.38 : 0.24, heavy ? 160 : 110);
-      this.player.addShake(Math.max(prox * (heavy ? 0.72 : 0.5), Math.min(0.55, res.collapsed / 120)));
+      this._blastFeedback(pos, {
+        radius,
+        power,
+        source: 'enemy',
+        trauma: Math.max(prox * (heavy ? 0.86 : 0.6), Math.min(0.7, res.collapsed / 120)),
+        fov: heavy ? 2.6 : 1.8,
+        punch: heavy ? 0.6 : 0.35,
+      });
       this.screenFlash = Math.max(
         this.screenFlash,
         clamp(1 - dist / 26, 0, 1) * (opts.death ? 0.36 : heavy ? 0.3 : 0.22),
@@ -4276,9 +4379,15 @@ class Game {
         this.hud.hitmarker(false);
       }
       const dist = this.camera.position.distanceTo(pos);
-      this.player.addShake(0.3 * power);
+      this._blastFeedback(pos, {
+        radius,
+        power,
+        source: 'slam',
+        trauma: 0.42 * power,
+        fov: 2.4 * power,
+        punch: 0.55,
+      });
       this.screenFlash = Math.max(this.screenFlash, clamp(1 - dist / 26, 0, 1) * 0.34 * power);
-      this.fovKick = Math.max(this.fovKick, 1.8 * power);
       this._rumbleNear(pos, 0.9, 0.6, 230);
     }
   }
@@ -4342,9 +4451,15 @@ class Game {
       this.hud.hitmarker(true);
       const dist = this.camera.position.distanceTo(pos);
       const prox = clamp(1 - dist / 42, 0, 1);
-      this.player.addShake(clamp(0.25 + prox * 0.65, 0.25, 0.95));
+      this._blastFeedback(pos, {
+        radius,
+        power: 1.45,
+        source: 'hazard',
+        trauma: 0.34 + prox * 0.72,
+        fov: 3.0,
+        punch: 0.7,
+      });
       this.screenFlash = Math.max(this.screenFlash, 0.22 + prox * 0.32);
-      this.fovKick = Math.max(this.fovKick, 1.5 + prox * 1.8);
       this._rumbleNear(pos, 1.0, 0.7, 320);
     }
   }
@@ -4462,8 +4577,15 @@ class Game {
         if (this.audio.megaExplosion) this.audio.megaExplosion(dist, 1);
         else this.audio.explosion(dist, 1.2, 1.8);
         this._rumbleNear(b.pos, 1.25, 0.95, 720);
-        this.player.addShake(1.25);
-        this.fovKick = Math.max(this.fovKick, 5.5);
+        this._blastFeedback(b.pos, {
+          radius: b.radius,
+          power: b.power,
+          source: 'mega',
+          trauma: 1.32,
+          fov: 6.8,
+          punch: 1.1,
+          traumaBonus: 0.25,
+        });
         this.screenFlash = Math.max(this.screenFlash, 0.78 + 0.16 * clamp(1 - dist / 42, 0, 1));
         if (res.destroyedCount > 0) this.hud.hitmarker(true);
       } else {
@@ -4479,8 +4601,14 @@ class Game {
         this.audio.explosion(dist, isFinalePulse ? 1.1 : 0.88, isFinalePulse ? 1.55 : 1.15);
         this._rumbleNear(b.pos, b.final ? 1.0 : 0.72, b.final ? 0.65 : 0.45, b.final ? 300 : 190);
         const k = clamp(1 - dist / 55, 0, 1);
-        this.player.addShake(clamp(0.28 + k * 0.48 + (b.final ? 0.18 : 0), 0.28, 0.95));
-        this.fovKick = Math.max(this.fovKick, b.final ? 2.4 : 1.3);
+        this._blastFeedback(b.pos, {
+          radius: b.radius,
+          power: b.power,
+          source: 'boss-pulse',
+          trauma: clamp(0.3 + k * 0.52 + (b.final ? 0.2 : 0), 0.3, 1.02),
+          fov: b.final ? 3.1 : 2.0,
+          punch: b.final ? 0.8 : 0.45,
+        });
         this.screenFlash = Math.max(
           this.screenFlash,
           clamp(1 - dist / 38, 0, 1) * (b.final ? 0.52 : 0.34),
@@ -4568,9 +4696,17 @@ class Game {
     this._rumbleNear(pos, 0.8, 0.5, 190);
     const prox = clamp(1 - dist / 34, 0, 1);
     const collapseShake = Math.min(1.12, res.collapsed / 85);
-    const proxShake = isCar ? 1.2 : isBarrel ? 1.12 : isGrenade ? 1.15 : isSeeker ? 0.94 : 0.92;
-    this.player.addShake(Math.max(prox * proxShake, collapseShake));
-    if (isCar || isBarrel || isGrenade) this.fovKick = Math.max(this.fovKick, 1.8);
+    const proxShake = isCar ? 1.2 : isBarrel ? 1.12 : isGrenade ? 1.15 : isSeeker ? 0.96 : 0.98;
+    this._blastFeedback(pos, {
+      radius: spec.radius,
+      power,
+      source: spec.source || 'weapon',
+      trauma: Math.max(prox * proxShake, collapseShake),
+      fov: isCar ? 3.4 : isBarrel ? 3.1 : isGrenade ? 3.6 : isSeeker ? 2.8 : 2.9,
+      punch: isCar || isBarrel || isGrenade ? 0.8 : 0.55,
+      traumaBonus: isCar || isGrenade ? 0.12 : 0.05,
+    });
+    if (collapseShake > 0.9) this.player.addShake(collapseShake);
     this.screenFlash = Math.max(this.screenFlash, clamp(1 - dist / 22, 0, 1) * (isCluster ? 0.46 : 0.62));
     this.audio.explosion(dist, isCluster ? 1.02 : isCar ? 1.24 : isBarrel ? 1.16 : isGrenade ? 1.3 : isSeeker ? 1.12 : 1.08, blastSize);
 
@@ -5762,6 +5898,8 @@ class Game {
     }
 
     if (this.visor && typeof this.visor.update === 'function') this.visor.update(dt);
+    if (this.movementFx) this.movementFx.update(dt);
+    if (this.lensFx) this.lensFx.update(dt);
     this._updateControllerHints();
 
     // sky dome follows the camera so the corridor never leaves it behind
@@ -5858,21 +5996,43 @@ class Game {
     const prevMoveZ = player.pos.z;
     this._sectionLockHit = false;
     player.update(dt, input, active);
+    // landing hook: dust + lens grime from hard landings (incl. jetpack touch-down)
+    if (player.landCount !== this._landCountSeen) {
+      const landDelta = Math.max(1, player.landCount - this._landCountSeen);
+      this._landCountSeen = player.landCount;
+      if (active && this.lensFx) {
+        const st = Math.min(1.4, 0.45 + (player.lastLandImpact || 0) * 0.055);
+        for (let i = 0; i < Math.min(2, landDelta); i++) this.lensFx.addLandDust(st);
+      }
+    }
     this._updateHardSectionGates(dt);
     this._enforceHardSectionLock(prevMoveZ);
     if (active) this._recordMoveSample(dt);
 
-    // ---- jetpack feedback: exhaust FX, thrust audio, camera punch --------
+    // ---- jetpack feedback: rocket-dash exhaust FX, thrust audio, FOV punch --
     const jetActive = active && player.jetActive;
     const jetIgnited = jetActive && !this._jetWasActive;
     if (jetActive) {
       if (jetIgnited) {
-        this.fovKick = Math.max(this.fovKick, 2.4);
-        this._rumble(0.28, 0.2, 90);
+        this.fovKick = Math.max(this.fovKick, 5.4);
+        this._rumble(0.58, 0.4, 150);
+        this.player.addShake(0.46, { dirY: 0.9, punch: 0.72 });
+        if (this.lensFx) this.lensFx.addJetBlast(1.3, true);
+        this._jetLensT = 0;
         this._jetThrustT = 0.08;
+      } else {
+        this._jetLensT += dt;
+        if (this._jetLensT >= 0.22) {
+          this._jetLensT = 0;
+          if (this.lensFx) this.lensFx.addJetBlast(0.6, false);
+        }
       }
       if (this.fx.jetpack) {
-        this.fx.jetpack(player.pos, player.vel, dt, { yaw: player.yaw, ignite: jetIgnited, strength: 1 });
+        this.fx.jetpack(player.pos, player.vel, dt, {
+          yaw: player.yaw,
+          ignite: jetIgnited,
+          strength: jetIgnited ? 1.5 : 1.15,
+        });
       }
       this._jetThrustT -= dt;
       if (this._jetThrustT <= 0) {
@@ -5881,6 +6041,7 @@ class Game {
       }
     } else {
       this._jetThrustT = 0;
+      this._jetLensT = 0;
     }
     this._jetWasActive = jetActive;
 
@@ -5903,6 +6064,7 @@ class Game {
 
     // ---- FOV --------------------------------------------------------------
     this.fovKick = Math.max(0, this.fovKick - dt * (10 + this.fovKick * 3.2));
+    const feedbackFov = active && !player.aiming && this.movementFx ? this.movementFx.fovBoost : 0;
     const fovTarget =
       (!active
         ? WEAPON.fovHip
@@ -5912,7 +6074,8 @@ class Game {
             ? WEAPON.fovSprint
             : WEAPON.fovHip) +
       this.fovKick +
-      (active && player.jetActive ? PLAYER.jetpack.fovDelta : 0);
+      (active && player.jetActive ? PLAYER.jetpack.fovDelta : 0) +
+      feedbackFov;
     const fovLerp = 1 - Math.exp(-(player.aiming ? 26 : 10) * dt);
     this.fov += (fovTarget - this.fov) * fovLerp;
     if (Math.abs(this.camera.fov - this.fov) > 0.001) {
@@ -6921,7 +7084,29 @@ class Game {
       enemyProjectiles: this.enemies.projectiles.length,
       falling: this.world.falling.length,
       rockets: this.rockets.rockets.length,
+      feedback: this.getFeedbackDebugState(),
       best: this.best,
+    };
+  }
+
+  /** Feedback/VFX telemetry: shake, lens grime, movement dash overlay, debris, jet FX. */
+  getFeedbackDebugState() {
+    return {
+      shake: this.player && typeof this.player.getShakeDebug === 'function' ? this.player.getShakeDebug() : null,
+      lens: this.lensFx ? this.lensFx.getDebugState() : null,
+      movement: this.movementFx ? this.movementFx.getDebugState() : null,
+      debris: this.fx && this.fx.debris && typeof this.fx.debris.stats === 'function' ? this.fx.debris.stats() : null,
+      jetFx: this.fx
+        ? {
+            bursts: this.fx.jetIgniteBursts || 0,
+            particles: this.fx.jetIgniteParticles || 0,
+            streaks: this.fx.jetIgniteStreaks || 0,
+            rings: this.fx.jetIgniteRings || 0,
+            last: this.fx.lastJetIgnite || null,
+          }
+        : null,
+      fov: +this.camera.fov.toFixed(2),
+      fovKick: +this.fovKick.toFixed(3),
     };
   }
 
@@ -6966,6 +7151,11 @@ class Game {
       deploySupport: () => game.tryDeploySupport(),
       deployables: () => game.deployables,
       visor: () => game.visor,
+      lensFx: game.lensFx,
+      movementFx: game.movementFx,
+      feedback: () => game.getFeedbackDebugState(),
+      shake: () => game.player.getShakeDebug(),
+      debris: () => game.fx.debris.stats(),
       unlockAll: () => {
         for (const id of WEAPON_SUPPLY_ORDER) game.ownedWeapons.add(id);
         game.hud.setUnlocked(game.ownedWeapons);
