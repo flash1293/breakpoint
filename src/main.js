@@ -30,6 +30,7 @@ import { Player } from './player.js';
 import { Input } from './input.js';
 import { Launcher } from './launcher.js';
 import { RocketSystem } from './rockets.js';
+import { GravitySystem } from './gravity.js';
 import { EnemySystem } from './enemies.js';
 import { PickupSystem, PICKUP_TYPES, PICKUP_ORDER } from './pickups.js';
 import { DeployableSystem } from './deployables.js';
@@ -55,6 +56,10 @@ const _vMuzzle = new THREE.Vector3();
 const _vPoint = new THREE.Vector3();
 const _vBeamDir = new THREE.Vector3();
 const _vBeamFrom = new THREE.Vector3();
+const _vRailEnd = new THREE.Vector3();
+const _vRailHit = new THREE.Vector3();
+const _vArcPos = new THREE.Vector3();
+const _vArcDir = new THREE.Vector3();
 const _vSpawnTest = new THREE.Vector3();
 const _vExtractCam = new THREE.Vector3();
 const _vExtractLook = new THREE.Vector3();
@@ -198,9 +203,16 @@ const RANKS = {
 const MENU_FOCUS_IDS = ['btn-diff-easy', 'btn-diff-medium', 'btn-diff-hard', 'btn-start'];
 
 // Weapons are recovered in order as the corridor opens up.
-const WEAPON_SUPPLY_ORDER = ['nailer', 'grenade', 'seeker', 'laser'];
-const WEAPON_UNLOCK_CHUNK = { nailer: 0, grenade: 1, seeker: 2, laser: 3 };
-const WEAPON_PICKUP_COLORS = { nailer: 0xffb347, grenade: 0xff7a2a, seeker: 0x9d8bff, laser: 0x5ff2ff };
+const WEAPON_SUPPLY_ORDER = ['nailer', 'grenade', 'seeker', 'laser', 'railgun', 'gravity'];
+const WEAPON_UNLOCK_CHUNK = { nailer: 0, grenade: 1, seeker: 2, laser: 3, railgun: 3, gravity: 4 };
+const WEAPON_PICKUP_COLORS = {
+  nailer: 0xffb347,
+  grenade: 0xff7a2a,
+  seeker: 0x9d8bff,
+  laser: 0x5ff2ff,
+  railgun: 0xffd27a,
+  gravity: 0xa67dff,
+};
 
 // Authored wave encounters: localZ is in chunk-local space (z = localZ - chunk * CHUNK_LEN).
 // Each wave entry is [typeId, count]; count is number of packs for critters when supported.
@@ -295,6 +307,7 @@ class Game {
     this.player = new Player(this.camera, this.world, this.audio);
     this.launcher = new Launcher(this.camera, glowTexture);
     this.rockets = new RocketSystem(this.scene, glowTexture);
+    this.gravity = new GravitySystem(this.scene, glowTexture);
     this.input = new Input(this.canvas);
     this.enemies = new EnemySystem(this);
     this.world.game = this;
@@ -376,9 +389,52 @@ class Game {
     this.beamCore.renderOrder = 25;
     this.beamGlow.renderOrder = 24;
     this.scene.add(this.beamCore, this.beamGlow);
+    // M-99 LANCET rail beam (white-hot core + amber glow)
+    this.railCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xfff7e2,
+      transparent: true,
+      opacity: 1,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    });
+    this.railGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xffb347,
+      transparent: true,
+      opacity: 0.7,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    });
+    this.railCore = new THREE.Mesh(beamGeo, this.railCoreMat);
+    this.railGlow = new THREE.Mesh(beamGeo, this.railGlowMat);
+    this.railCore.frustumCulled = false;
+    this.railGlow.frustumCulled = false;
+    this.railCore.visible = false;
+    this.railGlow.visible = false;
+    this.railCore.renderOrder = 27;
+    this.railGlow.renderOrder = 26;
+    this.scene.add(this.railCore, this.railGlow);
+    this.railBeamT = 0;
+
+    // ARC-7 OVERLOAD LANCE state
+    this.arcCharge = 0;
+    this.arcHitGap = 0;
+    this.arcBeamHeld = false;
+    this.arcOverloadCooldown = 0;
+    this.laserOverloadCount = 0;
+    this._beamColCoreA = new THREE.Color(0xe8ffff);
+    this._beamColCoreB = new THREE.Color(0xffffff);
+    this._beamColGlowA = new THREE.Color(0x24d7ff);
+    this._beamColGlowB = new THREE.Color(0xffd76a);
+    this.beamChargeLevel = 0;
+
     this.beamT = 0;
     this.laserSoundT = -1;
     this.laserImpactT = -1;
+    this._laserCrackleT = -1;
     this.overdriveFxAcc = 0;
     this._jetWasActive = false;
     this._jetThrustT = 0;
@@ -890,6 +946,7 @@ class Game {
     this.player.reset();
     this.launcher.reset();
     this.rockets.clear();
+    if (this.gravity) this.gravity.clear();
     this.fx.clear();
     this.input.reset();
     this.input.fallbackLook = false;
@@ -935,9 +992,11 @@ class Game {
     this.delayedBlasts.length = 0;
     this.blastQueue.length = 0;
     this.beamT = 0;
+    this.railBeamT = 0;
     this.laserSoundT = -1;
     this.laserImpactT = -1;
     this._laserRumbleT = -1;
+    this._resetArcState(true);
     this.overdriveFxAcc = 0;
     this._jetWasActive = false;
     this._jetThrustT = 0;
@@ -946,6 +1005,7 @@ class Game {
     this._padNavY = 0;
     this._padNavRepeat = 0;
     this.hideLaserBeam();
+    this.hideRailBeam();
     if (this.audio.stopMusic) this.audio.stopMusic();
     this.musicLevel = 0.26;
     this.musicHeat = 0.16;
@@ -1004,6 +1064,8 @@ class Game {
     this.input.reset();
     this.beamT = 0;
     this.hideLaserBeam();
+    this.hideRailBeam();
+    this._resetArcState(false);
     if (this.audio.stopMusic) this.audio.stopMusic();
     this._releasePointerLock();
     this.hud.setFallbackHint(false);
@@ -1238,7 +1300,7 @@ class Game {
         addBox(spin, accent, 0.08, 0.18, 0.1, 0.32, 0.14, -0.22);
         addBox(spin, mats.rubber, 0.13, 0.32, 0.16, 0, -0.26, 0.28, -0.25, 0, 0);
         addBox(spin, mats.body, 0.24, 0.32, 0.36, 0, 0.02, 0.64);
-      } else {
+      } else if (id === 'laser') {
         addBox(spin, mats.body, 0.34, 0.32, 1.12, 0, 0.04, 0.0);
         addBox(spin, mats.dark, 0.26, 0.14, 0.5, 0, 0.24, -0.08);
         addBox(spin, mats.steel, 0.1, 0.12, 1.1, -0.14, 0.06, -0.92);
@@ -1248,6 +1310,29 @@ class Game {
         addCyl(spin, std({ color: 0x103a44, roughness: 0.3, emissive: 0x5ff2ff, emissiveIntensity: 2.4 }), 0.085, 0.24, 0.27, 0.03, 0.28);
         addBox(spin, mats.rubber, 0.13, 0.32, 0.16, 0, -0.26, 0.34, -0.25, 0, 0);
         addBox(spin, mats.body, 0.26, 0.3, 0.4, 0, 0.04, 0.7);
+      } else if (id === 'railgun') {
+        addBox(spin, mats.body, 0.28, 0.3, 0.95, 0, 0.04, 0.1);
+        addBox(spin, mats.dark, 0.2, 0.16, 0.42, 0, 0.22, 0.06);
+        addBox(spin, mats.steel, 0.09, 0.1, 1.3, -0.15, 0.06, -0.72);
+        addBox(spin, mats.steel, 0.09, 0.1, 1.3, 0.15, 0.06, -0.72);
+        for (let i = 0; i < 4; i++) addCyl(spin, accent, 0.14, 0.07, 0, 0.06, -0.3 - i * 0.2);
+        addCyl(spin, accent, 0.1, 0.12, 0, 0.06, -1.38);
+        addBox(spin, mats.dark, 0.24, 0.12, 0.34, 0, 0.24, -0.38);
+        addBox(spin, mats.rubber, 0.13, 0.32, 0.16, 0, -0.26, 0.36, -0.25, 0, 0);
+        addBox(spin, mats.body, 0.26, 0.3, 0.4, 0, 0.04, 0.66);
+        addBox(spin, accent, 0.3, 0.06, 0.18, 0, 0.06, -0.1);
+      } else if (id === 'gravity') {
+        addBox(spin, mats.body, 0.44, 0.38, 0.86, 0, 0.02, 0.12);
+        addCyl(spin, mats.dark, 0.23, 0.72, 0, 0.02, -0.48);
+        addCyl(spin, accent, 0.26, 0.08, 0, 0.02, -0.84);
+        addCyl(spin, std({ color: 0x16062e, roughness: 0.3, emissive: 0xa67dff, emissiveIntensity: 2.2 }), 0.17, 0.16, 0, 0.02, -0.92);
+        addCyl(spin, accent, 0.3, 0.06, 0, 0.02, -0.36);
+        addBox(spin, mats.dark, 0.3, 0.14, 0.3, 0, 0.25, 0.04);
+        addBox(spin, mats.steel, 0.1, 0.1, 0.5, -0.27, 0.02, 0.02);
+        addBox(spin, mats.steel, 0.1, 0.1, 0.5, 0.27, 0.02, 0.02);
+        addBox(spin, mats.rubber, 0.14, 0.32, 0.17, 0, -0.27, 0.34, -0.25, 0, 0);
+        addBox(spin, mats.body, 0.28, 0.3, 0.4, 0, 0.04, 0.64);
+        addCyl(spin, accent, 0.11, 0.3, 0, 0.34, 0.2);
       }
       // floating name plate
       const labelMat = new THREE.SpriteMaterial({ map: this._makeWeaponLabelTexture(def.name, color), transparent: true, depthWrite: false, depthTest: true, fog: false });
@@ -1271,31 +1356,43 @@ class Game {
     const offsets = [
       [0, 0], [4.4, 0], [-4.4, 0], [8.8, 0], [-8.8, 0], [12.5, 0], [-12.5, 0],
       [0, -3.5], [4.4, -3.5], [-4.4, -3.5], [0, 3.5], [8.8, -4], [-8.8, -4],
+      [17.2, 0], [-17.2, 0], [17.2, -3.5], [-17.2, -3.5], [0, 6.8], [4.4, 6.8],
+      [-4.4, 6.8], [17.2, 4], [-17.2, 4], [21.6, 0], [-21.6, 0], [21.6, -4], [-21.6, -4],
     ];
     const test = new THREE.Vector3();
     const order = offsets.slice(slotIndex % 3 === 0 ? 0 : slotIndex % 3 === 1 ? 1 : 2).concat(offsets);
-    for (const [dx, dz] of order) {
-      const x = dx;
-      const localZ = baseZ + dz;
-      const wz = localZ - chunkIndex * CHUNK_LEN;
+    const accepts = (x, wz) => {
       const gy = this.world.groundHeightAt(x, wz);
-      if (Math.abs(gy) > 0.45) continue;
+      if (Math.abs(gy) > 0.45) return null;
       test.set(x, gy + 1.15, wz);
-      if (this.world.sphereHit(test, 0.62)) continue;
-      if (this.world.carHit(test, 1.15)) continue;
-      if (this.world.barrelHit(test, 0.9)) continue;
-      let clash = false;
+      if (this.world.sphereHit(test, 0.62)) return null;
+      if (this.world.carHit(test, 1.15)) return null;
+      if (this.world.barrelHit(test, 0.9)) return null;
       for (const p of this.weaponPickups) {
-        if (Math.abs(p.x - x) < 2.8 && Math.abs(p.z - wz) < 2.8) {
-          clash = true;
-          break;
+        if (Math.abs(p.x - x) < 2.8 && Math.abs(p.z - wz) < 2.8) return null;
+      }
+      return { x, z: wz, baseY: gy };
+    };
+    for (const [dx, dz] of order) {
+      const got = accepts(dx, baseZ + dz - chunkIndex * CHUNK_LEN);
+      if (got) return got;
+    }
+    // Wider fallback ring so the busiest district (The Core, 6 cases) still
+    // gets one distinct, unobstructed case per weapon.
+    for (let ring = 1; ring <= 3; ring++) {
+      const step = 4.4 * ring;
+      const zs = [0, -4, 4, -8, 8];
+      const xs = [0, step, -step, step * 2, -step * 2];
+      for (const dz of zs) {
+        for (const dx of xs) {
+          const got = accepts(dx, baseZ + dz - chunkIndex * CHUNK_LEN);
+          if (got) return got;
         }
       }
-      if (clash) continue;
-      return { x, z: wz, baseY: gy };
     }
     const wz = baseZ - chunkIndex * CHUNK_LEN;
-    return { x: 0, z: wz, baseY: this.world.groundHeightAt(0, wz) };
+    const fx = ((slotIndex % 5) - 2) * 4.8;
+    return { x: fx, z: wz, baseY: this.world.groundHeightAt(fx, wz) };
   }
 
   _spawnWeaponPickup(weaponId, chunkIndex, slotIndex = 0) {
@@ -1379,6 +1476,9 @@ class Game {
     }
     // equip the newly recovered weapon (bypasses the locked check)
     this.launcher.select(id);
+    this._resetArcState(true);
+    this.hideLaserBeam();
+    this.hideRailBeam();
     if (this.audio.weaponUnlock) this.audio.weaponUnlock();
     else this.audio.uiClick();
     this.hud.setUnlocked(this.ownedWeapons);
@@ -2920,6 +3020,7 @@ class Game {
       if (Number.isFinite(enemies.spawnTimer)) enemies.spawnTimer = Math.max(enemies.spawnTimer, 3.0);
     }
     if (this.rockets && typeof this.rockets.clear === 'function') this.rockets.clear();
+    if (this.gravity && typeof this.gravity.clear === 'function') this.gravity.clear();
     this.delayedBlasts.length = 0;
     this.blastQueue.length = 0;
     // Defuse armed props/cars so no stale fuse detonates at the checkpoint.
@@ -2981,7 +3082,10 @@ class Game {
     this.camera.fov = this.fov;
     this.camera.updateProjectionMatrix();
     this.beamT = 0;
+    this.railBeamT = 0;
     this.hideLaserBeam();
+    this.hideRailBeam();
+    this._resetArcState(true);
     this._heartbeatT = 0;
     this.suppressSpawnWarnings = false;
     this.input.reset();
@@ -3022,37 +3126,83 @@ class Game {
   hideLaserBeam() {
     this.beamCore.visible = false;
     this.beamGlow.visible = false;
+    this.beamChargeLevel = 0;
   }
 
-  _setLaserBeam(from, to) {
+  _setLaserBeam(from, to, charge = 0) {
     _vBeamDir.copy(to).sub(from);
     const len = _vBeamDir.length();
     if (len < 0.15) {
       this.hideLaserBeam();
       return;
     }
+    const k = clamp(charge, 0, 1);
+    this.beamChargeLevel = k;
     _vBeamDir.divideScalar(len);
     const q = new THREE.Quaternion().setFromUnitVectors(_upVec, _vBeamDir);
     this.beamCore.position.copy(from);
     this.beamCore.quaternion.copy(q);
-    this.beamCore.scale.set(0.05, len, 0.05);
+    const coreT = 0.05 + 0.055 * k;
+    this.beamCore.scale.set(coreT, len, coreT);
     this.beamGlow.position.copy(from);
     this.beamGlow.quaternion.copy(q);
-    this.beamGlow.scale.set(0.21, len, 0.21);
+    const glowT = 0.21 + 0.18 * k;
+    this.beamGlow.scale.set(glowT, len, glowT);
+    this.beamCoreMat.color.lerpColors(this._beamColCoreA, this._beamColCoreB, k);
+    this.beamGlowMat.color.lerpColors(this._beamColGlowA, this._beamColGlowB, k);
     this.beamCore.visible = true;
     this.beamGlow.visible = true;
     this.beamT = 0.09;
     this.beamCoreMat.opacity = 1;
-    this.beamGlowMat.opacity = 0.55;
+    this.beamGlowMat.opacity = 0.55 + 0.35 * k;
   }
 
   _updateLaserBeam(dt) {
     if (this.beamT > 0) {
       this.beamT = Math.max(0, this.beamT - dt);
       const k = clamp(this.beamT / 0.09, 0, 1);
+      const charge = this.beamChargeLevel || 0;
       this.beamCoreMat.opacity = 1 * k;
-      this.beamGlowMat.opacity = 0.55 * k;
+      this.beamGlowMat.opacity = (0.55 + 0.35 * charge) * k;
       if (this.beamT <= 0) this.hideLaserBeam();
+    }
+  }
+
+  hideRailBeam() {
+    this.railCore.visible = false;
+    this.railGlow.visible = false;
+    this.railBeamT = 0;
+  }
+
+  _setRailBeam(from, to) {
+    _vBeamDir.copy(to).sub(from);
+    const len = _vBeamDir.length();
+    if (len < 0.15) {
+      this.hideRailBeam();
+      return;
+    }
+    _vBeamDir.divideScalar(len);
+    const q = new THREE.Quaternion().setFromUnitVectors(_upVec, _vBeamDir);
+    this.railCore.position.copy(from);
+    this.railCore.quaternion.copy(q);
+    this.railCore.scale.set(0.075, len, 0.075);
+    this.railGlow.position.copy(from);
+    this.railGlow.quaternion.copy(q);
+    this.railGlow.scale.set(0.34, len, 0.34);
+    this.railCore.visible = true;
+    this.railGlow.visible = true;
+    this.railBeamT = 0.15;
+    this.railCoreMat.opacity = 1;
+    this.railGlowMat.opacity = 0.72;
+  }
+
+  _updateRailBeam(dt) {
+    if (this.railBeamT > 0) {
+      this.railBeamT = Math.max(0, this.railBeamT - dt);
+      const k = clamp(this.railBeamT / 0.15, 0, 1);
+      this.railCoreMat.opacity = k;
+      this.railGlowMat.opacity = 0.72 * k;
+      if (this.railBeamT <= 0) this.hideRailBeam();
     }
   }
 
@@ -3082,6 +3232,9 @@ class Game {
       return true;
     }
     if (!this.launcher.select(id)) return false;
+    this._resetArcState(true);
+    this.hideLaserBeam();
+    this.hideRailBeam();
     this.audio.weaponSwitch();
     this.hud.update(this);
     return true;
@@ -3124,7 +3277,10 @@ class Game {
     this.selectedSupport = id;
     this.player.aiming = false;
     this.beamT = 0;
+    this.railBeamT = 0;
     this.hideLaserBeam();
+    this.hideRailBeam();
+    this._resetArcState(true);
     if (this.launcher && this.launcher.setVisible) this.launcher.setVisible(false);
     this.audio.weaponSwitch();
     this.hud.update(this);
@@ -3189,6 +3345,11 @@ class Game {
     if (this.selectedSupport) return false;
     const def = this.launcher.def;
     if (this.launcher.startReload()) {
+      this._resetArcState(true);
+      this.beamT = 0;
+      this.railBeamT = 0;
+      this.hideLaserBeam();
+      this.hideRailBeam();
       this.audio.reload(def.reloadTime);
       return true;
     }
@@ -3209,6 +3370,10 @@ class Game {
         this._laserRumbleT = this.elapsed;
         this._rumble(0.06, 0.03, 24);
       }
+    } else if (def.kind === 'rail') {
+      this._rumble(0.78, 0.55, 130);
+    } else if (def.kind === 'gravity') {
+      this._rumble(0.46, 0.3, 85);
     } else {
       this._rumble(0.45, 0.25, 70);
     }
@@ -3217,6 +3382,10 @@ class Game {
       this._fireNailer(def);
     } else if (def.kind === 'laser') {
       this._fireLaser(def);
+    } else if (def.kind === 'rail') {
+      this._fireRailgun(def);
+    } else if (def.kind === 'gravity') {
+      this._fireGravity(def);
     } else {
       const grenade = def.kind === 'grenade';
       const seeker = def.kind === 'seeker';
@@ -3242,7 +3411,14 @@ class Game {
       this.fx.muzzle(_vMuzzle, _vDir);
     }
 
-    if (this.launcher.reloading) this.audio.reload(def.reloadTime);
+    if (this.launcher.reloading) {
+      this._resetArcState(true);
+      this.beamT = 0;
+      this.railBeamT = 0;
+      this.hideLaserBeam();
+      this.hideRailBeam();
+      this.audio.reload(def.reloadTime);
+    }
     this.hud.update(this);
     return true;
   }
@@ -3271,6 +3447,35 @@ class Game {
     if (this.launcher.reloading) this.audio.reload(def.reloadTime);
   }
 
+  _resetArcState(resetCount = false) {
+    this.arcCharge = 0;
+    this.arcHitGap = 0;
+    this.arcBeamHeld = false;
+    this.arcOverloadCooldown = 0;
+    if (resetCount) this.laserOverloadCount = 0;
+  }
+
+  _updateArcState(dt) {
+    if (this.arcOverloadCooldown > 0) this.arcOverloadCooldown = Math.max(0, this.arcOverloadCooldown - dt);
+    if (this.launcher.current !== 'laser' || this.selectedSupport) {
+      this.arcBeamHeld = false;
+      this.arcCharge = 0;
+      this.arcHitGap = 0;
+      return;
+    }
+    if (!this.arcBeamHeld) return;
+    const def = WEAPONS.laser;
+    this.arcHitGap += dt;
+    if (this.arcHitGap > (def.arcGapTolerance ?? 0.2)) {
+      this.arcBeamHeld = false;
+      this.arcCharge = 0;
+      this.arcHitGap = 0;
+      return;
+    }
+    if (this.arcOverloadCooldown > 0) return;
+    if (this.arcCharge < 1) this.arcCharge = Math.min(1, this.arcCharge + dt / (def.arcChargeTime ?? 1.18));
+  }
+
   _fireLaser(def) {
     if (this.elapsed - this.laserSoundT > 0.085) {
       this.audio.laserShot();
@@ -3289,18 +3494,287 @@ class Game {
     const recoilK = this.player.aiming ? 0.55 : 1;
     this.player.kick(def.kickPitch * recoilK, (Math.random() - 0.5) * 0.0012 * recoilK);
     this.player.addShake((def.kickShake + Math.random() * 0.008) * recoilK);
+    this.launcher.getMuzzleWorld(_vMuzzle);
 
     const hit = this._castHitscan(_vOrigin, _vDir, def.range);
-    this._onHitscanHit(hit, def, true);
-    this.launcher.getMuzzleWorld(_vMuzzle);
-    this._setLaserBeam(_vMuzzle, hit.point);
+    const validTarget = hit.type === 'enemy' || hit.type === 'block';
+    const charge = clamp(this.arcCharge, 0, 1);
+    const canOverload =
+      validTarget &&
+      hit.type === 'enemy' &&
+      hit.enemy &&
+      hit.enemy.alive &&
+      this.arcOverloadCooldown <= 0 &&
+      charge >= 0.999;
+    if (canOverload) {
+      this._onHitscanHit(hit, def, true, 1);
+      this._triggerArcOverload(hit.enemy, def, hit.point);
+    } else {
+      this._onHitscanHit(hit, def, true, charge);
+    }
+    if (validTarget && !canOverload) {
+      this.arcHitGap = 0;
+      this.arcBeamHeld = true;
+    }
+    const beamCharge = canOverload ? 1 : charge;
+    this._setLaserBeam(_vMuzzle, hit.point, beamCharge);
     if (hit.type !== 'none' && hit.type !== 'water') {
-      this.fx.impactSparks(hit.point, '#8df7ff', 0.4);
+      const fxColor = beamCharge > 0.55 ? '#ffe9a8' : beamCharge > 0.25 ? '#a9f4ff' : '#8df7ff';
+      this.fx.impactSparks(hit.point, fxColor, 0.35 + beamCharge * 0.55);
       if (this.fx.laserImpact && this.elapsed - this.laserImpactT > 0.09) {
         this.laserImpactT = this.elapsed;
-        this.fx.laserImpact(hit.point, '#8df7ff');
+        this.fx.laserImpact(hit.point, fxColor);
+      }
+      if (beamCharge >= 0.999 && this.fx.impactSparks) {
+        this.fx.impactSparks(hit.point, '#fff3c4', 0.7);
+      }
+      if (beamCharge > 0.55 && this.fx.zapBeam && this.elapsed - this._laserCrackleT > 0.12) {
+        this._laserCrackleT = this.elapsed;
+        this.fx.zapBeam(_vMuzzle, hit.point, 0xffe9a8, 0.085);
       }
     }
+  }
+
+  _triggerArcOverload(primary, def, hitPoint = null) {
+    if (!primary) return;
+    const dmgMult = this._damageScale();
+    this.laserOverloadCount = (this.laserOverloadCount || 0) + 1;
+    _vArcPos.copy(primary.pos);
+
+    // Chain candidates are chosen before the primary is hit so the overload
+    // still arcs even if the burst kills it.
+    const maxChain = def.arcChainMaxTargets ?? 4;
+    const chainRange = def.arcChainRange ?? 12;
+    const candidates = [];
+    for (const e of this.enemies.enemies) {
+      if (!e || !e.alive || e === primary) continue;
+      const d = Math.hypot(e.pos.x - _vArcPos.x, e.pos.y - _vArcPos.y, e.pos.z - _vArcPos.z);
+      if (d > chainRange) continue;
+      candidates.push({ e, d });
+    }
+    candidates.sort((a, b) => a.d - b.d);
+    const chainCount = Math.min(maxChain, candidates.length);
+
+    const primaryStun = primary.boss ? (def.arcOverloadBossStun ?? 0.7) : (def.arcOverloadStun ?? 1.5);
+    primary.stunT = Math.max(primary.stunT || 0, primaryStun);
+    const burst = (def.arcOverloadDamage ?? 165) * dmgMult;
+    const burstPos = hitPoint ? hitPoint.clone() : _vArcPos.clone();
+    const pr = this.enemies.damageEnemy(primary, burst, _vDir, burstPos);
+    if (pr && pr.hit) this.hud.hitmarker(pr.killed);
+
+    for (let i = 0; i < chainCount; i++) {
+      const e = candidates[i].e;
+      const stun = e.boss ? (def.arcChainBossStun ?? 0.6) : (def.arcChainStun ?? 0.8);
+      e.stunT = Math.max(e.stunT || 0, stun);
+      const hitPos = e.pos.clone();
+      _vArcDir.copy(e.pos).sub(_vArcPos);
+      if (_vArcDir.lengthSq() > 1e-5) _vArcDir.normalize();
+      const r = this.enemies.damageEnemy(e, (def.arcChainDamage ?? 75) * dmgMult, _vArcDir, hitPos);
+      if (r && r.hit) this.hud.hitmarker(r.killed);
+      if (this.fx.zapBeam) this.fx.zapBeam(_vArcPos, hitPos, 0xffe9a8, 0.24);
+      if (this.fx.laserImpact) this.fx.laserImpact(hitPos, '#ffe9a8');
+      if (this.fx.impactSparks) this.fx.impactSparks(hitPos, '#fff3c4', 1.15);
+    }
+
+    if (this.fx.zapBeam) this.fx.zapBeam(_vMuzzle, _vArcPos, 0x8df7ff, 0.18);
+    if (this.fx.sonicRing) this.fx.sonicRing(_vArcPos, 4.6, 0xffe9a8);
+    if (this.fx.laserImpact) this.fx.laserImpact(_vArcPos, '#fff3c4');
+    if (this.fx.impactSparks) this.fx.impactSparks(_vArcPos, '#fff3c4', 1.8);
+    if (this.fx.enemyLightPulse) this.fx.enemyLightPulse(_vArcPos, '#ffe9a8', 2.0, 0.3);
+
+    const dist = this.camera.position.distanceTo(_vArcPos);
+    if (typeof this.audio.arcOverload === 'function') this.audio.arcOverload();
+    else {
+      if (this.audio.laserShot) this.audio.laserShot();
+      if (this.audio.explosion) this.audio.explosion(dist, 0.5, 0.9);
+    }
+    this._rumble(0.78, 0.58, 175);
+    this.player.addShake(0.72);
+    this.fovKick = Math.max(this.fovKick, 3.0);
+    this.screenFlash = Math.max(this.screenFlash, 0.3);
+    this.hud.hitmarker(true);
+    this.hud.toast({
+      site: 'ARC OVERLOAD',
+      sub: [{ text: chainCount > 0 ? `CHAIN ×${chainCount}` : 'SURGE', hot: true }],
+      points: null,
+    });
+
+    this.arcCharge = 0;
+    this.arcHitGap = 0;
+    this.arcBeamHeld = false;
+    this.arcOverloadCooldown = def.arcOverloadCooldown ?? 0.8;
+  }
+
+  _fireRailgun(def) {
+    if (typeof this.audio.railShot === 'function') this.audio.railShot();
+    else if (this.audio.laserShot) this.audio.laserShot();
+
+    this.camera.updateMatrixWorld(true);
+    this.camera.getWorldDirection(_vDir);
+    _vRight.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+    _vUp.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+    const aimK = this.player.aiming ? 0.35 : 1;
+    const spread = (def.spread ?? 0.0015) * aimK;
+    const sx = (Math.random() - 0.5) * 2 * spread;
+    const sy = (Math.random() - 0.5) * 2 * spread;
+    _vDir.addScaledVector(_vRight, sx).addScaledVector(_vUp, sy).normalize();
+    _vOrigin.copy(this.camera.position);
+
+    const recoilK = this.player.aiming ? 0.68 : 1;
+    this.player.kick((def.kickPitch + Math.random() * 0.012) * recoilK, (Math.random() - 0.5) * 0.009 * recoilK);
+    this.player.addShake((def.kickShake + Math.random() * 0.06) * recoilK);
+    this.fovKick = Math.max(this.fovKick, this.player.aiming ? 1.8 : 2.8);
+    this.launcher.getMuzzleWorld(_vMuzzle);
+
+    const dmgMult = this._damageScale();
+    const maxEnemies = def.pierceEnemies ?? 4;
+    const maxBlocks = def.pierceBlocks ?? 2;
+    const falloff = def.pierceFalloff ?? 0.85;
+    const hitEnemies = new Set();
+    const hitBlockKeys = new Set();
+    let enemiesHit = 0;
+    let blocksHit = 0;
+    let pen = 0;
+    let t = 0;
+    _vRailEnd.copy(_vOrigin).addScaledVector(_vDir, def.range);
+
+    while (t < def.range) {
+      t = Math.min(def.range, t + 0.28);
+      _vPoint.copy(_vOrigin).addScaledVector(_vDir, t);
+
+      if (this.world.outOfBounds(_vPoint, 8, 85)) {
+        _vRailEnd.copy(_vPoint);
+        break;
+      }
+      if (this.world.inCanal(_vPoint.x, _vPoint.z) && _vPoint.y <= CANAL.water + 0.03) {
+        _vPoint.y = CANAL.water + 0.03;
+        _vRailEnd.copy(_vPoint);
+        this.fx.waterSplash(_vPoint, 0.7);
+        break;
+      }
+      const gh = this.world.groundHeightAt(_vPoint.x, _vPoint.z);
+      if (_vPoint.y <= gh + 0.02) {
+        _vPoint.y = gh + 0.02;
+        _vRailEnd.copy(_vPoint);
+        this.fx.dustPuff(_vPoint, 0.85);
+        break;
+      }
+      if (this.world.hitsPerimeter(_vPoint, 0.32, 1.45)) {
+        _vPoint.x = clamp(_vPoint.x, -(ARENA.wall - 0.34), ARENA.wall - 0.34);
+        _vPoint.z = clamp(_vPoint.z, this.world.wallMinZ + 0.34, this.world.wallMaxZ - 0.34);
+        _vRailEnd.copy(_vPoint);
+        this.fx.impactSparks(_vPoint, '#fff2c8', 0.9);
+        break;
+      }
+
+      const block = this.world.blockAtPoint(_vPoint);
+      if (block && !hitBlockKeys.has(block.key)) {
+        hitBlockKeys.add(block.key);
+        _vRailHit.copy(_vPoint);
+        const dmg = def.damageBlock * dmgMult * Math.pow(falloff, pen);
+        this._applyBlockBulletHit(block, dmg, _vRailHit);
+        this.fx.impactSparks(_vRailHit, '#fff2c8', 1.1);
+        blocksHit++;
+        pen++;
+        if (blocksHit >= maxBlocks) {
+          _vRailEnd.copy(_vPoint);
+          break;
+        }
+      }
+
+      const enemy = this.enemies.hitscanHit(_vPoint, 0.08);
+      if (enemy && !hitEnemies.has(enemy)) {
+        hitEnemies.add(enemy);
+        _vRailHit.copy(_vPoint);
+        const dmg = def.damageEnemy * dmgMult * Math.pow(falloff, pen);
+        const r = this.enemies.damageEnemy(enemy, dmg, _vDir, _vRailHit);
+        if (r && r.hit) this.hud.hitmarker(r.killed);
+        this.fx.impactSparks(_vRailHit, '#fff2c8', 1.25);
+        enemiesHit++;
+        pen++;
+        if (enemiesHit >= maxEnemies) {
+          _vRailEnd.copy(_vPoint);
+          break;
+        }
+      }
+
+      const car = this.world.carHit(_vPoint, 0.07);
+      if (car) {
+        const r = this.world.cars.applyBulletDamage(car, def.damageCar * dmgMult * Math.pow(falloff, pen), _vPoint, _vDir);
+        if (r && r.hit) {
+          this.hud.hitmarker(r.armed);
+          if (r.armed) this.audio.armBarrel();
+        }
+        this.fx.impactSparks(_vPoint, '#fff2c8', 1.2);
+        _vRailEnd.copy(_vPoint);
+        break;
+      }
+
+      const barrel = this.world.barrelHit(_vPoint, 0.07);
+      if (barrel) {
+        const r = this.world.damageBarrel(barrel, def.damageBarrel * dmgMult * Math.pow(falloff, pen));
+        if (r && r.hit) {
+          this.hud.hitmarker(r.armed);
+          if (r.armed) this.audio.armBarrel();
+        }
+        _vRailEnd.set(barrel.x, barrel.y + 0.68, barrel.z);
+        this.fx.impactSparks(_vRailEnd, '#fff2c8', 1.2);
+        break;
+      }
+    }
+
+    this._setRailBeam(_vMuzzle, _vRailEnd);
+    this.fx.tracer(_vMuzzle, _vRailEnd);
+    this.fx.impactSparks(_vRailEnd, '#fff2c8', 0.9);
+    this.fx.dustPuff(_vRailEnd, 0.55);
+    if (this.fx.enemyLightPulse) this.fx.enemyLightPulse(_vRailEnd, '#ffd28a', 1.6, 0.2);
+    // brief steam plume at the slug impact point
+    if (this.fx.smoke && typeof this.fx.smoke.emit === 'function') {
+      _vPoint.copy(_vRailEnd);
+      for (let i = 0; i < 3; i++) {
+        _vBeamDir.set((Math.random() - 0.5) * 1.1, 0.9 + Math.random() * 0.9, (Math.random() - 0.5) * 1.1);
+        this.fx.smoke.emit({
+          pos: _vPoint,
+          vel: _vBeamDir,
+          life: 0.42 + Math.random() * 0.18,
+          size0: 0.2,
+          size1: 0.85,
+          color0: '#eef4f8',
+          color1: '#aab7be',
+          alpha0: 0.22,
+          alpha1: 0,
+          gravity: -0.6,
+          drag: 1.5,
+          sizePow: 0.65,
+        });
+      }
+    }
+    this.screenFlash = Math.max(this.screenFlash, 0.16);
+    if (this.launcher.reloading) this.audio.reload(def.reloadTime);
+  }
+
+  _fireGravity(def) {
+    if (typeof this.audio.gravityLaunch === 'function') this.audio.gravityLaunch();
+    else if (this.audio.grenadeLaunch) this.audio.grenadeLaunch();
+    else this.audio.fire();
+
+    this.camera.updateMatrixWorld(true);
+    this.camera.getWorldDirection(_vDir);
+    _vRight.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+    _vUp.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
+    const aimK = this.player.aiming ? 0.62 : 1;
+    this.player.kick((def.kickPitch + Math.random() * 0.006) * aimK, (Math.random() - 0.5) * 0.006 * aimK);
+    this.player.addShake(def.kickShake * aimK);
+
+    _vOrigin
+      .copy(this.camera.position)
+      .addScaledVector(_vDir, 0.55)
+      .addScaledVector(_vRight, 0.075)
+      .addScaledVector(_vUp, -0.06);
+    this.gravity.spawn(_vOrigin, _vDir, def);
+    this.launcher.getMuzzleWorld(_vMuzzle);
+    this.fx.muzzle(_vMuzzle, _vDir);
+    if (this.launcher.reloading) this.audio.reload(def.reloadTime);
   }
 
   _castHitscan(origin, dir, range) {
@@ -3343,39 +3817,45 @@ class Game {
     return { type: 'none', point: origin.clone().addScaledVector(dir, range), distance: range };
   }
 
-  _onHitscanHit(hit, def, isLaser = false) {
+  _applyBlockBulletHit(block, damage, p) {
+    const res = this.world.applyBulletDamage(block, damage, p, _vDir);
+    if (res && res.destroyed) {
+      if (this.chainTimer > 0) this.chainCount = Math.min(MAX_CHAIN, Math.max(1, this.chainCount) + 1);
+      else this.chainCount = 1;
+      this.chainTimer = CHAIN_WINDOW;
+      if (this.chainCount > this.maxChain) this.maxChain = this.chainCount;
+      const mult = Math.min(MAX_CHAIN, this.chainCount);
+      const points = res.baseScore * mult;
+      this.score += points;
+      const site = this._topSite(res.sites) || 'BLOCK';
+      const sub = [{ text: `${res.destroyedCount} BLOCK${res.destroyedCount === 1 ? '' : 'S'} DOWN${res.collapsed > 0 ? ` · ${res.collapsed} COLLAPSED` : ''}` }];
+      if (mult > 1) sub.push({ text: ` · CHAIN ×${mult}`, hot: true });
+      this.hud.toast({ site, sub, points });
+      this.hud.hitmarker(true);
+      this.player.addShake(Math.min(0.75, 0.12 + res.collapsed / 100));
+      if (this.audio.barricadeBreak && (res.sites['QUARANTINE WALL'] || res.sites['BLAST GATE'] || res.sites['BARRICADE LINE'] || res.sites['OUTER BARRICADE']) && Math.random() < 0.3) {
+        this.audio.barricadeBreak();
+      }
+    }
+    return res;
+  }
+
+  _onHitscanHit(hit, def, isLaser = false, charge = 0) {
     const p = hit.point;
     const dmgMult = this._damageScale();
+    const ramp = isLaser ? 1 + ((def.arcDamageRamp ?? 1) - 1) * clamp(charge, 0, 1) : 1;
     switch (hit.type) {
       case 'block': {
-        const res = this.world.applyBulletDamage(hit.block, def.damageBlock * dmgMult, p, _vDir);
-        if (res && res.destroyed) {
-          if (this.chainTimer > 0) this.chainCount = Math.min(MAX_CHAIN, Math.max(1, this.chainCount) + 1);
-          else this.chainCount = 1;
-          this.chainTimer = CHAIN_WINDOW;
-          if (this.chainCount > this.maxChain) this.maxChain = this.chainCount;
-          const mult = Math.min(MAX_CHAIN, this.chainCount);
-          const points = res.baseScore * mult;
-          this.score += points;
-          const site = this._topSite(res.sites) || 'BLOCK';
-          const sub = [{ text: `${res.destroyedCount} BLOCK${res.destroyedCount === 1 ? '' : 'S'} DOWN${res.collapsed > 0 ? ` · ${res.collapsed} COLLAPSED` : ''}` }];
-          if (mult > 1) sub.push({ text: ` · CHAIN ×${mult}`, hot: true });
-          this.hud.toast({ site, sub, points });
-          this.hud.hitmarker(true);
-          this.player.addShake(Math.min(0.75, 0.12 + res.collapsed / 100));
-          if (this.audio.barricadeBreak && (res.sites['QUARANTINE WALL'] || res.sites['BLAST GATE'] || res.sites['BARRICADE LINE'] || res.sites['OUTER BARRICADE']) && Math.random() < 0.3) {
-            this.audio.barricadeBreak();
-          }
-        }
+        this._applyBlockBulletHit(hit.block, def.damageBlock * dmgMult * ramp, p);
         break;
       }
       case 'enemy': {
-        const r = this.enemies.damageEnemy(hit.enemy, def.damageEnemy * dmgMult, _vDir, p);
+        const r = this.enemies.damageEnemy(hit.enemy, def.damageEnemy * dmgMult * ramp, _vDir, p);
         if (r.hit) this.hud.hitmarker(r.killed);
         break;
       }
       case 'car': {
-        const r = this.world.cars.applyBulletDamage(hit.car, def.damageCar * dmgMult, p, _vDir);
+        const r = this.world.cars.applyBulletDamage(hit.car, def.damageCar * dmgMult * ramp, p, _vDir);
         if (r.hit) {
           this.hud.hitmarker(r.armed);
           if (r.armed) this.audio.armBarrel();
@@ -3383,7 +3863,7 @@ class Game {
         break;
       }
       case 'barrel': {
-        const r = this.world.damageBarrel(hit.barrel, def.damageBarrel * dmgMult);
+        const r = this.world.damageBarrel(hit.barrel, def.damageBarrel * dmgMult * ramp);
         if (r.hit) {
           this.hud.hitmarker(r.armed);
           if (r.armed) this.audio.armBarrel();
@@ -4617,6 +5097,10 @@ class Game {
     if (this.state !== 'playing') return;
     this._restoreHoldSpawnOverride();
     if (this.hold) this.hold.active = false;
+    if (this.gravity) this.gravity.clear();
+    this._resetArcState(false);
+    this.hideLaserBeam();
+    this.hideRailBeam();
     this.state = 'cleared';
     this.clearTimer = 0;
     this.finishTime = this.elapsed;
@@ -4633,6 +5117,10 @@ class Game {
   beginDeath(cause = 'HOSTILE FIRE') {
     if (this.state !== 'playing') return;
     this._resetHold();
+    if (this.gravity) this.gravity.clear();
+    this._resetArcState(true);
+    this.hideLaserBeam();
+    this.hideRailBeam();
     this.world.target.reached = false;
     this.state = 'dying';
     this.deathTotal = DEATH_SCREEN_SECONDS;
@@ -5223,6 +5711,8 @@ class Game {
       else if (input.wasPressed('Digit3')) this.selectWeapon('grenade');
       else if (input.wasPressed('Digit4')) this.selectWeapon('seeker');
       else if (input.wasPressed('Digit5')) this.selectWeapon('laser');
+      else if (input.wasPressed('Digit9')) this.selectWeapon('railgun');
+      else if (input.wasPressed('Digit0')) this.selectWeapon('gravity');
       else if (input.wasPressed('Digit6')) this.selectSupport('turret');
       else if (input.wasPressed('Digit7')) this.selectSupport('drone');
       else if (input.wasPressed('Digit8')) this.selectSupport('decoy');
@@ -5342,7 +5832,9 @@ class Game {
     this.world.update(dt);
     if (this.districts) this.districts.update(dt);
     if (this.deployables) this.deployables.update(dt);
+    if (active) this._updateArcState(dt);
     this._updateLaserBeam(dt);
+    this._updateRailBeam(dt);
 
     // extraction hold finale (after world.update so the beacon charge pulse sticks)
     this._updateExtractionObjective(dt);
@@ -5360,6 +5852,7 @@ class Game {
     }
 
     this.enemies.update(dt);
+    if (this.gravity) this.gravity.update(dt, this);
     this._updateEnemyLights(dt);
     this._updateBlastQueue(dt);
     this._updateSlamImpacts();
@@ -6248,6 +6741,12 @@ class Game {
         : null,
       allAreasCleared: this.enemies.clearedCount >= this.enemies.totalAreas,
       beamVisible: this.beamCore.visible,
+      railBeamVisible: this.railCore.visible,
+      laserCharge: +clamp(this.arcCharge || 0, 0, 1).toFixed(3),
+      laserOverloadCount: this.laserOverloadCount || 0,
+      laserOverloadCooldown: +Math.max(0, this.arcOverloadCooldown || 0).toFixed(2),
+      activeVortices: this.gravity ? this.gravity.activeCount : 0,
+      activeVortexCount: this.gravity ? this.gravity.activeCount : 0,
       destroyedTotal: this.world.destroyedCount,
       regenDelay: this.player.regenDelay,
       regenerating: !!this.player.regenerating,
@@ -6326,8 +6825,16 @@ class Game {
         const wasSupport = !!game.selectedSupport;
         game.selectedSupport = null;
         if (game.launcher && game.launcher.setVisible) game.launcher.setVisible(true);
-        const ok = game.launcher.current === id && wasSupport ? true : game.launcher.select(id);
-        if (ok) game.audio.weaponSwitch();
+        const prev = game.launcher.current;
+        const ok = prev === id && wasSupport ? true : game.launcher.select(id);
+        if (ok) {
+          if (prev !== id || wasSupport) {
+            game._resetArcState(true);
+            game.hideLaserBeam();
+            game.hideRailBeam();
+          }
+          game.audio.weaponSwitch();
+        }
         game.hud.update(game);
         return ok;
       },

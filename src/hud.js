@@ -117,6 +117,10 @@ export class HUD {
     this.ammoStatus = $('ammo-status');
     this.ammoHint = $('ammo-hint');
     this.ammoFoot = document.querySelector('.ammo-foot');
+    this.arcChargeRow = $('arc-charge');
+    this.arcChargeFill = $('arc-charge-fill');
+    this.arcChargePct = $('arc-charge-pct');
+    this.arcChargeBar = $('arc-charge-bar');
 
     // fx layers
     this.damageEl = $('damage-vignette');
@@ -444,6 +448,13 @@ export class HUD {
     this.ammoStatus.textContent = '';
     if (this.ammoHint) this.ammoHint.textContent = '';
     if (this.ammoFoot) this.ammoFoot.hidden = true;
+    if (this.arcChargeRow) {
+      this.arcChargeRow.hidden = true;
+      this.arcChargeRow.classList.remove('full');
+    }
+    if (this.arcChargeFill) this.arcChargeFill.style.width = '0%';
+    if (this.arcChargeBar) this.arcChargeBar.setAttribute('aria-valuenow', '0');
+    if (this.arcChargePct) this.arcChargePct.textContent = '0%';
     this.crosshair.classList.remove('reloading', 'aiming');
     this.reloadRing.style.setProperty('--p', '0deg');
     if (this.chainChip) {
@@ -648,6 +659,21 @@ export class HUD {
       this.crosshair.classList.toggle('aiming', !!player.aiming);
       this.crosshair.classList.remove('support');
       this.reloadRing.style.setProperty('--p', `${(launcher.reloadProgress * 360).toFixed(1)}deg`);
+    }
+
+    // ARC-7 charge readout (only while the laser is equipped)
+    if (this.arcChargeRow) {
+      const laserEquipped = !supportDef && launcher.def.kind === 'laser';
+      this.arcChargeRow.hidden = !laserEquipped;
+      if (laserEquipped) {
+        const charge = Math.max(0, Math.min(1, Number(game.arcCharge) || 0));
+        const full = charge >= 0.999;
+        const pct = Math.round(charge * 100);
+        this.arcChargeRow.classList.toggle('full', full);
+        if (this.arcChargeFill) this.arcChargeFill.style.width = `${(charge * 100).toFixed(1)}%`;
+        if (this.arcChargeBar) this.arcChargeBar.setAttribute('aria-valuenow', String(pct));
+        if (this.arcChargePct) setText(this.arcChargePct, full ? 'OVERLOAD' : `${pct}%`);
+      }
     }
 
     // directive (objective / hold / completion) + boss + waypoint

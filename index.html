@@ -1434,6 +1434,49 @@
     #ammo-status { color: var(--cream-dim); }
     .hud-ammo.reloading #ammo-status { color: var(--orange); }
     .hud-ammo.empty #ammo-status { color: var(--red); }
+    .arc-charge {
+      margin-top: 7px;
+      padding-top: 6px;
+      border-top: 1px solid rgba(95, 242, 255, 0.16);
+    }
+    .arc-charge[hidden] { display: none !important; }
+    .arc-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 0.48rem;
+      letter-spacing: 0.14em;
+      color: #8fdbe8;
+    }
+    .arc-pct { color: #b8f6ff; font-weight: 700; }
+    .arc-track {
+      position: relative;
+      height: 5px;
+      margin-top: 4px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .arc-fill {
+      width: 0%;
+      height: 100%;
+      background: linear-gradient(90deg, #1f8fae, #5ff2ff 55%, #ffffff);
+      box-shadow: 0 0 10px rgba(95, 242, 255, 0.65);
+      transition: width 0.08s linear, background 0.16s ease, box-shadow 0.16s ease;
+    }
+    .arc-charge.full .arc-fill {
+      background: linear-gradient(90deg, #ffb347, #ffe9a8 50%, #ffffff);
+      box-shadow: 0 0 14px rgba(255, 220, 130, 0.95);
+    }
+    .arc-charge.full .arc-head { color: #ffe9a8; }
+    .arc-charge.full .arc-pct {
+      color: #fff6d8;
+      animation: arcOverloadPulse 0.36s ease-in-out infinite alternate;
+    }
+    @keyframes arcOverloadPulse {
+      from { opacity: 0.62; }
+      to { opacity: 1; }
+    }
 
     /* ---- crosshair ---- */
     #crosshair {
@@ -3371,6 +3414,12 @@
             <span class="ammo-count"><b id="ammo-count">6</b> / <span id="ammo-max">6</span></span>
           </div>
           <div class="pips" id="ammo-pips" aria-hidden="true"></div>
+          <div class="arc-charge" id="arc-charge" role="group" aria-label="ARC charge" hidden>
+            <div class="arc-head"><span class="arc-label">ARC CHARGE</span><span class="arc-pct" id="arc-charge-pct">0%</span></div>
+            <div class="arc-track" role="progressbar" aria-label="ARC charge" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="arc-charge-bar">
+              <div class="arc-fill" id="arc-charge-fill"></div>
+            </div>
+          </div>
           <div class="support-slots" id="support-slots" aria-label="Deployable support powerups" hidden></div>
           <div class="ammo-foot"><span id="ammo-status">READY</span><span id="ammo-hint">R · RELOAD</span></div>
         </div>
@@ -3452,7 +3501,7 @@
           </div>
 
           <div class="menu-foot">
-            <span class="key-hint">WASD Move · LMB Fire · RMB Aim · Space Jump · 1-8 Gear · Esc Pause</span>
+            <span class="key-hint">WASD Move · LMB Fire · RMB Aim · Space Jump · 1-0 Gear · Esc Pause</span>
             <span class="pad-hint" id="pad-menu-hint" hidden></span>
           </div>
         </div>

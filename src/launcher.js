@@ -119,6 +119,48 @@ const POSES = {
     bobY: 0.0086,
     sway: 0.7,
   },
+  railgun: {
+    scale: 0.96,
+    hipPos: [0.39, -0.31, -0.66],
+    aimPos: [0.05, -0.258, -0.6],
+    hipRot: [0.02, 0.1, -0.025],
+    aimRot: [0.012, 0.05, -0.009],
+    recoilZ: 0.16,
+    recoilY: 0.03,
+    recoilX: 0.19,
+    recoilRz: 0.06,
+    flashSize: 0.62,
+    muzzle: [0, 0.06, -0.94],
+    reloadY: 0.24,
+    reloadZ: 0.04,
+    reloadX: 0.56,
+    reloadRz: -0.36,
+    reloadRy: 0.18,
+    bobX: 0.008,
+    bobY: 0.011,
+    sway: 0.85,
+  },
+  gravity: {
+    scale: 0.98,
+    hipPos: [0.42, -0.32, -0.68],
+    aimPos: [0.05, -0.275, -0.59],
+    hipRot: [0.02, 0.11, -0.03],
+    aimRot: [0.012, 0.05, -0.01],
+    recoilZ: 0.11,
+    recoilY: 0.022,
+    recoilX: 0.13,
+    recoilRz: 0.045,
+    flashSize: 0.5,
+    muzzle: [0, 0.07, -0.82],
+    reloadY: 0.26,
+    reloadZ: 0.04,
+    reloadX: 0.6,
+    reloadRz: -0.4,
+    reloadRy: 0.2,
+    bobX: 0.0084,
+    bobY: 0.012,
+    sway: 0.9,
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -161,6 +203,8 @@ export class Launcher {
         grenade: this._buildGrenade,
         seeker: this._buildSeeker,
         laser: this._buildLaser,
+        railgun: this._buildRailgun,
+        gravity: this._buildGravity,
       };
       const model = builders[id].call(this, root, pose);
       model.root = root;
@@ -168,6 +212,8 @@ export class Launcher {
       model.flashSprite = this._makeFlash(root, pose);
       if (id === 'laser') model.flashSprite.material.color.set(0x8df7ff);
       else if (id === 'seeker') model.flashSprite.material.color.set(0xffc27a);
+      else if (id === 'railgun') model.flashSprite.material.color.set(0xfff0c0);
+      else if (id === 'gravity') model.flashSprite.material.color.set(0xc9a8ff);
       model.muzzleAnchor = new THREE.Object3D();
       model.muzzleAnchor.position.set(...pose.muzzle);
       root.add(model.muzzleAnchor);
@@ -335,10 +381,10 @@ export class Launcher {
       }
     }
     this.switchT = Math.max(0, this.switchT - dt / 0.26);
-    const recoilDecay = def.kind === 'hitscan' || def.kind === 'laser' ? 17 : 9.5;
+    const recoilDecay = def.kind === 'hitscan' || def.kind === 'laser' ? 17 : def.kind === 'rail' ? 7.5 : 9.5;
     this.recoil *= Math.exp(-recoilDecay * dt);
     if (this.recoil < 0.002) this.recoil = 0;
-    const flashTime = def.kind === 'laser' ? 0.06 : def.kind === 'hitscan' ? 0.052 : 0.075;
+    const flashTime = def.kind === 'laser' ? 0.06 : def.kind === 'hitscan' ? 0.052 : def.kind === 'rail' ? 0.14 : 0.075;
     this.flash = Math.max(0, this.flash - dt / flashTime);
 
     const aiming = !!opts.aiming;
@@ -462,6 +508,9 @@ export class Launcher {
       cream: std({ color: 0xd8cfbb, roughness: 0.7, metalness: 0.05 }),
       cyan: std({ color: 0x0c3c46, roughness: 0.28, metalness: 0.15, emissive: 0x4fe9ff, emissiveIntensity: 3.0 }),
       cyanDim: std({ color: 0x123f49, roughness: 0.36, metalness: 0.2, emissive: 0x2ec8e0, emissiveIntensity: 1.1 }),
+      amber: std({ color: 0x3a2a06, roughness: 0.3, metalness: 0.2, emissive: 0xffc45a, emissiveIntensity: 3.0 }),
+      violet: std({ color: 0x1b0c38, roughness: 0.3, metalness: 0.15, emissive: 0xa67dff, emissiveIntensity: 3.0 }),
+      violetDim: std({ color: 0x241348, roughness: 0.38, metalness: 0.18, emissive: 0x7c5cff, emissiveIntensity: 1.2 }),
     };
   }
 
@@ -735,6 +784,74 @@ export class Launcher {
     // orange hazard bands
     add(box(0.016, 0.028, 0.1, m.orange), 0.064, 0.07, -0.11);
     add(box(0.016, 0.028, 0.1, m.orange), -0.064, 0.07, -0.11);
+    return {};
+  }
+
+  _buildRailgun(root, pose) {
+    const m = this.mats;
+    const { add, box, zCyl } = this._kit(root);
+    // heavy receiver + rear stock
+    add(box(0.15, 0.19, 0.55, m.body), 0, 0.02, 0.06);
+    add(box(0.12, 0.14, 0.3, m.bodyDark), 0, 0.02, 0.36);
+    add(box(0.14, 0.18, 0.035, m.rubber), 0, 0.02, 0.52);
+    add(box(0.17, 0.05, 0.24, m.dark), 0, 0.115, 0.06);
+    // twin electromagnetic rails
+    add(box(0.045, 0.075, 1.05, m.steel), -0.062, 0.055, -0.72);
+    add(box(0.045, 0.075, 1.05, m.steel), 0.062, 0.055, -0.72);
+    add(box(0.19, 0.09, 0.22, m.dark), 0, 0.055, -0.34);
+    for (let i = 0; i < 5; i++) {
+      add(zCyl(0.075, 0.075, 0.045, m.amber, 14), 0, 0.055, -0.42 - i * 0.13);
+      add(zCyl(0.088, 0.088, 0.016, m.steel, 14), 0, 0.055, -0.49 - i * 0.13);
+    }
+    add(zCyl(0.05, 0.065, 0.12, m.dark, 14), 0, 0.055, -1.18);
+    add(zCyl(0.03, 0.03, 0.06, m.amber, 12), 0, 0.055, -1.27);
+    // top scope + side capacitor
+    add(box(0.075, 0.075, 0.28, m.dark), 0, 0.18, -0.02);
+    add(zCyl(0.038, 0.038, 0.06, m.amber, 12), 0, 0.18, -0.17);
+    add(box(0.07, 0.12, 0.3, m.violetDim), 0.13, 0.02, 0.02);
+    add(zCyl(0.055, 0.055, 0.26, m.amber, 14), -0.115, 0.02, 0.02);
+    // grip, trigger, under-rail brace
+    add(box(0.075, 0.19, 0.095, m.rubber), 0, -0.16, 0.18, -0.24, 0, 0);
+    add(box(0.045, 0.022, 0.13, m.dark), 0, -0.092, 0.12);
+    add(box(0.02, 0.058, 0.026, m.steel), 0, -0.102, 0.1, -0.32, 0, 0);
+    add(box(0.09, 0.05, 0.5, m.bodyDark), 0, -0.06, -0.56);
+    return {};
+  }
+
+  _buildGravity(root, pose) {
+    const m = this.mats;
+    const { add, box, zCyl } = this._kit(root);
+    // bulky containment housing
+    add(box(0.22, 0.22, 0.6, m.body), 0, 0.02, 0.08);
+    add(box(0.17, 0.16, 0.3, m.bodyDark), 0, 0.02, 0.4);
+    add(box(0.18, 0.2, 0.035, m.rubber), 0, 0.02, 0.57);
+    // main launcher throat + accelerator rings
+    add(zCyl(0.155, 0.175, 0.72, m.dark, 20), 0, 0.03, -0.5);
+    add(zCyl(0.195, 0.195, 0.09, m.steel, 20), 0, 0.03, -0.28);
+    add(zCyl(0.185, 0.185, 0.055, m.violet, 20), 0, 0.03, -0.42);
+    add(zCyl(0.2, 0.2, 0.065, m.steel, 20), 0, 0.03, -0.64);
+    add(zCyl(0.185, 0.185, 0.055, m.violet, 20), 0, 0.03, -0.78);
+    add(zCyl(0.16, 0.18, 0.1, m.steel, 20), 0, 0.03, -0.9);
+    // exposed singularity core in a side cradle
+    add(zCyl(0.09, 0.09, 0.34, m.violetDim, 16), -0.19, 0.03, -0.08);
+    add(zCyl(0.11, 0.11, 0.035, m.steel, 16), -0.19, 0.03, -0.25);
+    add(zCyl(0.11, 0.11, 0.035, m.steel, 16), -0.19, 0.03, 0.09);
+    add(zCyl(0.065, 0.065, 0.22, m.violet, 14), 0.19, 0.03, -0.02);
+    // top targeting rail + optic
+    add(box(0.055, 0.04, 0.48, m.dark), 0, 0.17, -0.04);
+    add(box(0.09, 0.07, 0.14, m.bodyDark), 0, 0.21, 0.06);
+    add(box(0.045, 0.045, 0.05, m.violet), 0, 0.21, -0.02);
+    // under-barrel canisters
+    add(zCyl(0.07, 0.07, 0.42, m.violetDim, 14), 0, -0.155, -0.24);
+    add(zCyl(0.075, 0.075, 0.04, m.steel, 14), 0, -0.155, -0.46);
+    add(zCyl(0.075, 0.075, 0.04, m.steel, 14), 0, -0.155, -0.02);
+    // grip + trigger
+    add(box(0.072, 0.19, 0.095, m.rubber), 0, -0.17, 0.18, -0.25, 0, 0);
+    add(box(0.044, 0.022, 0.13, m.dark), 0, -0.098, 0.12);
+    add(box(0.02, 0.058, 0.026, m.steel), 0, -0.108, 0.1, -0.32, 0, 0);
+    // hazard trim
+    add(box(0.015, 0.028, 0.12, m.amber), 0.115, 0.07, 0.18);
+    add(box(0.015, 0.028, 0.12, m.amber), -0.115, 0.07, 0.18);
     return {};
   }
 }
