@@ -13,6 +13,17 @@ const PLAYWRIGHT = '/opt/homebrew/lib/node_modules/openclaw/node_modules/playwri
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const URL = pathToFileURL(path.join(ROOT, 'index.html')).href;
 
+// Tuning mirrored from src/expansions/defs/magcrane.js + plugins/magcrane.js.
+const PROP_BLAST_RADIUS = 5.45;
+const PROP_BLOCK_DAMAGE = 200;
+const PROP_PLAYER_DAMAGE = 18;
+const PROP_ENEMY_DAMAGE = 145;
+const DIRECT_PLAYER_DAMAGE = 20;
+const STOMP_SHOCK_RADIUS = 3.8;
+const STOMP_SHOCK_BLOCK_DAMAGE = 100;
+const STOMP_PLAYER_DAMAGE = 19;
+const WP_MULT = 1.8;
+
 const { chromium } = await import(PLAYWRIGHT);
 const started = Date.now();
 
@@ -111,15 +122,26 @@ async function fxSnapshot() {
     const props = g.enemies.group.children.find((c) => c.name === 'magcrane-props') || null;
     let fxVisible = 0;
     let ringVisible = false;
+    let ringScale = 0;
     let dotsVisible = 0;
     let beamsVisible = 0;
     if (fx) {
       for (const c of fx.children) {
         if (!c.visible) continue;
         fxVisible++;
-        if (c.geometry && c.geometry.type === 'RingGeometry') ringVisible = true;
-        else if (c.geometry && c.geometry.type === 'SphereGeometry') dotsVisible++;
+        if (c.geometry && c.geometry.type === 'RingGeometry') {
+          ringVisible = true;
+          ringScale = c.scale.x;
+        } else if (c.geometry && c.geometry.type === 'SphereGeometry') dotsVisible++;
         else if (c.geometry && c.geometry.type === 'CylinderGeometry') beamsVisible++;
+      }
+    }
+    let propRigScale = 0;
+    if (props) {
+      for (const c of props.children) {
+        if (!c.visible) continue;
+        const rig = c.getObjectByName('magcrane-prop-rig');
+        if (rig) propRigScale = rig.scale.x;
       }
     }
     return {
@@ -127,9 +149,11 @@ async function fxSnapshot() {
       propGroups: g.enemies.group.children.filter((c) => c.name === 'magcrane-props').length,
       fxVisible,
       ringVisible,
+      ringScale,
       dotsVisible,
       beamsVisible,
       propVisible: props ? props.children.filter((c) => c.visible).length : 0,
+      propRigScale,
     };
   });
 }
@@ -158,6 +182,14 @@ try {
       else if (o.isSprite) sprites++;
     });
     const wpPos = g.enemies.weakPointWorldPos(e, 'craneArm');
+    let clawDelta = null;
+    const clawObj = e.root.getObjectByName('magcrane-claw');
+    if (clawObj && wpPos) {
+      e.root.updateWorldMatrix(true, true);
+      const cw = clawObj.getWorldPosition(wpPos.clone());
+      clawDelta = Math.hypot(cw.x - wpPos.x, cw.y - wpPos.y, cw.z - wpPos.z);
+    }
+    const hit = wpPos ? g.enemies.hitscanHit(wpPos, 0.06) : null;
     return {
       id,
       exists: !!e,
@@ -170,6 +202,13 @@ try {
         spawnBig: e.spec.spawnBig,
         fireMin: e.spec.fireMin,
         prefDist: e.spec.prefDist,
+        scale: e.spec.scale,
+        radius: e.spec.radius,
+        centerH: e.spec.centerH,
+        hp: e.spec.hp,
+        score: e.spec.score,
+        speed: e.spec.speed,
+        directPlayerDamage: e.spec.directPlayerDamage,
       },
       hp: e.hp,
       maxHp: e.maxHp,
@@ -188,6 +227,8 @@ try {
         broken: w.broken,
       })),
       wpPos: wpPos ? { x: wpPos.x, y: wpPos.y, z: wpPos.z } : null,
+      clawDelta,
+      hitscanId: hit ? hit.id : null,
       rootPos: [e.root.position.x, e.root.position.y, e.root.position.z],
       meshes,
       sprites,
@@ -204,22 +245,32 @@ try {
   assert.equal(p1.spec.spawnBig, true);
   assert.equal(p1.spec.fireMin, 99);
   assert.ok(p1.spec.prefDist >= 14 && p1.spec.prefDist <= 22, 'slow stand-off prefDist ~18');
+  assert.equal(p1.spec.scale, 2.2, 'massive yard-crane scale');
+  assert.equal(p1.spec.radius, 1.6, 'larger body radius');
+  assert.equal(p1.spec.centerH, 2.42, 'taller center height');
+  assert.equal(p1.spec.hp, 1300);
+  assert.ok(p1.maxHp >= 1300 && p1.maxHp <= 1450, `tanky hull HP with medium difficulty scale (${p1.maxHp})`);
+  assert.equal(p1.spec.score, 950);
+  assert.equal(p1.spec.speed, 2.0);
+  assert.equal(p1.spec.directPlayerDamage, DIRECT_PLAYER_DAMAGE);
   assert.ok(Math.abs(p1.dist - 16) < 1.2, `spawn ~16 m from player (got ${p1.dist.toFixed(2)})`);
   assert.ok(p1.hasBoss && p1.bossType === 'magcrane' && p1.bossName === 'MAGCRANE');
   assert.equal(p1.wp.length, 1);
   assert.equal(p1.wp[0].id, 'craneArm');
   assert.equal(p1.wp[0].name, 'CRANE ARM');
-  assert.deepEqual(p1.wp[0].offset, [0.58, 0.12, -0.42]);
-  assert.equal(p1.wp[0].radius, 1.0);
-  assert.equal(p1.wp[0].damageMult, 1.75);
-  assert.equal(p1.wp[0].hpFrac, 0.17);
+  assert.deepEqual(p1.wp[0].offset, [0.86, 0.6, -0.62]);
+  assert.equal(p1.wp[0].radius, 1.4);
+  assert.equal(p1.wp[0].damageMult, WP_MULT);
+  assert.equal(p1.wp[0].hpFrac, 0.16);
   assert.equal(p1.wp[0].breakDamageFrac, 0.06);
-  assert.ok(p1.wpPos.y > 1.8 && p1.wpPos.y < 2.2, 'weak point world height near arm');
+  assert.ok(p1.wpPos.y > 3.4 && p1.wpPos.y < 4.1, `weak point world height near bigger arm (got ${p1.wpPos.y.toFixed(2)})`);
   assert.ok(Math.abs(p1.wpPos.x - p1.rootPos[0]) > 0.2, 'weak point offset to the arm side');
-  assert.ok(p1.meshes >= 30 && p1.meshes <= 50, `procedural mesh primitives bounded (${p1.meshes})`);
+  assert.ok(p1.clawDelta !== null && p1.clawDelta < 0.05, `weak point offset matches claw mesh (delta ${p1.clawDelta})`);
+  assert.equal(p1.hitscanId, p1.id, 'hitscan at craneArm world position hits the magcrane weak point');
+  assert.ok(p1.meshes >= 40 && p1.meshes <= 65, `procedural mesh primitives bounded (${p1.meshes})`);
   assert.ok(p1.sprites <= 4, 'few helper sprites');
   assert.ok(p1.hasPlugin && p1.hasMag, 'plugin init ran');
-  log(`spawned 16 m away; boss craneArm weak point; ${p1.meshes} meshes / ${p1.sprites} sprites`);
+  log(`spawned 16 m away; bigger boss craneArm weak point (mesh delta ${p1.clawDelta.toFixed(3)}); ${p1.meshes} meshes / ${p1.sprites} sprites`);
 
   const p1b = await page.evaluate(() => {
     const g = window.__BREAKPOINT__.game;
@@ -265,9 +316,11 @@ try {
   }, id1, 2500, 'lock start');
   const lockSnap = await getEnemyById(id1);
   const lockFx = await fxSnapshot();
-  assert.ok(lockSnap.mag.lockMax >= 1.3 && lockSnap.mag.lockMax <= 1.5, `lock telegraph ${lockSnap.mag.lockMax.toFixed(2)}s in 1.3–1.5s`);
+  assert.ok(lockSnap.mag.lockMax >= 1.2 && lockSnap.mag.lockMax <= 1.4, `lock telegraph ${lockSnap.mag.lockMax.toFixed(2)}s in 1.2–1.4s`);
   assert.ok(lockSnap.mag.hasProp, 'scrap prop acquired during lock');
   assert.ok(lockFx.propVisible === 1, 'one held prop visible');
+  assert.ok(lockFx.propRigScale >= 1.4 && lockFx.propRigScale <= 1.6, `held prop visual scale boosted (${lockFx.propRigScale}x)`);
+  assert.ok(lockFx.ringScale >= 1.6, `lock ground marker enlarged (${lockFx.ringScale.toFixed(2)})`);
   assert.ok(lockFx.fxVisible >= 4 && lockFx.beamsVisible >= 2 && lockFx.ringVisible, 'blue beam/arcs + ground ring telegraph visible');
 
   await page.evaluate((id) => {
@@ -317,8 +370,16 @@ try {
     };
     const origHurt = g.hurtPlayer.bind(g);
     g.hurtPlayer = (amount, fromPos, knock, flash) => {
-      window.__magCaptures.hurt.push({ amount, knock });
-      return origHurt(amount, fromPos, knock, flash);
+      const before = g.player.health + (g.player.shield || 0);
+      const out = origHurt(amount, fromPos, knock, flash);
+      window.__magCaptures.hurt.push({
+        amount,
+        knock,
+        before,
+        after: g.player.health + (g.player.shield || 0),
+        state: g.state,
+      });
+      return out;
     };
   });
 
@@ -353,13 +414,16 @@ try {
     const fx = g.enemies.group.children.find((c) => c.name === 'magcrane-fx');
     let dots = 0;
     let ring = false;
+    let ringScale = 0;
     let beams = 0;
     if (fx) {
       for (const c of fx.children) {
         if (!c.visible) continue;
         if (c.geometry && c.geometry.type === 'SphereGeometry') dots++;
-        else if (c.geometry && c.geometry.type === 'RingGeometry') ring = true;
-        else if (c.geometry && c.geometry.type === 'CylinderGeometry') beams++;
+        else if (c.geometry && c.geometry.type === 'RingGeometry') {
+          ring = true;
+          ringScale = c.scale.x;
+        } else if (c.geometry && c.geometry.type === 'CylinderGeometry') beams++;
       }
     }
     // stunned bulwark parked next to the resolved landing point (~1 m offset)
@@ -377,6 +441,7 @@ try {
       fxAttached: !!(e.mag.fx && e.mag.fx.group.parent),
       dots,
       ring,
+      ringScale,
       beams,
       targetX: e.mag.targetX,
       targetZ: e.mag.targetZ,
@@ -393,18 +458,19 @@ try {
   }, id1);
   assert.equal(flightSnap.eState, 'flight');
   assert.ok(flightSnap.hasFlight && flightSnap.flightActive && flightSnap.flightRootVisible, 'prop is in flight and visible');
-  assert.ok(flightSnap.dots >= 5, `ballistic arc dots visible (${flightSnap.dots})`);
+  assert.ok(flightSnap.dots >= 7, `ballistic arc dots visible (${flightSnap.dots})`);
   assert.equal(flightSnap.ring, true, 'landing ground marker ring visible');
+  assert.ok(flightSnap.ringScale >= 2.8, `landing marker enlarged for bigger blast (${flightSnap.ringScale.toFixed(2)})`);
   assert.equal(flightSnap.beams, 0, 'magnetic beam hidden during ballistic flight');
   assert.ok(flightSnap.propVisible === 1, 'in-flight prop visible');
   assert.ok(Math.abs(flightSnap.targetX - 0) < 1.5 && Math.abs(flightSnap.targetZ - 58) < 1.5, 'target resolved near player with slight lead');
 
-  await waitFor((id) => {
+  await waitFor((arg) => {
     const g = window.__BREAKPOINT__.game;
-    const e = g.enemies.enemies.find((x) => x.id === id);
+    const e = g.enemies.enemies.find((x) => x.id === arg.id);
     const cap = window.__magCaptures;
-    return e && e.mag.state === 'idle' && !e.mag.flight && cap.apply.some((a) => a.radius === 4 && a.damage === 90);
-  }, id1, 7000, 'prop impact');
+    return e && e.mag.state === 'idle' && !e.mag.flight && cap.apply.some((a) => a.radius === arg.radius && a.damage === arg.damage);
+  }, { id: id1, radius: PROP_BLAST_RADIUS, damage: PROP_ENEMY_DAMAGE }, 7000, 'prop impact');
   const impact = await page.evaluate((ids) => {
     const g = window.__BREAKPOINT__.game;
     const e = g.enemies.enemies.find((x) => x.id === ids.eid);
@@ -426,15 +492,20 @@ try {
       captures: window.__magCaptures,
     };
   }, { eid: id1, dummyId: flightSnap.dummyId });
-  const propExplode = impact.captures.explodes.find((x) => x.radius === 4 && x.blockDamage === 120 && x.playerDamage === 12);
-  assert.ok(propExplode, 'enemyExplode called with radius 4 / blockDamage 120 / playerDamage 12');
+  const propExplode = impact.captures.explodes.find(
+    (x) => x.radius === PROP_BLAST_RADIUS && x.blockDamage === PROP_BLOCK_DAMAGE && x.playerDamage === PROP_PLAYER_DAMAGE,
+  );
+  assert.ok(
+    propExplode,
+    `enemyExplode called with radius ${PROP_BLAST_RADIUS} / blockDamage ${PROP_BLOCK_DAMAGE} / playerDamage ${PROP_PLAYER_DAMAGE}`,
+  );
   assert.equal(propExplode.death, false);
   assert.equal(propExplode.color, 8382719);
-  const propApply = impact.captures.apply.find((x) => x.radius === 4 && x.damage === 90);
-  assert.ok(propApply, 'applyExplosion called with radius 4 / damage 90');
+  const propApply = impact.captures.apply.find((x) => x.radius === PROP_BLAST_RADIUS && x.damage === PROP_ENEMY_DAMAGE);
+  assert.ok(propApply, `applyExplosion called with radius ${PROP_BLAST_RADIUS} / damage ${PROP_ENEMY_DAMAGE}`);
   assert.equal(propApply.scale, 1);
-  const directHurt = impact.captures.hurt.find((h) => Math.abs(h.amount - 14) < 1e-6);
-  assert.ok(directHurt, 'direct player hit calls hurtPlayer with directPlayerDamage (14)');
+  const directHurt = impact.captures.hurt.find((h) => Math.abs(h.amount - DIRECT_PLAYER_DAMAGE) < 1e-6);
+  assert.ok(directHurt, `direct player hit calls hurtPlayer with directPlayerDamage (${DIRECT_PLAYER_DAMAGE})`);
   assert.ok(impact.playerHp < 98, `thrown prop damaged the player (hp ${impact.playerHp.toFixed(1)})`);
   assert.equal(impact.eState, 'idle');
   assert.equal(impact.hasFlight, false);
@@ -442,8 +513,8 @@ try {
   assert.equal(impact.fxVisible, 0, 'arc dots / landing marker hidden after impact');
   assert.ok(flightSnap.dummyHp > 0);
   assert.ok(impact.dummyShield < flightSnap.dummyShield || impact.dummyHp < flightSnap.dummyHp, 'applyExplosion damaged nearby enemy');
-  assert.ok(impact.cd > 0, 'attack cooldown running from lock start (7–9 s cadence)');
-  log('lock→lift→flight→impact: arc dots + marker, enemyExplode/applyExplosion, player + enemy damage');
+  assert.ok(impact.cd > 0, 'attack cooldown running from lock start (5.5–7 s cadence)');
+  log('lock→lift→flight→impact: arc dots + enlarged marker, enemyExplode/applyExplosion, player + enemy damage');
 
   // ---- phase 4: world/block impact, weak point break, stomp --------------
   const blockPre = await page.evaluate((id) => {
@@ -479,12 +550,12 @@ try {
     const e = g.enemies.enemies.find((x) => x.id === id);
     return e && e.mag.state === 'flight';
   }, id1, 2500, 'block-test flight');
-  await waitFor((id) => {
+  await waitFor((arg) => {
     const g = window.__BREAKPOINT__.game;
-    const e = g.enemies.enemies.find((x) => x.id === id);
+    const e = g.enemies.enemies.find((x) => x.id === arg.id);
     const cap = window.__magCaptures;
-    return e && e.mag.state === 'idle' && !e.mag.flight && cap.explodes.some((x) => x.radius === 4);
-  }, id1, 7000, 'block-test impact');
+    return e && e.mag.state === 'idle' && !e.mag.flight && cap.explodes.some((x) => x.radius === arg.radius);
+  }, { id: id1, radius: PROP_BLAST_RADIUS }, 7000, 'block-test impact');
   const blockPost = await page.evaluate(() => {
     const g = window.__BREAKPOINT__.game;
     const w = g.world;
@@ -514,7 +585,10 @@ try {
     const hp1 = e.hp;
     const wpHp1 = e.mag.armWp.hp;
     const pos2 = sys.weakPointWorldPos(e, 'craneArm');
-    const r2 = sys.damageEnemy(e, 100, dir, pos2);
+    // Medium difficulty scales hull/part HP, so size the breaking hit off the
+    // remaining crane-arm HP to keep the test robust across difficulty scalars.
+    const breakHit = e.mag.armWp.hp / 1.8 + 1;
+    const r2 = sys.damageEnemy(e, breakHit, dir, pos2);
     const info = sys.getBossInfo(e);
     return {
       r1: { hit: r1.hit, killed: r1.killed, weakPoint: r1.weakPoint, partBroken: r1.partBroken },
@@ -536,19 +610,19 @@ try {
   }, id1);
   assert.equal(wpRes.r1.weakPoint, 'craneArm');
   assert.equal(wpRes.r1.partBroken, false);
-  assert.ok(Math.abs(wpRes.hpDelta1 - 35) < 0.01, `weak point applies 1.75x multiplier (20 -> ${wpRes.hpDelta1})`);
-  assert.ok(Math.abs(wpRes.wpDelta1 - 35) < 0.01, 'weak point hp takes the multiplied damage');
+  assert.ok(Math.abs(wpRes.hpDelta1 - 20 * WP_MULT) < 0.01, `weak point applies ${WP_MULT}x multiplier (20 -> ${wpRes.hpDelta1})`);
+  assert.ok(Math.abs(wpRes.wpDelta1 - 20 * WP_MULT) < 0.01, 'weak point hp takes the multiplied damage');
   assert.equal(wpRes.r2.partBroken, true, 'second hit breaks the crane arm');
   assert.equal(wpRes.r2.killed, false, 'arm break does not kill the hull');
   assert.equal(wpRes.armBroken, true, 'onWeakPointBreak disarms the crane');
   assert.equal(wpRes.wpBroken, true);
-  assert.ok(Math.abs(wpRes.prefDist - 3.3) < 0.01, 'arm break switches approach to stomp range');
+  assert.ok(Math.abs(wpRes.prefDist - 4.4) < 0.01, 'arm break switches approach to bigger stomp range');
   assert.equal(wpRes.armColor, '1b1e22', 'arm material darkened');
   assert.equal(wpRes.armEmissive, 0);
   assert.equal(wpRes.clawColor, '181b1e', 'claw material darkened');
   assert.equal(wpRes.clawEmissive, 0);
   assert.equal(wpRes.clawGlowVisible, false, 'claw glow extinguished');
-  log('craneArm hit: 1.75x multiplier, partBroken + hull bonus, arm darkened, hurling disabled');
+  log('craneArm hit: 1.8x multiplier, partBroken + hull bonus, arm darkened, hurling disabled');
 
   // After break: hurling stays disabled even with cd=0 while target far.
   await page.evaluate((id) => {
@@ -590,7 +664,7 @@ try {
     const pz = e.pos.z;
     B.setPlayer(px, pz, 0, 0);
     e.mag.stompCd = 0;
-    return { hp: g.player.health, playerPos: [g.player.pos.x, g.player.pos.z], epos: [e.pos.x, e.pos.z] };
+    return { playerPos: [g.player.pos.x, g.player.pos.z], epos: [e.pos.x, e.pos.z] };
   }, id1);
   await waitFor((id) => {
     const g = window.__BREAKPOINT__.game;
@@ -613,12 +687,15 @@ try {
   assert.equal(midStomp.state, 'stomp');
   assert.ok(midStomp.stompMax >= 0.7 && midStomp.stompMax <= 0.9, `stomp telegraph ~0.8 s (got ${midStomp.stompMax})`);
   assert.ok(midStomp.stompT > 0 && midStomp.stompT < midStomp.stompMax);
-  assert.ok(midStomp.ring && midStomp.ring.scale > 1.5 && midStomp.ring.scale <= 4.5, 'stomp telegraph ring expanding');
-  await waitFor((id) => {
+  assert.ok(
+    midStomp.ring && midStomp.ring.scale > 2.6 && midStomp.ring.scale <= 6.0,
+    `stomp telegraph ring expanding for bigger slam (scale ${midStomp.ring ? midStomp.ring.scale.toFixed(2) : 'n/a'})`,
+  );
+  await waitFor((arg) => {
     const g = window.__BREAKPOINT__.game;
-    const e = g.enemies.enemies.find((x) => x.id === id);
-    return e && e.mag.state === 'idle' && window.__magCaptures.explodes.some((x) => x.radius === 3);
-  }, id1, 2500, 'stomp resolve');
+    const e = g.enemies.enemies.find((x) => x.id === arg.id);
+    return e && e.mag.state === 'idle' && window.__magCaptures.explodes.some((x) => x.radius === arg.radius);
+  }, { id: id1, radius: STOMP_SHOCK_RADIUS }, 2500, 'stomp resolve');
   await page.waitForTimeout(60);
   const postStomp = await page.evaluate((id) => {
     const g = window.__BREAKPOINT__.game;
@@ -627,6 +704,7 @@ try {
       state: e.mag.state,
       stompCd: e.mag.stompCd,
       hp: g.player.health,
+      shield: g.player.shield,
       alive: e.alive,
       explodes: window.__magCaptures.explodes,
       hurts: window.__magCaptures.hurt,
@@ -639,16 +717,21 @@ try {
       })(),
     };
   }, id1);
-  const shock = postStomp.explodes.find((x) => x.radius === 3.0 && x.blockDamage === 65 && x.playerDamage === 0);
-  assert.ok(shock, 'stomp calls small enemyExplode shockwave (radius 3, blockDamage 65)');
-  const stompHurt = postStomp.hurts.find((h) => h.amount === 14);
-  assert.ok(stompHurt, 'stomp hurts player via hurtPlayer(14)');
-  assert.ok(postStomp.hp < preStomp.hp, `stomp damaged player (hp ${preStomp.hp.toFixed(1)} -> ${postStomp.hp.toFixed(1)})`);
+  const shock = postStomp.explodes.find(
+    (x) => x.radius === STOMP_SHOCK_RADIUS && x.blockDamage === STOMP_SHOCK_BLOCK_DAMAGE && x.playerDamage === 0,
+  );
+  assert.ok(shock, `stomp calls bigger enemyExplode shockwave (radius ${STOMP_SHOCK_RADIUS}, blockDamage ${STOMP_SHOCK_BLOCK_DAMAGE})`);
+  const stompHurt = postStomp.hurts.find((h) => h.amount === STOMP_PLAYER_DAMAGE);
+  assert.ok(stompHurt, `stomp hurts player via hurtPlayer(${STOMP_PLAYER_DAMAGE})`);
+  assert.ok(
+    stompHurt.after < stompHurt.before - 1,
+    `stomp reduced player health/shield (${stompHurt.before.toFixed(1)} -> ${stompHurt.after.toFixed(1)})`,
+  );
   assert.equal(postStomp.state, 'idle');
-  assert.ok(postStomp.stompCd > 0, 'stomp cooldown starts');
+  assert.ok(postStomp.stompCd > 0 && postStomp.stompCd <= 1.15, `shorter stomp cooldown starts (${postStomp.stompCd.toFixed(2)}s)`);
   assert.equal(postStomp.alive, true, 'broken Magcrane still killable/alive');
   assert.equal(postStomp.fxVisible, 0, 'stomp ring hidden after slam');
-  log('break → hurling disabled → close-range stomp ring/hurtPlayer/shockwave');
+  log('break → hurling disabled → close-range bigger stomp ring/hurtPlayer/shockwave');
 
   // ---- phase 5: death/removal/reset cleanup + pool reuse -----------------
   const p5a = await page.evaluate((id) => {

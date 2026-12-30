@@ -7,41 +7,42 @@ import { CANAL, ENEMIES } from '../../config.js';
 
 const MAG_COLOR = 0x7fe8ff;
 
-const FIRST_COOLDOWN_MIN = 3.2;
-const FIRST_COOLDOWN_MAX = 4.6;
-const COOLDOWN_MIN = 7.0;
-const COOLDOWN_MAX = 9.0;
-const LOCK_DURATION_MIN = 1.3;
-const LOCK_DURATION_MAX = 1.5;
+const FIRST_COOLDOWN_MIN = 2.6;
+const FIRST_COOLDOWN_MAX = 3.8;
+const COOLDOWN_MIN = 5.5;
+const COOLDOWN_MAX = 7.0;
+const LOCK_DURATION_MIN = 1.25;
+const LOCK_DURATION_MAX = 1.4;
 const LIFT_DURATION = 0.52;
 
-const PROP_GRAVITY = 22;
+const PROP_GRAVITY = 24;
 const PROP_RADIUS = 1.3;
-const PROP_GROUND_OFFSET = 0.42;
-const PROP_HIT_RADIUS = 1.15;
+const PROP_VISUAL_SCALE = 1.5;
+const PROP_GROUND_OFFSET = 0.58;
+const PROP_HIT_RADIUS = 1.45;
 const PROP_MAX_EXTRA_LIFE = 1.2;
-const PROP_BLAST_RADIUS = 4.0;
-const PROP_BLOCK_DAMAGE = 120;
-const PROP_PLAYER_DAMAGE = 12;
-const PROP_ENEMY_DAMAGE = 90;
+const PROP_BLAST_RADIUS = 5.45;
+const PROP_BLOCK_DAMAGE = 200;
+const PROP_PLAYER_DAMAGE = 18;
+const PROP_ENEMY_DAMAGE = 145;
 const PROP_DIRECT_DEPLOY_DAMAGE = 24;
 const PROP_DEPLOY_SPLASH_DAMAGE = 12;
-const PROP_DIRECT_PLAYER_FALLBACK = 14;
+const PROP_DIRECT_PLAYER_FALLBACK = 20;
 const PROP_POOL_SIZE = 2; // max 1 held + 1 in flight
 
-const STOMP_TRIGGER_RANGE = 4.5;
-const STOMP_RADIUS = 4.5;
+const STOMP_TRIGGER_RANGE = 5.6;
+const STOMP_RADIUS = 5.8;
 const STOMP_WINDUP = 0.8;
-const STOMP_COOLDOWN = 1.6;
-const STOMP_PLAYER_DAMAGE = 14;
-const STOMP_KNOCKBACK = 8.0;
-const STOMP_DEPLOYABLE_DAMAGE = 18;
-const STOMP_SHOCK_RADIUS = 3.0;
-const STOMP_SHOCK_BLOCK_DAMAGE = 65;
-const STOMP_APPROACH_DIST = 3.3;
+const STOMP_COOLDOWN = 1.15;
+const STOMP_PLAYER_DAMAGE = 19;
+const STOMP_KNOCKBACK = 9.5;
+const STOMP_DEPLOYABLE_DAMAGE = 24;
+const STOMP_SHOCK_RADIUS = 3.8;
+const STOMP_SHOCK_BLOCK_DAMAGE = 100;
+const STOMP_APPROACH_DIST = 4.4;
 
-const ARC_DOT_COUNT = 6;
-const DEFAULT_CLAW_OFFSET = [0.58, 0.12, -0.42];
+const ARC_DOT_COUNT = 8;
+const DEFAULT_CLAW_OFFSET = [0.86, 0.6, -0.62];
 
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
@@ -68,13 +69,19 @@ function buildPropVisual(system) {
   const { body, dark, steel, armor, tire } = system.mats;
   const root = new THREE.Group();
   root.name = 'magcrane-prop';
+  // Inner rig carries the larger held/prop scale; the root stays at unit scale
+  // so lift pulse / flight resets animate without losing the size boost.
+  const rig = new THREE.Group();
+  rig.name = 'magcrane-prop-rig';
+  rig.scale.setScalar(PROP_VISUAL_SCALE);
+  root.add(rig);
   const add = (mat, sx, sy, sz, x, y, z, rx = 0, ry = 0, rz = 0) => {
     const m = new THREE.Mesh(system.unitBox, mat);
     m.scale.set(sx, sy, sz);
     m.position.set(x, y, z);
     m.rotation.set(rx, ry, rz);
     m.castShadow = true;
-    root.add(m);
+    rig.add(m);
     return m;
   };
   // Crushed car / block slab: flattened chassis, caved roof, bent tail, four
@@ -93,14 +100,14 @@ function buildPropVisual(system) {
       w.rotation.y = Math.PI / 2;
       w.position.set(wx, -0.175, wz);
       w.castShadow = true;
-      root.add(w);
+      rig.add(w);
     }
   }
   const glow = new THREE.Sprite(system.glowMats.magcrane);
-  glow.scale.setScalar(3.4);
+  glow.scale.setScalar(2.6);
   glow.position.set(0, 0.45, 0);
   glow.visible = false;
-  root.add(glow);
+  rig.add(glow);
   root.visible = false;
   return { root, glow };
 }
@@ -449,7 +456,7 @@ function launchHurl(system, e, tx, ty, tz) {
   const oz = _claw.z;
   const aggro = typeof system._aggroTarget === 'function' ? system._aggroTarget(e) : null;
   const dist0 = Math.hypot(tx - ox, tz - oz) || 1;
-  const estLead = clamp(0.55 * clamp(0.9 + dist0 / 24, 1.15, 1.9), 0.2, 0.85);
+  const estLead = clamp(0.55 * clamp(0.8 + dist0 / 28, 1.0, 1.6), 0.2, 0.8);
   const leadVx = aggro || !player ? 0 : player.vel.x;
   const leadVz = aggro || !player ? 0 : player.vel.z;
   const targetX = clamp(tx + leadVx * estLead, -62.5, 62.5);
@@ -457,7 +464,7 @@ function launchHurl(system, e, tx, ty, tz) {
   const targetGroundY = world.groundHeightAt(targetX, targetZ);
   const targetY = targetGroundY + PROP_GROUND_OFFSET;
   const dist = Math.hypot(targetX - ox, targetZ - oz) || 1;
-  const T = clamp(0.9 + dist / 24, 1.15, 1.9);
+  const T = clamp(0.8 + dist / 28, 1.0, 1.6);
   const vx = (targetX - ox) / T;
   const vz = (targetZ - oz) / T;
   const vy = (targetY - oy) / T + 0.5 * PROP_GRAVITY * T;
@@ -503,17 +510,17 @@ function launchHurl(system, e, tx, ty, tz) {
       oy + vy * t - 0.5 * PROP_GRAVITY * t * t,
       oz + vz * t,
     );
-    dot.scale.setScalar(1.05);
+    dot.scale.setScalar(1.35);
     dot.visible = true;
   }
   // Ground marker at the resolved landing point.
   fx.ring.visible = true;
   fx.ring.position.set(targetX, targetGroundY + 0.09, targetZ);
-  fx.ring.scale.set(2.1, 1, 2.1);
+  fx.ring.scale.set(3.0, 1, 3.0);
   fx.ringMat.opacity = 0.7;
   fx.groundGlow.visible = true;
   fx.groundGlow.position.set(targetX, targetGroundY + 0.55, targetZ);
-  fx.groundGlow.scale.setScalar(2.6);
+  fx.groundGlow.scale.setScalar(3.6);
   e.fireFlash = 1;
   if (system.audio) {
     if (typeof system.audio.artilleryFire === 'function') system.audio.artilleryFire();
@@ -671,16 +678,16 @@ function updateFlight(system, e, dt, playing) {
   fx.ring.visible = true;
   fx.ring.position.set(m.targetX, m.targetGroundY + 0.09, m.targetZ);
   const pulse = 0.5 + 0.5 * Math.sin(system.time * 14 + e.phase);
-  const rs = 2.05 + pulse * 0.28;
+  const rs = 2.9 + pulse * 0.35;
   fx.ring.scale.set(rs, 1, rs);
   fx.ringMat.opacity = 0.5 + pulse * 0.35;
   fx.groundGlow.visible = true;
   fx.groundGlow.position.set(m.targetX, m.targetGroundY + 0.55, m.targetZ);
-  fx.groundGlow.scale.setScalar(2.5 + pulse * 0.35);
+  fx.groundGlow.scale.setScalar(3.5 + pulse * 0.45);
   for (let i = 0; i < fx.dots.length; i++) {
     const dot = fx.dots[i];
     dot.visible = true;
-    dot.scale.setScalar(0.95 + 0.25 * Math.sin(system.time * 10 + i * 0.9));
+    dot.scale.setScalar(1.22 + 0.3 * Math.sin(system.time * 10 + i * 0.9));
   }
 }
 
@@ -865,60 +872,67 @@ const plugin = {
       return m;
     };
 
-    // Four splayed legs (foot pads bottom out at local ground y = gy).
+    // Four massive splayed corner legs (foot pads bottom out at local ground y = gy).
     const legs = [];
-    const hipY = gy + 0.7;
+    const hipY = gy + 0.92;
     for (const sz of [-1, 1]) {
       for (const sx of [-1, 1]) {
         const leg = new THREE.Group();
-        leg.position.set(sx * 0.32, hipY, sz * 0.4);
-        add(leg, armor, 0.24, 0.2, 0.26, sx * 0.02, 0, 0, 0, 0, -sx * 0.16);
-        add(leg, steel, 0.15, 0.4, 0.18, sx * 0.11, -0.2, 0, 0, 0, -sx * 0.32);
-        add(leg, dark, 0.14, 0.32, 0.16, sx * 0.21, -0.49, 0, 0, 0, sx * 0.16);
-        add(leg, tire, 0.3, 0.12, 0.4, sx * 0.17, -0.64, 0.02);
+        leg.position.set(sx * 0.4, hipY, sz * 0.5);
+        add(leg, armor, 0.3, 0.24, 0.32, 0, 0, 0, 0, 0, -sx * 0.14);
+        add(leg, steel, 0.18, 0.44, 0.2, sx * 0.08, -0.25, 0, 0, 0, -sx * 0.24);
+        add(leg, dark, 0.17, 0.4, 0.19, sx * 0.15, -0.58, 0, 0, 0, sx * 0.14);
+        add(leg, tire, 0.36, 0.14, 0.44, sx * 0.14, -0.85, 0.02);
         tilt.add(leg);
         legs.push(leg);
       }
     }
 
-    // Hull / chassis.
-    add(tilt, dark, 0.62, 0.16, 0.66, 0, gy + 0.66, 0.02);
-    add(tilt, body, 0.8, 0.38, 0.86, 0, gy + 0.88, 0.02);
-    add(tilt, armor, 0.88, 0.12, 0.72, 0, gy + 1.02, 0.02);
-    add(tilt, armor, 0.62, 0.26, 0.16, 0, gy + 0.86, -0.5);
-    add(tilt, accentBase, 0.56, 0.07, 0.05, 0, gy + 0.92, -0.585);
-    add(tilt, dark, 0.34, 0.16, 0.12, 0, gy + 1.0, -0.48);
+    // Heavy hull / chassis.
+    add(tilt, dark, 0.78, 0.18, 0.86, 0, gy + 0.86, 0.02);
+    add(tilt, body, 0.98, 0.46, 1.02, 0, gy + 1.1, 0.02);
+    add(tilt, armor, 1.08, 0.14, 0.86, 0, gy + 1.36, 0.02);
+    add(tilt, armor, 0.8, 0.32, 0.2, 0, gy + 1.08, -0.58);
+    add(tilt, accentBase, 0.7, 0.09, 0.06, 0, gy + 1.14, -0.69);
+    add(tilt, dark, 0.44, 0.2, 0.14, 0, gy + 1.26, -0.56);
     const eye = new THREE.Mesh(system.eyeGeo, eyeMat);
-    eye.scale.set(1.5, 0.7, 0.5);
-    eye.position.set(0, gy + 1.0, -0.55);
+    eye.scale.set(1.9, 0.9, 0.6);
+    eye.position.set(0, gy + 1.26, -0.64);
     tilt.add(eye);
-    add(tilt, dark, 0.58, 0.28, 0.2, 0, gy + 0.9, 0.47);
-    add(tilt, eyeMat, 0.14, 0.12, 0.04, -0.16, gy + 0.9, 0.58);
-    add(tilt, eyeMat, 0.14, 0.12, 0.04, 0.16, gy + 0.9, 0.58);
-    for (const sx of [-1, 1]) add(tilt, armor, 0.1, 0.28, 0.58, sx * 0.43, gy + 0.82, 0.04);
+    add(tilt, dark, 0.72, 0.34, 0.24, 0, gy + 1.12, 0.55);
+    add(tilt, eyeMat, 0.16, 0.14, 0.05, -0.2, gy + 1.12, 0.68);
+    add(tilt, eyeMat, 0.16, 0.14, 0.05, 0.2, gy + 1.12, 0.68);
+    for (const sx of [-1, 1]) add(tilt, armor, 0.12, 0.36, 0.72, sx * 0.54, gy + 1.04, 0.04);
+    for (const sx of [-1, 1]) add(tilt, armor, 0.12, 0.14, 0.68, sx * 0.3, gy + 1.45, 0.05);
 
-    // Counterweight tail.
-    add(tilt, dark, 0.34, 0.24, 0.22, 0, gy + 0.92, 0.52);
-    add(tilt, armor, 0.32, 0.3, 0.36, 0, gy + 0.86, 0.66, -0.18, 0, 0);
-    add(tilt, steel, 0.44, 0.16, 0.18, 0, gy + 1.04, 0.86);
-    add(tilt, tire, 0.34, 0.2, 0.14, 0, gy + 0.9, 0.92);
+    // Heavy counterweight tail.
+    add(tilt, dark, 0.42, 0.28, 0.26, 0, gy + 1.14, 0.62);
+    add(tilt, armor, 0.5, 0.42, 0.44, 0, gy + 1.02, 0.84, -0.18, 0, 0);
+    add(tilt, steel, 0.6, 0.2, 0.24, 0, gy + 1.28, 1.06);
+    add(tilt, tire, 0.46, 0.26, 0.2, 0, gy + 1.08, 1.14);
 
-    // Crane arm on the right shoulder; claw center matches the def weak-point
-    // offset [0.58, 0.12, -0.42] in local coordinates.
-    add(tilt, armor, 0.34, 0.2, 0.36, 0.36, gy + 1.08, 0.02);
-    add(tilt, armMat, 0.12, 0.34, 0.14, 0.42, gy + 1.28, 0.02);
-    add(tilt, armMat, 0.09, 0.09, 0.42, 0.495, gy + 1.4, -0.18, -0.15, 0, 0);
-    add(tilt, steel, 0.06, 0.06, 0.34, 0.46, gy + 1.3, -0.14, -0.34, 0, 0);
-    add(tilt, steel, 0.05, 0.14, 0.05, 0.57, gy + 1.33, -0.37);
-    add(tilt, dark, 0.2, 0.12, 0.2, 0.58, gy + 1.28, -0.42);
-    add(tilt, clawMat, 0.3, 0.05, 0.3, 0.58, gy + 1.22, -0.42);
-    add(tilt, steel, 0.06, 0.16, 0.06, 0.45, gy + 1.16, -0.42, 0, 0, 0.18);
-    add(tilt, steel, 0.06, 0.16, 0.06, 0.71, gy + 1.16, -0.42, 0, 0, -0.18);
-    addOrb(tilt, clawMat, 0.8, 0.6, 0.8, 0.58, gy + 1.28, -0.42);
+    // Heavy yard-crane boom on the right shoulder; the claw center matches the
+    // def weak-point offset [0.86, 0.60, -0.62] in local coordinates.
+    const clawX = 0.86;
+    const clawY = 0.6;
+    const clawZ = -0.62;
+    add(tilt, armor, 0.48, 0.28, 0.52, 0.44, gy + 1.5, 0.02);
+    add(tilt, armMat, 0.22, 0.52, 0.24, 0.56, gy + 1.74, 0.02);
+    add(tilt, armMat, 0.16, 0.16, 0.82, 0.72, gy + 1.9, -0.3, -0.3, -0.38, 0);
+    add(tilt, steel, 0.09, 0.09, 0.64, 0.7, gy + 2.1, -0.26, -0.2, -0.36, 0);
+    add(tilt, steel, 0.08, 0.52, 0.08, 0.64, gy + 1.62, -0.3, -0.48, 0, 0.18);
+    add(tilt, steel, 0.07, 0.36, 0.07, 0.48, gy + 1.78, 0.2, 0.36, 0, -0.3);
+    add(tilt, steel, 0.08, 0.28, 0.08, 0.82, gy + 1.88, -0.52);
+    add(tilt, dark, 0.36, 0.2, 0.36, clawX, clawY + 0.06, clawZ);
+    add(tilt, clawMat, 0.5, 0.08, 0.5, clawX, clawY - 0.04, clawZ);
+    add(tilt, steel, 0.1, 0.28, 0.1, clawX - 0.2, clawY - 0.16, clawZ, 0, 0, 0.22);
+    add(tilt, steel, 0.1, 0.28, 0.1, clawX + 0.2, clawY - 0.16, clawZ, 0, 0, -0.22);
+    const clawOrb = addOrb(tilt, clawMat, 1.15, 0.85, 1.15, clawX, clawY, clawZ);
+    clawOrb.name = 'magcrane-claw';
 
     const clawGlow = new THREE.Sprite(system.glowMats.magcrane);
-    clawGlow.scale.setScalar(1.1);
-    clawGlow.position.set(0.58, gy + 1.28, -0.42);
+    clawGlow.scale.setScalar(1.5);
+    clawGlow.position.set(clawX, clawY, clawZ);
     tilt.add(clawGlow);
 
     const eyeGlow = new THREE.Sprite(
@@ -932,8 +946,8 @@ const plugin = {
         fog: false,
       }),
     );
-    eyeGlow.scale.setScalar(0.82);
-    eyeGlow.position.set(0, gy + 1.0, -0.62);
+    eyeGlow.scale.setScalar(1.1);
+    eyeGlow.position.set(0, gy + 1.26, -0.74);
     tilt.add(eyeGlow);
 
     const engineGlow = new THREE.Sprite(
@@ -947,8 +961,8 @@ const plugin = {
         fog: false,
       }),
     );
-    engineGlow.scale.setScalar(0.9);
-    engineGlow.position.set(0, gy + 0.9, 0.64);
+    engineGlow.scale.setScalar(1.2);
+    engineGlow.position.set(0, gy + 1.12, 0.76);
     tilt.add(engineGlow);
 
     root.userData.magRig = { armMat, clawMat, clawGlow };
@@ -1116,21 +1130,21 @@ const plugin = {
         updateMagnetBeam(system, e, fx, _claw, _propPos);
         fx.ring.visible = true;
         fx.ring.position.set(m.lockX, m.lockY + 0.09, m.lockZ);
-        let ringR = 1.35;
+        let ringR = 1.8;
         let ringOp = 0.6;
         if (m.state === 'lift') {
           const k = clamp(m.liftT / Math.max(0.01, m.liftMax), 0, 1);
-          ringR = 1.35 + k * 0.85;
+          ringR = 1.8 + k * 1.0;
           ringOp = 0.55 * (1 - k * 0.75);
         } else {
-          ringR += 0.14 * Math.sin(system.time * 10 + e.phase);
+          ringR += 0.16 * Math.sin(system.time * 10 + e.phase);
           ringOp += 0.22 * Math.sin(system.time * 12 + e.phase);
         }
         fx.ring.scale.set(ringR, 1, ringR);
         fx.ringMat.opacity = ringOp;
         fx.groundGlow.visible = true;
         fx.groundGlow.position.set(m.lockX, m.lockY + 0.55, m.lockZ);
-        fx.groundGlow.scale.setScalar(3.0 + 0.4 * Math.sin(system.time * 9 + e.phase));
+        fx.groundGlow.scale.setScalar(3.8 + 0.45 * Math.sin(system.time * 9 + e.phase));
       }
     } else if (m.state === 'stomp') {
       const k = clamp(m.stompT / Math.max(0.01, m.stompMax), 0, 1);
@@ -1174,11 +1188,11 @@ const plugin = {
       glow;
     if (e.eyeGlow) {
       e.eyeGlow.material.opacity = (m.armBroken ? 0.32 : 0.7) + chargeK * 0.24 + e.flash * 0.2;
-      e.eyeGlow.scale.setScalar(0.82 + chargeK * 0.4 + e.fireFlash * 0.3);
+      e.eyeGlow.scale.setScalar(1.1 + chargeK * 0.5 + e.fireFlash * 0.35);
     }
     if (e.engineGlow) {
       e.engineGlow.material.opacity = 0.32 + Math.sin(system.time * 8 + e.phase) * 0.07 + chargeK * 0.2 + e.flash * 0.25;
-      e.engineGlow.scale.setScalar(0.9 + chargeK * 0.2);
+      e.engineGlow.scale.setScalar(1.2 + chargeK * 0.25);
     }
     const rig = m.rig;
     if (rig && rig.clawMat) {
@@ -1187,7 +1201,7 @@ const plugin = {
         rig.clawMat.emissiveIntensity = 1.5 + chargeK * 2.4 + Math.sin(system.time * 8 + e.phase) * 0.35;
         if (rig.clawGlow) {
           rig.clawGlow.visible = true;
-          rig.clawGlow.scale.setScalar(1.0 + 0.2 * Math.sin(system.time * 9 + e.phase));
+          rig.clawGlow.scale.setScalar(1.5 + 0.25 * Math.sin(system.time * 9 + e.phase));
         }
       } else if (rig.clawGlow) {
         rig.clawGlow.visible = false;
@@ -1217,9 +1231,8 @@ const plugin = {
     if (propPool) {
       for (let i = 0; i < propPool.items.length; i++) {
         releasePropItem(propPool.items[i]);
-        if (propPool.items[i].glow && propPool.items[i].glow.parent) {
-          propPool.items[i].root.remove(propPool.items[i].glow);
-        }
+        const glow = propPool.items[i].glow;
+        if (glow && glow.parent) glow.parent.remove(glow);
         if (propPool.items[i].root.parent) propPool.items[i].root.parent.remove(propPool.items[i].root);
       }
       if (propPool.group.parent) propPool.group.parent.remove(propPool.group);

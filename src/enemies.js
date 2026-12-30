@@ -3963,7 +3963,15 @@ export class EnemySystem {
       // 25th type: shield projector joins from mid-route on, capped at two.
       ['projector', projectorCapped || depth <= projectorMinDepth ? 0 : projectorWeight * gate(projectorMinDepth) * 0.8],
     ];
-    // Modular expansion roster: each def carries its own depth gating, weights and cap.
+    // Modular expansion roster: each def carries its own depth gating, weights
+    // and cap. The base 25-type table has far more total weight than the 10
+    // expansion defs, so boost the expansion contribution and ramp it to full
+    // weight over a short post-gate span: hard-gated at depth <= pickMinDepth
+    // (no early Magcrane/Vulture), then ~30% combined share through mid/late.
+    const EXPANSION_WEIGHT_MULT = 1.4;
+    const EXPANSION_GATE_SPAN = 0.1;
+    const expGate = (minDepth) =>
+      depth <= minDepth ? 0 : clamp((depth - minDepth) / EXPANSION_GATE_SPAN, 0, 1);
     for (const plugin of EXPANSION_PLUGIN_LIST) {
       const id = plugin && plugin.id;
       const expSpec = id ? ENEMIES.types[id] : null;
@@ -3975,7 +3983,7 @@ export class EnemySystem {
       if (cap > 0 && this._typeCapReached(id, cap)) continue;
       const minD = Math.max(0, Number(expSpec.pickMinDepth) || 0);
       if (depth <= minD) continue;
-      const w = lerp(early, late, depth) * gate(minD);
+      const w = lerp(early, late, depth) * expGate(minD) * EXPANSION_WEIGHT_MULT;
       if (w > 0) weights.push([id, w]);
     }
     let total = 0;
