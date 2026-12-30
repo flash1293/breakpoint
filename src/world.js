@@ -46,6 +46,7 @@ const FALL_GRAVITY = 25;
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
+const _upVec = new THREE.Vector3(0, 1, 0);
 const _dq = new THREE.Quaternion();
 const _axis = new THREE.Vector3();
 const _identityQuat = new THREE.Quaternion();
@@ -74,6 +75,122 @@ function integrateQuat(q, w, dt) {
 
 /** Per-district neon accent used by road signs and skyline landmarks. */
 const DISTRICT_ACCENTS = ['#35e6ff', '#ff9a2e', '#ff5fd2', '#9d7bff', '#ff3f6e'];
+
+/**
+ * Per-district atmosphere: lighting rig, fog, sky shader palette, accent light,
+ * ground/water tint and the reactor glow weight. `world.update` blends these
+ * continuously by the player's continuous chunk coordinate so crossing a chunk
+ * boundary is a smooth crossfade instead of a hard pop.
+ */
+const DISTRICT_AMBIENCE = [
+  {
+    // HARBOR ROW — TIDAL MONSOON DOCKS: cool cyan/teal rain-slick marine night.
+    fog: { color: '#0c2740', near: 42, far: 205 },
+    hemi: { sky: '#357a9e', ground: '#14202e', intensity: 0.56 },
+    key: { color: '#b2dcff', intensity: 1.55 },
+    fill: { color: '#4f9ac4', intensity: 0.48 },
+    sky: {
+      top: '#041225', mid: '#0a243c', horizon: '#17465a', low: '#06141f',
+      moon: '#e4f6ff', haze: '#33b4c4', hazeAmount: 0.3, stars: 0.55,
+      storm: 0, stormA: '#35e6ff', stormB: '#ff5fd2',
+    },
+    accent: { color: '#35e6ff', intensity: 260, y: 12 },
+    ground: { color: '#bce2ef', emissive: '#0b3446', emissiveIntensity: 0.3 },
+    water: { color: '#c8f0ff', emissive: '#0e4a5c', emissiveIntensity: 0.8 },
+  },
+  {
+    // IRONWORKS — MOLTEN FOUNDRY: amber furnace glow, soot and steel.
+    fog: { color: '#2a1409', near: 28, far: 170 },
+    hemi: { sky: '#8a4a22', ground: '#1a0d08', intensity: 0.46 },
+    key: { color: '#ffb066', intensity: 1.08 },
+    fill: { color: '#c25a1e', intensity: 0.52 },
+    sky: {
+      top: '#130a08', mid: '#28120a', horizon: '#54210b', low: '#0c0705',
+      moon: '#ffd2a0', haze: '#d8611c', hazeAmount: 0.4, stars: 0.16,
+      storm: 0.12, stormA: '#ff7a2e', stormB: '#ffd27a',
+    },
+    accent: { color: '#ff7a2e', intensity: 300, y: 12 },
+    ground: { color: '#d8b493', emissive: '#3a1505', emissiveIntensity: 0.36 },
+    water: { color: '#e8c0a0', emissive: '#4a1a06', emissiveIntensity: 0.8 },
+  },
+  {
+    // OLD TOWN — GASLIGHT ECLIPSE: warm sepia/violet dusk, gas lantern halos.
+    fog: { color: '#2a1a26', near: 32, far: 180 },
+    hemi: { sky: '#7a5266', ground: '#1e1410', intensity: 0.5 },
+    key: { color: '#e8c098', intensity: 1.0 },
+    fill: { color: '#8a5a9a', intensity: 0.48 },
+    sky: {
+      top: '#140c20', mid: '#2a1830', horizon: '#5a2e42', low: '#0d0810',
+      moon: '#ffe0c0', haze: '#c07a86', hazeAmount: 0.36, stars: 0.42,
+      storm: 0.05, stormA: '#a06bff', stormB: '#ff5fd2',
+    },
+    accent: { color: '#ff8ad8', intensity: 240, y: 11 },
+    ground: { color: '#c8ac92', emissive: '#2a1420', emissiveIntensity: 0.34 },
+    water: { color: '#d8c0f0', emissive: '#2a1440', emissiveIntensity: 0.8 },
+  },
+  {
+    // CIVIC MILE — AEGIS PLAZA: bright polished civic stone, cool cyan/gold.
+    fog: { color: '#10293e', near: 55, far: 250 },
+    hemi: { sky: '#9fd0ff', ground: '#26303c', intensity: 0.72 },
+    key: { color: '#eaf4ff', intensity: 1.85 },
+    fill: { color: '#a8c8ea', intensity: 0.56 },
+    sky: {
+      top: '#061326', mid: '#0c2844', horizon: '#1e4e70', low: '#081522',
+      moon: '#ffffff', haze: '#4fc8e8', hazeAmount: 0.22, stars: 0.72,
+      storm: 0, stormA: '#6fe8ff', stormB: '#ffd76a',
+    },
+    accent: { color: '#6fe8ff', intensity: 280, y: 12 },
+    ground: { color: '#e2ecef', emissive: '#0c2a38', emissiveIntensity: 0.3 },
+    water: { color: '#d8f4ff', emissive: '#0e4058', emissiveIntensity: 0.8 },
+  },
+  {
+    // THE CORE — REACTOR STORM: crimson/cyan energy storm, dark steel contrast.
+    fog: { color: '#260a16', near: 24, far: 185 },
+    hemi: { sky: '#8a2044', ground: '#140a12', intensity: 0.46 },
+    key: { color: '#ff9ab0', intensity: 1.05 },
+    fill: { color: '#ff3a5e', intensity: 0.5 },
+    sky: {
+      top: '#0a0412', mid: '#260818', horizon: '#620f26', low: '#0c0508',
+      moon: '#ffb0c0', haze: '#ff2e5e', hazeAmount: 0.48, stars: 0.22,
+      storm: 1, stormA: '#ff2e5e', stormB: '#35f0ff',
+    },
+    accent: { color: '#ff2e5e', intensity: 380, y: 14 },
+    ground: { color: '#c49aa4', emissive: '#3a0a18', emissiveIntensity: 0.42 },
+    water: { color: '#ffc0d0', emissive: '#5a1020', emissiveIntensity: 1.0 },
+  },
+];
+
+/**
+ * Two GPU particle layers (weather + ambient) per district. Positions are
+ * animated entirely in the vertex shader around the camera, so 500+ particles
+ * cost two draw calls and zero per-frame JS allocations. Layers crossfade to
+ * zero opacity at chunk boundaries before switching behaviour.
+ */
+const DISTRICT_PARTICLES = [
+  {
+    weather: { mode: 0, colorA: '#bfeaff', colorB: '#ff8fe6', size: 1.15, opacity: 0.85 },
+    ambient: { mode: 2, colorA: '#7fd8ea', colorB: '#d0f4ff', size: 8.5, opacity: 0.36 },
+  },
+  {
+    weather: { mode: 1, colorA: '#ff9a3a', colorB: '#ffd27a', size: 0.42, opacity: 0.95 },
+    ambient: { mode: 2, colorA: '#b89a88', colorB: '#ffb070', size: 10.5, opacity: 0.3 },
+  },
+  {
+    weather: { mode: 2, colorA: '#d8a8c0', colorB: '#ffc890', size: 8.0, opacity: 0.55 },
+    ambient: { mode: 3, colorA: '#ffb870', colorB: '#ff8fd8', size: 0.45, opacity: 0.8 },
+  },
+  {
+    weather: { mode: 3, colorA: '#bff4ff', colorB: '#ffe6a0', size: 0.4, opacity: 0.85 },
+    ambient: { mode: 3, colorA: '#9d7bff', colorB: '#6fe8ff', size: 0.9, opacity: 0.55 },
+  },
+  {
+    weather: { mode: 4, colorA: '#ff6a5e', colorB: '#7ff4ff', size: 0.62, opacity: 0.9 },
+    ambient: { mode: 4, colorA: '#ff2e5e', colorB: '#35f0ff', size: 1.15, opacity: 0.55 },
+  },
+];
+
+const _ambC1 = new THREE.Color();
+const _ambC2 = new THREE.Color();
 
 /**
  * Direction from the yard toward the moon (also the key light direction).
@@ -518,13 +635,16 @@ export class World {
     this.hazardEvents = [];
     this._hazardFallers = [];
     this._hazardZones = [];
+    this.coreFx = null;
 
     this._buildSky();
     this._buildLights();
+    this._setupAmbience();
     this._buildBarrelTemplates();
     this._initStaticAssets();
     this._nightGlow = { lamps: [], pools: [], halos: [] };
     this._buildWorldStatic();
+    this._buildAmbienceParticles();
 
     this.fx.setGroundProvider((x, z) => this.groundHeightAt(x, z));
     this.cars = new CarSystem(this);
@@ -661,6 +781,12 @@ export class World {
         lowColor: { value: new THREE.Color('#070b16') },
         moonColor: { value: new THREE.Color('#e9f0ff') },
         moonDirection: { value: MOON_DIR.clone() },
+        hazeColor: { value: new THREE.Color('#7a4260') },
+        uHaze: { value: 0.18 },
+        uStars: { value: 1.0 },
+        uStorm: { value: 0.0 },
+        stormA: { value: new THREE.Color('#ff2e5e') },
+        stormB: { value: new THREE.Color('#35f0ff') },
         uTime: { value: 0 },
       },
       vertexShader: /* glsl */ `
@@ -678,6 +804,12 @@ export class World {
         uniform vec3 lowColor;
         uniform vec3 moonColor;
         uniform vec3 moonDirection;
+        uniform vec3 hazeColor;
+        uniform vec3 stormA;
+        uniform vec3 stormB;
+        uniform float uHaze;
+        uniform float uStars;
+        uniform float uStorm;
         uniform float uTime;
         varying vec3 vWorldDir;
 
@@ -733,12 +865,12 @@ export class World {
           col = mix(col, topColor, smoothstep(0.18, 0.76, h));
           col = mix(col, lowColor, smoothstep(0.0, 0.18, -h));
 
-          // Faint warm/purple city haze hugging the horizon.
+          // City haze hugging the horizon, tinted per district.
           float az = atan(dir.z, dir.x);
           float hazeN = fbm(vec2(az * 2.1 + 3.0, uTime * 0.01));
           float horizonBand = exp(-max(h, 0.0) * 9.0);
-          vec3 cityHaze = mix(vec3(0.42, 0.22, 0.5), vec3(0.72, 0.38, 0.24), smoothstep(0.35, 0.7, hazeN));
-          col += cityHaze * horizonBand * (0.11 + 0.09 * smoothstep(0.3, 0.8, hazeN));
+          vec3 cityHaze = mix(hazeColor, hazeColor * vec3(1.35, 0.95, 0.78), smoothstep(0.35, 0.7, hazeN));
+          col += cityHaze * horizonBand * uHaze * (0.6 + 0.7 * smoothstep(0.3, 0.8, hazeN));
 
           // Twinkling stars: crisp, denser high up, sparse and shimmering low.
           if (h > 0.012) {
@@ -749,7 +881,34 @@ export class World {
             sc += starLayer(suv, 48.0, 0.9, 0.06, 1.6, 2.2, 11.7);
             sc += starLayer(suv * 1.45, 140.0, 0.94, 0.09, 0.65, 3.0, 23.9) * smoothstep(0.26, 0.7, h);
             sc += starLayer(suv, 76.0, 0.92, 0.05, 0.55, 4.5, 41.3) * (1.0 - smoothstep(0.1, 0.28, h));
-            col += sc * smoothstep(0.012, 0.11, h) * 1.3;
+            col += sc * smoothstep(0.012, 0.11, h) * 1.3 * uStars;
+          }
+
+          // Reactor storm (The Core): rolling crimson/cyan cloud deck, horizon
+          // flare and jagged lightning-like energy streaks. uStorm fades it in.
+          if (uStorm > 0.002) {
+            vec2 q = vec2(az * 1.35 + uTime * 0.016, h * 2.4 - uTime * 0.028);
+            float n1 = fbm(q * 1.55 + vec2(3.1, uTime * 0.02));
+            float n2 = fbm(q * 3.0 + vec2(n1 * 1.9, -uTime * 0.05));
+            float deck = smoothstep(0.36, 0.7, n1 * 0.62 + n2 * 0.55) * smoothstep(-0.04, 0.34, h);
+            vec3 cloudCol = mix(stormA * 0.42, stormB * 0.5, smoothstep(0.32, 0.74, n2));
+            cloudCol += stormA * 0.28 * smoothstep(0.55, 0.9, n1);
+            cloudCol *= 0.45 + 0.55 * smoothstep(0.2, 0.8, n2);
+            col = mix(col, col * 0.42 + cloudCol * 0.78, deck * uStorm);
+
+            float tSlot = floor(uTime * 2.1);
+            float bRand = hash21(vec2(tSlot, 7.31));
+            float bOn = step(0.55, bRand);
+            float bPhase = fract(uTime * 2.1);
+            float flash = exp(-bPhase * 8.5) * bOn * (0.7 + 0.3 * sin(bPhase * 46.0));
+            float bAz = (hash21(vec2(tSlot, 13.17)) - 0.5) * 5.2;
+            float dAz = abs(az - bAz + 0.05 * sin(h * 36.0 + tSlot * 5.3));
+            float dAz2 = abs(az - bAz - 0.07 + 0.04 * sin(h * 49.0 + tSlot * 3.7));
+            float bolt = exp(-dAz * dAz * 520.0) * smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.24, 0.6, h));
+            float bolt2 = exp(-dAz2 * dAz2 * 900.0) * smoothstep(0.04, 0.16, h) * (1.0 - smoothstep(0.18, 0.42, h));
+            vec3 boltCol = mix(stormB, vec3(1.0), 0.5);
+            col += boltCol * (bolt * 1.7 + bolt2 * 0.9) * flash * uStorm;
+            col += stormA * exp(-max(h, 0.0) * 4.2) * (0.32 + 0.55 * flash) * uStorm;
           }
 
           // Moon disc with mare/crater mottling and a cool halo.
@@ -758,6 +917,7 @@ export class World {
           float ang = acos(clamp(md, -1.0, 1.0));
           float moonR = 0.052;
           float disc = 1.0 - smoothstep(moonR * 0.93, moonR, ang);
+          float moonVis = 1.0 - 0.72 * uStorm;
           if (disc > 0.0) {
             vec3 mright = normalize(cross(vec3(0.0, 1.0, 0.0), mdir));
             vec3 mup = cross(mdir, mright);
@@ -767,10 +927,10 @@ export class World {
             vec3 moonCol = mix(vec3(0.92, 0.95, 1.0), vec3(0.62, 0.7, 0.86), mare * 0.52);
             float limb = sqrt(max(0.0, 1.0 - dot(muv, muv)));
             moonCol *= 0.7 + 0.4 * limb;
-            col = mix(col, moonCol * 1.9, disc);
+            col = mix(col, moonCol * 1.9, disc * moonVis);
           }
           float sdp = max(md, 0.0);
-          col += moonColor * (pow(sdp, 1600.0) * 0.55 + pow(sdp, 140.0) * 0.2 + pow(sdp, 16.0) * 0.07 + pow(sdp, 4.0) * 0.02);
+          col += moonColor * (pow(sdp, 1600.0) * 0.55 + pow(sdp, 140.0) * 0.2 + pow(sdp, 16.0) * 0.07 + pow(sdp, 4.0) * 0.02) * moonVis;
 
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
@@ -815,6 +975,24 @@ export class World {
     const fill = new THREE.DirectionalLight(0x8f96c8, 0.34);
     fill.position.set(30, 22, 36);
     this.scene.add(fill);
+    this.fillLight = fill;
+
+    // District accent light: one shared point light that glides down the avenue
+    // just ahead of the camera, tinted per district (cyan harbour, amber forge,
+    // gaslight violet, crisp civic cyan, crimson reactor storm).
+    const accent = new THREE.PointLight(0x35e6ff, 0, 62, 2);
+    accent.position.set(0, 16, 40);
+    accent.castShadow = false;
+    this.scene.add(accent);
+    this.accentLight = accent;
+
+    // Reactor citadel glow at the Core extraction compound: pulses crimson/cyan
+    // and only wakes up as the player enters the Core approach (not a shadow light).
+    const reactor = new THREE.PointLight(0xff2e5e, 0, 155, 2);
+    reactor.position.set(0, 22, -(NUM_CHUNKS - 1) * CHUNK_LEN + TARGET.localZ);
+    reactor.castShadow = false;
+    this.scene.add(reactor);
+    this.coreReactorLight = reactor;
   }
 
   /** Keep the crisp 2048px shadow window centred on the action. */
@@ -823,6 +1001,477 @@ export class World {
     if (!moon) return;
     moon.target.position.set(x, 0, z);
     moon.position.set(x + MOON_DIR.x * 66, MOON_DIR.y * 66, z + MOON_DIR.z * 66);
+  }
+
+  // =========================================================================
+  // District ambience: per-district lighting, fog, sky, glow and particles
+  // =========================================================================
+
+  _setupAmbience() {
+    const col = (hex) => new THREE.Color(hex);
+    this._ambPal = DISTRICT_AMBIENCE.map((p) => ({
+      fogColor: col(p.fog.color), fogNear: p.fog.near, fogFar: p.fog.far,
+      hemiSky: col(p.hemi.sky), hemiGround: col(p.hemi.ground), hemiInt: p.hemi.intensity,
+      keyColor: col(p.key.color), keyInt: p.key.intensity,
+      fillColor: col(p.fill.color), fillInt: p.fill.intensity,
+      skyTop: col(p.sky.top), skyMid: col(p.sky.mid), skyHorizon: col(p.sky.horizon),
+      skyLow: col(p.sky.low), skyMoon: col(p.sky.moon), skyHaze: col(p.sky.haze),
+      skyHazeAmt: p.sky.hazeAmount, skyStars: p.sky.stars, skyStorm: p.sky.storm,
+      skyStormA: col(p.sky.stormA), skyStormB: col(p.sky.stormB),
+      accentColor: col(p.accent.color), accentInt: p.accent.intensity, accentY: p.accent.y,
+      groundColor: col(p.ground.color), groundEmissive: col(p.ground.emissive),
+      groundEmissiveInt: p.ground.emissiveIntensity,
+      waterColor: col(p.water.color), waterEmissive: col(p.water.emissive),
+      waterEmissiveInt: p.water.emissiveIntensity,
+    }));
+    this._ambP = DISTRICT_PARTICLES.map((p) => ({
+      weather: {
+        mode: p.weather.mode, colorA: col(p.weather.colorA), colorB: col(p.weather.colorB),
+        size: p.weather.size, opacity: p.weather.opacity,
+      },
+      ambient: {
+        mode: p.ambient.mode, colorA: col(p.ambient.colorA), colorB: col(p.ambient.colorB),
+        size: p.ambient.size, opacity: p.ambient.opacity,
+      },
+    }));
+    const p0 = this._ambPal[0];
+    this._amb = {
+      fogColor: p0.fogColor.clone(), fogNear: p0.fogNear, fogFar: p0.fogFar,
+      hemiSky: p0.hemiSky.clone(), hemiGround: p0.hemiGround.clone(), hemiInt: p0.hemiInt,
+      keyColor: p0.keyColor.clone(), keyInt: p0.keyInt,
+      fillColor: p0.fillColor.clone(), fillInt: p0.fillInt,
+      skyTop: p0.skyTop.clone(), skyMid: p0.skyMid.clone(), skyHorizon: p0.skyHorizon.clone(),
+      skyLow: p0.skyLow.clone(), skyMoon: p0.skyMoon.clone(), skyHaze: p0.skyHaze.clone(),
+      skyHazeAmt: p0.skyHazeAmt, skyStars: p0.skyStars, skyStorm: p0.skyStorm,
+      skyStormA: p0.skyStormA.clone(), skyStormB: p0.skyStormB.clone(),
+      accentColor: p0.accentColor.clone(), accentInt: p0.accentInt, accentY: p0.accentY,
+      groundColor: p0.groundColor.clone(), groundEmissive: p0.groundEmissive.clone(),
+      groundEmissiveInt: p0.groundEmissiveInt,
+      waterColor: p0.waterColor.clone(), waterEmissive: p0.waterEmissive.clone(),
+      waterEmissiveInt: p0.waterEmissiveInt,
+    };
+    this._ambBlend = { d: 0, k: 0, t: 0, cross: 1, coreW: 0, weatherMode: 0, ambientMode: 0 };
+    this._ambLayers = [];
+    this._ambParticleCount = 0;
+    this._ambSnap = true;
+    this._updateAmbience(1 / 60);
+  }
+
+  _buildAmbienceParticles() {
+    const VERT = /* glsl */ `
+      uniform float uTime;
+      uniform float uMode;
+      uniform float uSize;
+      uniform float uOpacity;
+      uniform float uViewScale;
+      uniform vec3 uAnchor;
+      uniform vec3 uColorA;
+      uniform vec3 uColorB;
+      attribute float aSeed;
+      attribute float aSize;
+      attribute float aKind;
+      varying float vAlpha;
+      varying vec3 vTint;
+      varying float vKind;
+      void main() {
+        vec3 b = position;
+        float seed = aSeed;
+        vec3 p;
+        float alpha = 1.0;
+        if (uMode < 0.5) {
+          // Rain: fast falling streaks slanted by wind.
+          float fall = 20.0 + seed * 12.0;
+          float y = mod(b.y * 34.0 - uTime * fall, 34.0);
+          float x = b.x * 64.0 + y * 0.22;
+          p = vec3(mod(x, 64.0) - 32.0, y, b.z * 64.0 - 32.0);
+          alpha = 0.55 + 0.45 * seed;
+        } else if (uMode < 1.5) {
+          // Foundry embers: slow rising sparks with sway and flicker.
+          float rise = 1.2 + seed * 2.6;
+          float y = mod(b.y * 26.0 + uTime * rise, 26.0);
+          float sway = sin(uTime * (1.3 + seed * 2.0) + seed * 40.0) * (0.8 + seed);
+          p = vec3(
+            mod(b.x * 64.0 + sway + uTime * 0.5, 64.0) - 32.0,
+            y,
+            mod(b.z * 64.0 + cos(uTime * 0.9 + seed * 17.0) * 1.2, 64.0) - 32.0
+          );
+          alpha = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(uTime * (2.2 + seed * 3.0) + seed * 25.0), 1.5);
+        } else if (uMode < 2.5) {
+          // Low drifting mist / fog wisps / steam plumes.
+          float y = 0.4 + b.y * 5.5;
+          float x = mod(b.x * 64.0 + uTime * (0.35 + seed * 0.5), 64.0) - 32.0;
+          float z = mod(b.z * 64.0 + uTime * 0.2 * (seed - 0.5) * 2.0, 64.0) - 32.0;
+          p = vec3(x, y + sin(uTime * 0.4 + seed * 13.0) * 0.5, z);
+          alpha = 0.22 + 0.3 * (0.5 + 0.5 * sin(uTime * 0.5 + seed * 20.0));
+        } else if (uMode < 3.5) {
+          // Floating holo motes / gaslight dust.
+          float rise = 0.5 + seed * 1.1;
+          float y = mod(b.y * 16.0 + uTime * rise, 16.0);
+          p = vec3(
+            mod(b.x * 64.0 + sin(uTime * 0.5 + seed * 30.0) * 1.6, 64.0) - 32.0,
+            y,
+            mod(b.z * 64.0 + cos(uTime * 0.4 + seed * 21.0) * 1.6, 64.0) - 32.0
+          );
+          alpha = 0.3 + 0.7 * pow(0.5 + 0.5 * sin(uTime * (1.6 + seed * 2.4) + seed * 40.0), 2.0);
+        } else {
+          // Reactor sparks and fast energy streaks.
+          float rise = 2.0 + seed * 4.5 + aKind * 8.0;
+          float y = mod(b.y * 30.0 + uTime * rise, 30.0);
+          float turb = sin(uTime * (1.4 + seed * 2.0) + seed * 33.0) * (1.0 + y * 0.08);
+          p = vec3(
+            mod(b.x * 64.0 + turb, 64.0) - 32.0,
+            y,
+            mod(b.z * 64.0 + cos(uTime * 1.1 + seed * 19.0) * 1.6, 64.0) - 32.0
+          );
+          alpha = aKind > 0.5
+            ? 0.45 + 0.5 * sin(uTime * 9.0 + seed * 30.0)
+            : 0.35 + 0.65 * pow(0.5 + 0.5 * sin(uTime * (2.4 + seed * 3.4) + seed * 40.0), 1.4);
+        }
+        vec3 wp = vec3(uAnchor.x + p.x, p.y, uAnchor.z + p.z);
+        vec4 mv = viewMatrix * vec4(wp, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float dist = max(1.0, -mv.z);
+        float size = uSize * aSize;
+        if (uMode > 4.5) size *= 1.0 + aKind * 2.2;
+        gl_PointSize = clamp(size * uViewScale / dist, 1.0, 96.0);
+        float nearFade = (uMode > 1.5 && uMode < 2.5) ? smoothstep(2.0, 9.0, dist) : smoothstep(0.5, 3.0, dist);
+        vAlpha = alpha * uOpacity * nearFade * (1.0 - smoothstep(38.0, 58.0, dist));
+        vTint = mix(uColorA, uColorB, 0.5 + 0.5 * sin(seed * 43.0));
+        vKind = aKind;
+      }
+    `;
+    const FRAG = /* glsl */ `
+      uniform float uMode;
+      varying float vAlpha;
+      varying vec3 vTint;
+      varying float vKind;
+      void main() {
+        vec2 uv = gl_PointCoord - 0.5;
+        float a;
+        if (uMode < 0.5) {
+          float streak = 1.0 - smoothstep(0.015, 0.06, abs(uv.x));
+          float len = 1.0 - smoothstep(0.22, 0.5, abs(uv.y));
+          a = streak * len * 0.85;
+        } else if (uMode > 4.5) {
+          if (vKind > 0.5) {
+            float streak = 1.0 - smoothstep(0.03, 0.11, abs(uv.x));
+            float len = 1.0 - smoothstep(0.15, 0.5, abs(uv.y));
+            a = streak * len;
+          } else {
+            float d = length(uv);
+            a = pow(max(0.0, 1.0 - d * 2.0), 2.0);
+          }
+        } else if (uMode > 1.5 && uMode < 2.5) {
+          float d = length(uv);
+          a = pow(max(0.0, 1.0 - d * 2.0), 1.7) * 0.55;
+        } else {
+          float d = length(uv);
+          float core = pow(max(0.0, 1.0 - d * 2.4), 3.0);
+          float halo = pow(max(0.0, 1.0 - d * 1.6), 1.4) * 0.35;
+          a = core + halo;
+        }
+        if (a * vAlpha < 0.004) discard;
+        gl_FragColor = vec4(vTint * (0.6 + a * 1.8), a * vAlpha);
+        #include <colorspace_fragment>
+      }
+    `;
+    const makeGeo = (count, streakEvery) => {
+      const pos = new Float32Array(count * 3);
+      const seed = new Float32Array(count);
+      const size = new Float32Array(count);
+      const kind = new Float32Array(count);
+      const rand = mulberry32(0x51a7 + count);
+      for (let i = 0; i < count; i++) {
+        pos[i * 3] = rand();
+        pos[i * 3 + 1] = rand();
+        pos[i * 3 + 2] = rand();
+        seed[i] = rand();
+        size[i] = 0.65 + rand() * 0.9;
+        kind[i] = streakEvery > 0 && i % streakEvery === 0 ? 1 : 0;
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+      geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+      geo.setAttribute('aKind', new THREE.BufferAttribute(kind, 1));
+      return geo;
+    };
+    const makeMat = () => new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uMode: { value: 0 },
+        uSize: { value: 10 },
+        uOpacity: { value: 0 },
+        uViewScale: { value: 620 },
+        uAnchor: { value: new THREE.Vector3() },
+        uColorA: { value: new THREE.Color('#ffffff') },
+        uColorB: { value: new THREE.Color('#ffffff') },
+      },
+      vertexShader: VERT,
+      fragmentShader: FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const weatherGeo = makeGeo(360, 0);
+    const ambientGeo = makeGeo(170, 7);
+    const weather = new THREE.Points(weatherGeo, makeMat());
+    weather.name = 'ambience-weather';
+    weather.frustumCulled = false;
+    weather.renderOrder = 3;
+    const ambient = new THREE.Points(ambientGeo, makeMat());
+    ambient.name = 'ambience-ambient';
+    ambient.frustumCulled = false;
+    ambient.renderOrder = 2;
+    this.scene.add(weather);
+    this.scene.add(ambient);
+    this._ambLayers = [
+      { key: 'weather', points: weather, mat: weather.material },
+      { key: 'ambient', points: ambient, mat: ambient.material },
+    ];
+    this._ambParticleCount = 360 + 170;
+  }
+
+  /**
+   * Blend district lighting/fog/sky/water/glow toward the player's continuous
+   * chunk coordinate. Called from updateNightAtmosphere (gameplay + menu).
+   * Uses only preallocated Color/number slots: no per-frame allocations.
+   */
+  _updateAmbience(dt) {
+    const pal = this._ambPal;
+    const cur = this._amb;
+    if (!pal || !cur) return;
+    const game = this.game;
+    const player = game && game.player;
+    const cam = game && game.camera;
+    const z = player && player.pos ? player.pos.z : 63.2;
+    const maxK = NUM_CHUNKS - 1;
+    const c = Math.max(0, Math.min(maxK, -z / CHUNK_LEN));
+    const k0 = Math.min(maxK - 1, Math.floor(c));
+    const k1 = Math.min(maxK, k0 + 1);
+    const u = Math.max(0, Math.min(1, c - k0));
+    // Hold each district's identity across its interior and crossfade smoothly
+    // over a ~28m band centred on the chunk boundary (smoothstep eased).
+    const bt = Math.max(0, Math.min(1, (u - 0.42) / 0.16));
+    const t = bt * bt * (3 - 2 * bt);
+    const A = pal[k0];
+    const B = pal[k1];
+    const s = this._ambSnap ? 1 : 1 - Math.exp(-4.2 * Math.min(0.1, Math.max(0.0001, dt)));
+    const lerpN = (cv, a, b) => cv + (a + (b - a) * t - cv) * s;
+    const lerpC = (c, a, b) => {
+      _ambC1.lerpColors(a, b, t);
+      c.lerp(_ambC1, s);
+    };
+
+    cur.fogNear = lerpN(cur.fogNear, A.fogNear, B.fogNear);
+    cur.fogFar = lerpN(cur.fogFar, A.fogFar, B.fogFar);
+    lerpC(cur.fogColor, A.fogColor, B.fogColor);
+    lerpC(cur.hemiSky, A.hemiSky, B.hemiSky);
+    lerpC(cur.hemiGround, A.hemiGround, B.hemiGround);
+    cur.hemiInt = lerpN(cur.hemiInt, A.hemiInt, B.hemiInt);
+    lerpC(cur.keyColor, A.keyColor, B.keyColor);
+    cur.keyInt = lerpN(cur.keyInt, A.keyInt, B.keyInt);
+    lerpC(cur.fillColor, A.fillColor, B.fillColor);
+    cur.fillInt = lerpN(cur.fillInt, A.fillInt, B.fillInt);
+    lerpC(cur.skyTop, A.skyTop, B.skyTop);
+    lerpC(cur.skyMid, A.skyMid, B.skyMid);
+    lerpC(cur.skyHorizon, A.skyHorizon, B.skyHorizon);
+    lerpC(cur.skyLow, A.skyLow, B.skyLow);
+    lerpC(cur.skyMoon, A.skyMoon, B.skyMoon);
+    lerpC(cur.skyHaze, A.skyHaze, B.skyHaze);
+    cur.skyHazeAmt = lerpN(cur.skyHazeAmt, A.skyHazeAmt, B.skyHazeAmt);
+    cur.skyStars = lerpN(cur.skyStars, A.skyStars, B.skyStars);
+    cur.skyStorm = lerpN(cur.skyStorm, A.skyStorm, B.skyStorm);
+    lerpC(cur.skyStormA, A.skyStormA, B.skyStormA);
+    lerpC(cur.skyStormB, A.skyStormB, B.skyStormB);
+    lerpC(cur.accentColor, A.accentColor, B.accentColor);
+    cur.accentInt = lerpN(cur.accentInt, A.accentInt, B.accentInt);
+    cur.accentY = lerpN(cur.accentY, A.accentY, B.accentY);
+    lerpC(cur.groundColor, A.groundColor, B.groundColor);
+    lerpC(cur.groundEmissive, A.groundEmissive, B.groundEmissive);
+    cur.groundEmissiveInt = lerpN(cur.groundEmissiveInt, A.groundEmissiveInt, B.groundEmissiveInt);
+    lerpC(cur.waterColor, A.waterColor, B.waterColor);
+    lerpC(cur.waterEmissive, A.waterEmissive, B.waterEmissive);
+    cur.waterEmissiveInt = lerpN(cur.waterEmissiveInt, A.waterEmissiveInt, B.waterEmissiveInt);
+
+    const fog = this.scene.fog;
+    if (fog) {
+      fog.color.copy(cur.fogColor);
+      fog.near = cur.fogNear;
+      fog.far = cur.fogFar;
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.copy(cur.hemiSky);
+      this.hemiLight.groundColor.copy(cur.hemiGround);
+      this.hemiLight.intensity = cur.hemiInt;
+    }
+    if (this.keyLight) {
+      this.keyLight.color.copy(cur.keyColor);
+      this.keyLight.intensity = cur.keyInt;
+    }
+    if (this.fillLight) {
+      this.fillLight.color.copy(cur.fillColor);
+      this.fillLight.intensity = cur.fillInt;
+    }
+    if (this.skyMat) {
+      const U = this.skyMat.uniforms;
+      U.topColor.value.copy(cur.skyTop);
+      U.midColor.value.copy(cur.skyMid);
+      U.horizonColor.value.copy(cur.skyHorizon);
+      U.lowColor.value.copy(cur.skyLow);
+      U.moonColor.value.copy(cur.skyMoon);
+      U.hazeColor.value.copy(cur.skyHaze);
+      U.uHaze.value = cur.skyHazeAmt;
+      U.uStars.value = cur.skyStars;
+      U.uStorm.value = cur.skyStorm;
+      U.stormA.value.copy(cur.skyStormA);
+      U.stormB.value.copy(cur.skyStormB);
+    }
+    const assets = this.assets;
+    if (assets) {
+      const gm = assets.ground;
+      if (gm) {
+        for (const m of [gm.northMat, gm.southMat]) {
+          if (!m) continue;
+          m.color.copy(cur.groundColor);
+          m.emissive.copy(cur.groundEmissive);
+          m.emissiveIntensity = cur.groundEmissiveInt;
+        }
+        if (gm.waterMat) {
+          gm.waterMat.color.copy(cur.waterColor);
+          gm.waterMat.emissive.copy(cur.waterEmissive);
+          gm.waterMat.emissiveIntensity = cur.waterEmissiveInt;
+        }
+      }
+    }
+
+    const anchorZ = cam && cam.position ? cam.position.z : z;
+    const anchorX = cam && cam.position ? cam.position.x : 0;
+    if (this.accentLight) {
+      const lz = Math.max(-maxK * CHUNK_LEN - 66, Math.min(64, anchorZ - 15));
+      this.accentLight.position.set(0, cur.accentY + 4, lz);
+      this.accentLight.color.copy(cur.accentColor);
+      const flick = 0.9 + 0.1 * Math.sin(this.time * 2.7);
+      this.accentLight.intensity = cur.accentInt * flick;
+    }
+    const coreW = Math.max(0, Math.min(1, (k0 + t - 3.18) / 0.82));
+    if (this.coreReactorLight) {
+      const L = this.coreReactorLight;
+      const pulse = 0.62 + 0.38 * Math.sin(this.time * 2.3) * Math.sin(this.time * 0.9 + 1.3);
+      const alt = 0.5 + 0.5 * Math.sin(this.time * 1.7 + 0.4);
+      _ambC2.lerpColors(pal[4].accentColor, pal[4].skyStormB, 0.25 + 0.25 * alt);
+      L.color.copy(_ambC2);
+      L.intensity = coreW * (300 + 190 * pulse);
+    }
+
+    this._ambBlend.d = c;
+    this._ambBlend.k = k0;
+    this._ambBlend.t = t;
+    this._ambBlend.coreW = coreW;
+
+    // Particle layers: crossfade to zero opacity at the boundary, switch mode at midpoint.
+    const layers = this._ambLayers;
+    if (layers && layers.length > 0) {
+      const PA = this._ambP[k0];
+      const PB = this._ambP[k1];
+      const cross = Math.abs(1 - 2 * t);
+      this._ambBlend.cross = cross;
+      const viewScale = this.renderer && this.renderer.domElement ? this.renderer.domElement.height * 0.68 : 620;
+      for (let i = 0; i < layers.length; i++) {
+        const layer = layers[i];
+        const a = PA[layer.key];
+        const b = PB[layer.key];
+        const mode = t < 0.5 ? a.mode : b.mode;
+        _ambC1.lerpColors(a.colorA, b.colorA, t);
+        _ambC2.lerpColors(a.colorB, b.colorB, t);
+        const u = layer.mat.uniforms;
+        u.uTime.value = this.time;
+        u.uMode.value = mode;
+        u.uSize.value = a.size + (b.size - a.size) * t;
+        u.uOpacity.value = (a.opacity + (b.opacity - a.opacity) * t) * cross;
+        u.uColorA.value.copy(_ambC1);
+        u.uColorB.value.copy(_ambC2);
+        u.uAnchor.value.set(anchorX, 0, anchorZ);
+        u.uViewScale.value = viewScale;
+        layer.points.visible = u.uOpacity.value > 0.01;
+        if (layer.key === 'weather') this._ambBlend.weatherMode = mode;
+        else this._ambBlend.ambientMode = mode;
+      }
+    }
+    this._ambSnap = false;
+  }
+
+  /** Pulse/rotate the Core reactor rings, arcs and energy columns. */
+  _updateCoreFx(dt) {
+    const fx = this.coreFx;
+    if (!fx) return;
+    const t = this.time;
+    for (let i = 0; i < fx.spin.length; i++) {
+      const s = fx.spin[i];
+      s.mesh.rotation[s.axis] += dt * s.speed;
+    }
+    const pulse = 0.72 + 0.28 * Math.sin(t * 2.3) * Math.sin(t * 0.9 + 1.3);
+    for (let i = 0; i < fx.pulse.length; i++) {
+      const p = fx.pulse[i];
+      p.mat.opacity = p.base * (0.72 + 0.28 * pulse);
+    }
+    const glow = 0.78 + 0.34 * pulse;
+    for (let i = 0; i < fx.glowMats.length; i++) {
+      const g = fx.glowMats[i];
+      g.mat.color.copy(g.base).multiplyScalar(glow);
+    }
+  }
+
+  /** Snapshot of the blended district atmosphere (debug / test hook). */
+  getAmbienceSnapshot() {
+    const cur = this._amb;
+    if (!cur) return null;
+    const hex = (c) => `#${c.getHexString()}`;
+    const c = this._ambBlend.d;
+    const k0 = this._ambBlend.k;
+    const layers = this._ambLayers || [];
+    const layerInfo = (i) => {
+      const L = layers[i];
+      if (!L) return { mode: 0, opacity: 0 };
+      const u = L.mat.uniforms;
+      return { mode: u.uMode.value, opacity: +u.uOpacity.value.toFixed(3), size: +u.uSize.value.toFixed(1), visible: L.points.visible };
+    };
+    return {
+      district: Math.max(0, Math.min(NUM_CHUNKS - 1, Math.round(c))),
+      chunk: k0,
+      blend: +this._ambBlend.t.toFixed(3),
+      fog: { color: hex(cur.fogColor), near: +cur.fogNear.toFixed(1), far: +cur.fogFar.toFixed(1) },
+      hemi: { sky: hex(cur.hemiSky), ground: hex(cur.hemiGround), intensity: +cur.hemiInt.toFixed(3) },
+      key: { color: hex(cur.keyColor), intensity: +cur.keyInt.toFixed(3) },
+      fill: { color: hex(cur.fillColor), intensity: +cur.fillInt.toFixed(3) },
+      sky: {
+        top: hex(cur.skyTop), mid: hex(cur.skyMid), horizon: hex(cur.skyHorizon), low: hex(cur.skyLow),
+        moon: hex(cur.skyMoon), haze: hex(cur.skyHaze), hazeAmount: +cur.skyHazeAmt.toFixed(3),
+        stars: +cur.skyStars.toFixed(3), storm: +cur.skyStorm.toFixed(3),
+        stormA: hex(cur.skyStormA), stormB: hex(cur.skyStormB),
+      },
+      accent: {
+        color: hex(cur.accentColor),
+        intensity: this.accentLight ? +this.accentLight.intensity.toFixed(1) : 0,
+        pos: this.accentLight ? this.accentLight.position.toArray().map((n) => +n.toFixed(2)) : null,
+      },
+      ground: { color: hex(cur.groundColor), emissiveIntensity: +cur.groundEmissiveInt.toFixed(2) },
+      water: { color: hex(cur.waterColor), emissive: hex(cur.waterEmissive) },
+      particles: {
+        count: this._ambParticleCount,
+        weather: layerInfo(0),
+        ambient: layerInfo(1),
+        snapshots: layers.length,
+      },
+      coreWeight: +this._ambBlend.coreW.toFixed(3),
+      reactorLight: this.coreReactorLight ? +this.coreReactorLight.intensity.toFixed(1) : 0,
+      coreFx: this.coreFx ? {
+        stats: { ...this.coreFx.stats },
+        spin: this.coreFx.spin.length,
+        attachments: this.coreFx.attached.length,
+      } : null,
+      mergeStats: this.staticMergeStats ? { ...this.staticMergeStats } : null,
+    };
   }
 
   // =========================================================================
@@ -1148,6 +1797,78 @@ export class World {
     const hazardZoneGeo = new THREE.PlaneGeometry(1, 1);
     hazardZoneGeo.rotateX(-Math.PI / 2);
 
+    // ---- district identity palettes -------------------------------------
+    // Skyline facades: the shared procedural window maps re-tinted/re-lit per
+    // district so each skyline has its own material identity at night.
+    const districtWinDefs = [
+      { maps: [0, 1, 2], color: 0xb9e2f2, emissive: 0xd8f4ff, intensity: 0.95, roughness: 0.62, metalness: 0.14 }, // Harbor wet cool
+      { maps: [0, 2, 3], color: 0x9a7a68, emissive: 0xffb070, intensity: 0.82, roughness: 0.92, metalness: 0.04 }, // Ironworks soot
+      { maps: [0, 1, 2], color: 0xd9b88f, emissive: 0xffc890, intensity: 0.9, roughness: 0.9, metalness: 0.0 }, // Old Town warm sepia
+      { maps: [1, 3, 4], color: 0xeef6ff, emissive: 0xe4f4ff, intensity: 1.3, roughness: 0.36, metalness: 0.24 }, // Civic clean bright
+      { maps: [2, 3, 5], color: 0x8f7384, emissive: 0xffb0c8, intensity: 1.15, roughness: 0.5, metalness: 0.34 }, // Core dark steel
+    ];
+    const districtWinMats = districtWinDefs.map((d) => d.maps.map((idx) => new THREE.MeshStandardMaterial({
+      map: winTex[idx % winTex.length],
+      emissiveMap: winTex[idx % winTex.length],
+      emissive: d.emissive,
+      emissiveIntensity: d.intensity,
+      color: d.color,
+      roughness: d.roughness,
+      metalness: d.metalness,
+    })));
+    const districtHazeMats = [0x9fd8e8, 0xb08060, 0xc09aa8, 0xc4e4ff, 0xc06a84].map((c) =>
+      new THREE.MeshBasicMaterial({ color: c, map: winTex[1] }));
+    const skylineTrim = new THREE.MeshStandardMaterial({ color: 0x2c323d, roughness: 0.84, metalness: 0.16 });
+    const skylineRoof = new THREE.MeshStandardMaterial({ color: 0x3a3f4a, roughness: 0.86, metalness: 0.14 });
+
+    const vibe = {
+      steelDark: new THREE.MeshStandardMaterial({ color: 0x2f3640, roughness: 0.55, metalness: 0.5 }),
+      steelBlue: new THREE.MeshStandardMaterial({ color: 0x44566a, roughness: 0.5, metalness: 0.45 }),
+      brickSoot: new THREE.MeshStandardMaterial({ color: 0x4a342c, roughness: 0.94, metalness: 0.02 }),
+      brickWarm: new THREE.MeshStandardMaterial({ color: 0x7a4a38, roughness: 0.9, metalness: 0.0 }),
+      timber: new THREE.MeshStandardMaterial({ color: 0x4a3323, roughness: 0.92, metalness: 0.0 }),
+      plaster: new THREE.MeshStandardMaterial({ color: 0xb9a98f, roughness: 0.93, metalness: 0.0 }),
+      stoneLight: new THREE.MeshStandardMaterial({ color: 0xe4e0d5, roughness: 0.55, metalness: 0.08 }),
+      civicPolish: new THREE.MeshStandardMaterial({ color: 0xcfe0ea, roughness: 0.28, metalness: 0.22 }),
+      containerTeal: new THREE.MeshStandardMaterial({ color: 0x1f6f78, roughness: 0.62, metalness: 0.25 }),
+      containerMagenta: new THREE.MeshStandardMaterial({ color: 0x8a2f68, roughness: 0.62, metalness: 0.25 }),
+      containerOrange: new THREE.MeshStandardMaterial({ color: 0xb85a24, roughness: 0.68, metalness: 0.2 }),
+      containerBlue: new THREE.MeshStandardMaterial({ color: 0x2c4f82, roughness: 0.62, metalness: 0.25 }),
+      buoyRed: new THREE.MeshStandardMaterial({ color: 0xb03a2a, roughness: 0.6, metalness: 0.1 }),
+      furnaceGlow: new THREE.MeshStandardMaterial({ color: 0x3a1c10, emissive: 0xff7a22, emissiveIntensity: 1.7, roughness: 0.6, metalness: 0.2 }),
+      slagGlow: new THREE.MeshBasicMaterial({ color: 0xff8a2a, toneMapped: false }),
+      ironDark: new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.62, metalness: 0.55 }),
+      lanternGlass: new THREE.MeshBasicMaterial({ color: 0xffd089, toneMapped: false }),
+      civicLight: new THREE.MeshBasicMaterial({ color: 0xdff6ff, toneMapped: false }),
+      civicGold: new THREE.MeshBasicMaterial({ color: 0xffe2a0, toneMapped: false }),
+      coreSteel: new THREE.MeshStandardMaterial({ color: 0x1b1f2a, roughness: 0.42, metalness: 0.68 }),
+      corePlate: new THREE.MeshStandardMaterial({ color: 0x2c2130, roughness: 0.5, metalness: 0.52 }),
+      coreRed: new THREE.MeshBasicMaterial({ color: 0xff2e5e, toneMapped: false }),
+      coreCyan: new THREE.MeshBasicMaterial({ color: 0x35f0ff, toneMapped: false }),
+      coreRedDim: new THREE.MeshBasicMaterial({ color: 0x8a1430, toneMapped: false }),
+      coreCyanDim: new THREE.MeshBasicMaterial({ color: 0x14606e, toneMapped: false }),
+      coreWhite: new THREE.MeshBasicMaterial({ color: 0xffd8e4, toneMapped: false }),
+      tarpTeal: new THREE.MeshStandardMaterial({ color: 0x1f6f72, roughness: 0.85, metalness: 0.03, side: THREE.DoubleSide }),
+      tarpMagenta: new THREE.MeshStandardMaterial({ color: 0x7a2a5a, roughness: 0.85, metalness: 0.03, side: THREE.DoubleSide }),
+      tarpCanvas: new THREE.MeshStandardMaterial({ color: 0x9a8a72, roughness: 0.9, metalness: 0.0, side: THREE.DoubleSide }),
+      glassTower: new THREE.MeshStandardMaterial({ color: 0x2a4a62, roughness: 0.16, metalness: 0.55, emissive: 0x0c3a4c, emissiveIntensity: 0.55 }),
+      glassTowerWarm: new THREE.MeshStandardMaterial({ color: 0x3a3050, roughness: 0.2, metalness: 0.45, emissive: 0x2a1440, emissiveIntensity: 0.5 }),
+    };
+    const vibeFx = {
+      coreBeam: new THREE.MeshBasicMaterial({ color: 0x35f0ff, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+      coreBeamRed: new THREE.MeshBasicMaterial({ color: 0xff2e5e, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+      coreShock: new THREE.MeshBasicMaterial({ color: 0xff5f8e, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+      coreArc: new THREE.MeshBasicMaterial({ color: 0x6ff4ff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+      spotlight: new THREE.MeshBasicMaterial({ color: 0xbfeaff, transparent: true, opacity: 0.11, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+      holoArc: new THREE.MeshBasicMaterial({ color: 0x6fe8ff, transparent: true, opacity: 0.48, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+    };
+    const vibeGeo = {
+      arc: new THREE.TorusGeometry(1, 0.035, 6, 32, Math.PI * 1.25),
+      ringThin: new THREE.TorusGeometry(1, 0.028, 6, 64),
+      beamCyl: new THREE.CylinderGeometry(1, 1, 1, 12, 1, true),
+      spotCone: new THREE.CylinderGeometry(0.16, 1, 1, 12, 1, true),
+    };
+
     this.assets = {
       unitPlane: new THREE.PlaneGeometry(1, 1),
       unitBox: this.blockGeo,
@@ -1326,6 +2047,12 @@ export class World {
           polygonOffsetUnits: -2,
         }),
       },
+      districtWinMats,
+      districtHazeMats,
+      skyline: { trim: skylineTrim, roof: skylineRoof },
+      vibe,
+      vibeFx,
+      vibeGeo,
       materials: new Set(Object.values(this.materials).flatMap((m) => [m.base, m.cracked])),
     };
   }
@@ -1692,6 +2419,7 @@ export class World {
     this._buildChunkLandmark(g, k);
     this._buildChunkCyber(g, k);
     this._buildChunkNeon(g, k);
+    this._buildChunkDistrictVibe(g, k);
     if (k === NUM_CHUNKS - 1) this._buildTargetBeacon(g);
   }
 
@@ -1702,13 +2430,95 @@ export class World {
     const rand = mulberry32(55119 + k * 977);
     // Separate RNG so neon dressing never shifts the original skyline layout.
     const nrand = mulberry32(0x51de + k * 977);
+    // Separate RNG for facade/roofline architecture detail.
+    const drand = mulberry32(0xdec0 + k * 977);
+    const winSet = (A.districtWinMats && A.districtWinMats[k]) || A.winMats;
+    const hazeMatK = (A.districtHazeMats && A.districtHazeMats[k]) || A.hazeMat;
+    const trimMat = A.skyline.trim;
+    const roofMat = A.skyline.roof;
     const bx = A.unitBox;
+    const roofCyl = A.landmark.cylGeo;
     const addBuilding = (x, z, w, d, h, mat, rot) => {
       const m = new THREE.Mesh(bx, mat);
       m.position.set(x, h / 2 - 0.1, z);
       m.scale.set(w, h, d);
       m.rotation.y = rot;
       g.add(m);
+      // ---- layered skyline architecture: cornice, belt courses, setbacks,
+      // corner piers, rooftop plant, water tank and antenna masts ----------
+      const c = Math.cos(rot);
+      const s = Math.sin(rot);
+      const gx = (lx, lz) => x + lx * c + lz * s;
+      const gz = (lx, lz) => z - lx * s + lz * c;
+      const part = (px, py, pz, sx, sy, sz, pmat, pry = rot) => {
+        const pm = new THREE.Mesh(bx, pmat);
+        pm.position.set(px, py, pz);
+        pm.scale.set(sx, sy, sz);
+        pm.rotation.y = pry;
+        g.add(pm);
+      };
+      // cornice band + parapet cap
+      part(x, h - 0.9, z, w + 1.0, 0.7, d + 1.0, trimMat);
+      part(x, h - 0.15, z, w + 0.5, 0.35, d + 0.5, roofMat);
+      // mid-floor belt course
+      if (h > 16 && drand() < 0.75) {
+        part(x, h * (0.52 + drand() * 0.14), z, w + 0.55, 0.34, d + 0.55, trimMat);
+      }
+      // corner piers / vertical fins
+      if (drand() < 0.7) {
+        const pn = drand() < 0.5 ? 4 : 2;
+        for (let i = 0; i < pn; i++) {
+          const side = i % 2 === 0 ? -1 : 1;
+          const face = i < 2 ? 1 : -1;
+          const lx = pn === 4 ? side * (w * 0.5 - 0.35) : side * (w * 0.34);
+          const lz = face * (d * 0.5 + 0.08);
+          part(gx(lx, lz), h * 0.5, gz(lx, lz), 0.5, h - 0.6, 0.22, trimMat);
+        }
+      }
+      // stepped setback crown on taller blocks
+      if (h > 28 && drand() < 0.68) {
+        const sw = w * (0.56 + drand() * 0.14);
+        const sd = d * (0.56 + drand() * 0.14);
+        const sh = 2.8 + drand() * 5.5;
+        part(x, h + sh * 0.5, z, sw, sh, sd, mat);
+        part(x, h + sh + 0.2, z, sw + 0.8, 0.4, sd + 0.8, trimMat);
+        if (drand() < 0.55) {
+          const tw = sw * 0.5;
+          const td = sd * 0.5;
+          const th = 2.4 + drand() * 3.4;
+          part(x, h + sh + 0.4 + th * 0.5, z, tw, th, td, roofMat);
+          part(x, h + sh + th + 0.75, z, tw * 0.7, 1.8, td * 0.7, trimMat);
+        }
+      }
+      // rooftop plant: AC boxes, water tank or antenna mast
+      const topY = h - 0.1;
+      const acCount = 1 + ((drand() * 3) | 0);
+      for (let i = 0; i < acCount; i++) {
+        const lx = (drand() - 0.5) * w * 0.62;
+        const lz = (drand() - 0.5) * d * 0.62;
+        const aw = 1.2 + drand() * 1.8;
+        part(gx(lx, lz), topY + 0.55, gz(lx, lz), aw, 1.1, aw * 0.8, roofMat);
+        if (drand() < 0.5) part(gx(lx, lz), topY + 1.2, gz(lx, lz), aw * 0.5, 0.22, aw * 0.5, trimMat);
+      }
+      if (drand() < 0.42) {
+        const lx = (drand() - 0.5) * w * 0.44;
+        const lz = (drand() - 0.5) * d * 0.44;
+        const r = 1.1 + drand() * 0.9;
+        const th = 2.4 + drand() * 1.8;
+        const tank = new THREE.Mesh(roofCyl, roofMat);
+        tank.position.set(gx(lx, lz), topY + 0.7 + th * 0.5, gz(lx, lz));
+        tank.scale.set(r, th, r);
+        g.add(tank);
+        part(gx(lx, lz), topY + 2.2 + th, gz(lx, lz), r * 1.1, 0.3, r * 1.1, trimMat);
+      }
+      if (drand() < 0.6) {
+        const lx = (drand() - 0.5) * w * 0.5;
+        const lz = (drand() - 0.5) * d * 0.5;
+        const ah = 3.5 + drand() * 6.5;
+        part(gx(lx, lz), topY + ah * 0.5, gz(lx, lz), 0.2, ah, 0.2, trimMat);
+        part(gx(lx, lz), topY + ah * 0.72, gz(lx, lz), 1.5, 0.14, 0.14, trimMat);
+        part(gx(lx, lz), topY + ah * 0.86, gz(lx, lz), 0.9, 0.12, 0.12, trimMat);
+      }
     };
     const neonMesh = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) => {
       const m = new THREE.Mesh(geo, mat);
@@ -1865,7 +2675,7 @@ export class World {
         const x = sx * (ARENA.wall + 12 + w * 0.5 + rand() * 16);
         let h = 15 + rand() * 24;
         if ((Math.round((z + hc) / 16) + k) % 4 === 0) h *= 1.35;
-        const mat = A.winMats[(rand() * A.winMats.length) | 0];
+        const mat = winSet[(rand() * winSet.length) | 0];
         const rot = (rand() - 0.5) * 0.2;
         addBuilding(x, z, w, d, h, mat, rot);
         decorate('near', x, z, w, d, h, rot, 'x');
@@ -1878,7 +2688,7 @@ export class World {
         const d = 15 + rand() * 14;
         const x = sx * (ARENA.wall + 46 + w * 0.5 + rand() * 24);
         const h = 28 + rand() * 38;
-        const mat = A.winMats[(rand() * A.winMats.length) | 0];
+        const mat = winSet[(rand() * winSet.length) | 0];
         const rot = (rand() - 0.5) * 0.4;
         addBuilding(x, z, w, d, h, mat, rot);
         decorate('tall', x, z, w, d, h, rot, 'x');
@@ -1892,7 +2702,7 @@ export class World {
         const zz = -hc + rand() * CHUNK_LEN;
         const h = 44 + rand() * 52;
         const rot = (rand() - 0.5) * 0.6;
-        addBuilding(x, zz, w, d, h, A.hazeMat, rot);
+        addBuilding(x, zz, w, d, h, hazeMatK, rot);
         decorate('haze', x, zz, w, d, h, rot, 'x');
       }
     }
@@ -1907,7 +2717,7 @@ export class World {
         const z = dir * (hc + 26 + rand() * 18);
         const h = 20 + rand() * 34 + (capNorth ? 8 : 0);
         const bxx = x + rand() * 4;
-        const mat = A.winMats[(rand() * A.winMats.length) | 0];
+        const mat = winSet[(rand() * winSet.length) | 0];
         const rot = (rand() - 0.5) * 0.3;
         addBuilding(bxx, z, w, d, h, mat, rot);
         decorate('near', bxx, z, w, d, h, rot, 'z');
@@ -1919,7 +2729,7 @@ export class World {
         const xx = -65 + i * 42 + rand() * 10;
         const zz = dir * (hc + 62 + rand() * 20);
         const rot = (rand() - 0.5) * 0.4;
-        addBuilding(xx, zz, w, w, h, A.hazeMat, rot);
+        addBuilding(xx, zz, w, w, h, hazeMatK, rot);
         decorate('haze', xx, zz, w, w, h, rot, 'z');
       }
     }
@@ -2279,6 +3089,1044 @@ export class World {
         box(L.glowCyan, sx * 9.8, 0.035, -33.6, 0.14, 0.02, 4.2);
       }
     }
+  }
+
+  /**
+   * Per-district visual identity layer: unmistakable architecture, silhouette,
+   * wall fixtures, glow dressing and street furniture per district. Everything
+   * here is deterministic, visual-only (no collision changes) and opaque/merged
+   * unless it is a deliberately dynamic additive glow or light cone.
+   */
+  _buildChunkDistrictVibe(g, k) {
+    const A = this.assets;
+    const V = A.vibe;
+    const L = A.landmark;
+    const C = A.cyber;
+    const D = A.dress;
+    const FX = A.vibeFx;
+    const pal = C.palettes[k % C.palettes.length];
+    const SEED = 0x51be + k * 1319;
+
+    const add = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0, cast = false, recv = true) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.scale.set(sx, sy, sz);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = cast;
+      m.receiveShadow = recv;
+      g.add(m);
+      return m;
+    };
+    const box = (mat, x, y, z, w, h, d, ry = 0, cast = false, rz = 0) =>
+      add(A.unitBox, mat, x, y, z, w, h, d, 0, ry, rz, cast, true);
+    const cyl = (mat, x, y, z, r, h, rx = 0, ry = 0, rz = 0, cast = false) =>
+      add(L.cylGeo, mat, x, y, z, r, h, r, rx, ry, rz, cast, true);
+    const halo = (x, y, z, color, gain = 0.8) => {
+      if (this._nightGlow) this._nightGlow.halos.push({ x, y, z: z - k * CHUNK_LEN, color, gain });
+    };
+    const pool = (x, z, r, color, alpha = 0.42, elong = 1.8) => {
+      if (this._nightGlow) this._nightGlow.pools.push({ x, y: 0.044, z: z - k * CHUNK_LEN, r, elong, color, alpha });
+    };
+    // Straight cylindrical strut between two points (cables, braces, stays).
+    const strut = (mat, x1, y1, z1, x2, y2, z2, r = 0.12) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 0.001) return null;
+      const m = new THREE.Mesh(L.cylGeo, mat);
+      m.position.set((x1 + x2) * 0.5, (y1 + y2) * 0.5, (z1 + z2) * 0.5);
+      _axis.set(dx / len, dy / len, dz / len);
+      m.quaternion.setFromUnitVectors(_upVec, _axis);
+      m.scale.set(r, len, r);
+      m.castShadow = false;
+      m.receiveShadow = true;
+      g.add(m);
+      return m;
+    };
+
+    if (k === 0) {
+      // ===================================================================
+      // HARBOR ROW — TIDAL MONSOON DOCKS
+      // ===================================================================
+      const rand = mulberry32(SEED);
+
+      // --- portal gantry cranes straddling the quay outside the walls ---
+      const gantry = (side, z, sc) => {
+        const x = side * (ARENA.wall + 17);
+        const H = 25 * sc;
+        const W = 9 * sc;
+        const D = 7 * sc;
+        const inw = -side;
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            box(V.steelBlue, x + sx * W * 0.5, H * 0.5, z + sz * D * 0.5, 0.62 * sc, H, 0.62 * sc, 0, true);
+            box(V.steelDark, x + sx * W * 0.5, 1.0, z + sz * D * 0.5, 1.5 * sc, 1.4 * sc, 1.5 * sc);
+          }
+          box(V.steelBlue, x + sx * W * 0.5, H * 0.42, z, 0.48 * sc, 0.48 * sc, D * 1.02, 0, true);
+          box(V.steelBlue, x + sx * W * 0.5, H * 0.78, z, 0.48 * sc, 0.48 * sc, D * 1.02);
+        }
+        for (const sz of [-1, 1]) {
+          box(V.steelBlue, x, H * 0.42, z + sz * D * 0.5, W * 1.02, 0.48 * sc, 0.48 * sc, 0, true);
+          box(V.steelBlue, x, H * 0.78, z + sz * D * 0.5, W * 1.02, 0.48 * sc, 0.48 * sc);
+        }
+        // top deck + machinery house
+        box(V.steelDark, x, H + 0.4, z, W + 1.6, 0.8, D + 1.2, 0, true);
+        box(V.containerOrange, x, H + 2.2, z, W * 0.55, 3.2, D * 0.62, 0, true);
+        box(V.steelDark, x, H + 4.0, z, W * 0.62, 0.5, D * 0.7);
+        box(V.containerTeal, x, H + 1.2, z, W * 0.57, 0.55, D * 0.64);
+        // boom reaching inward over the quay/wall edge, back stays, cab
+        const boomY = H + 3.4;
+        const tipX = x + inw * 18.5 * sc;
+        box(V.steelBlue, x + inw * 9 * sc, boomY, z, 20 * sc, 1.0, 1.2, 0, true);
+        box(V.steelDark, x + inw * 9 * sc, boomY - 0.7, z, 20 * sc, 0.22, 0.5);
+        strut(V.steelDark, x, H + 6.4, z, x + inw * 17.4 * sc, boomY + 0.4, z, 0.16);
+        strut(V.steelDark, x - inw * 6.0 * sc, H + 4.6, z, x + inw * 15.5 * sc, boomY + 0.4, z, 0.14);
+        box(V.containerOrange, x + inw * 12.5 * sc, boomY - 2.2, z, 3.0, 2.6, 3.2, 0, true);
+        box(C.glass, x + inw * 12.5 * sc, boomY - 2.1, z + 1.66, 2.4, 1.5, 0.08);
+        // suspended container + spreader, held clear above the wall line
+        const hookY = H * 0.64;
+        box(V.steelDark, tipX, (boomY + hookY) * 0.5 + 1.2, z, 0.14, boomY - hookY - 1.6, 0.14);
+        box(V.steelDark, tipX, hookY + 1.75, z, 3.4, 0.42, 3.4);
+        const cMat = [V.containerTeal, V.containerMagenta, V.containerOrange][(side > 0 ? 1 : 0) % 3];
+        box(cMat, tipX, hookY, z, 7.0 * sc, 2.5, 3.0, 0, true);
+        box(V.steelDark, tipX, hookY + 1.28, z, 7.15 * sc, 0.16, 3.14);
+        box(V.steelDark, tipX, hookY - 1.28, z, 7.15 * sc, 0.14, 3.14);
+        // aircraft warning lights
+        box(V.containerOrange, x, H + 5.2, z, 0.4, 0.4, 0.4);
+        add(L.sphereGeo, pal.neonWarm, x, H + 5.6, z, 0.32, 0.32, 0.32);
+        halo(x, H + 5.9, z, pal.warm, 0.8);
+        halo(tipX, boomY + 0.8, z, pal.main, 0.7);
+      };
+      gantry(1, 18, 1.0);
+      gantry(-1, -26, 1.12);
+
+      // --- stacked shipping containers on the quay yards ---
+      const containerMats = [V.containerTeal, V.containerMagenta, V.containerOrange, V.containerBlue];
+      const containerStack = (x, z, levels, alongZ) => {
+        for (let lv = 0; lv < levels; lv++) {
+          const mat = containerMats[(lv * 2 + ((rand() * 4) | 0)) % containerMats.length];
+          const w = alongZ ? 2.6 : 6.4;
+          const d = alongZ ? 6.4 : 2.6;
+          const ox = lv > 0 ? (rand() - 0.5) * 0.5 : 0;
+          const oy = 1.35 + lv * 2.72;
+          box(mat, x + ox, oy, z, w, 2.6, d, 0, true);
+          box(V.steelDark, x + ox, oy + 1.3, z, w + 0.12, 0.16, d + 0.12);
+          box(V.steelDark, x + ox, oy - 1.28, z, w + 0.12, 0.14, d + 0.12);
+          if (!alongZ) {
+            for (const ex of [-w * 0.5 + 0.1, w * 0.5 - 0.1]) box(V.steelDark, x + ox + ex, oy, z, 0.14, 2.55, d + 0.1);
+          } else {
+            for (const ez of [-d * 0.5 + 0.1, d * 0.5 - 0.1]) box(V.steelDark, x + ox, oy, z + ez, w + 0.1, 2.55, 0.14);
+          }
+        }
+      };
+      for (const sx of [-1, 1]) {
+        const xa = sx * 78.5;
+        containerStack(xa, -58, 3, false);
+        containerStack(xa + sx * 7.4, -58, 2, true);
+        containerStack(xa, -40, 2, false);
+        containerStack(xa - sx * 7.2, -22, 3, true);
+        containerStack(xa, 22, 3, false);
+        containerStack(xa + sx * 7.4, 22, 2, false);
+        containerStack(xa, 38, 2, true);
+        containerStack(xa - sx * 6.8, 52, 3, false);
+      }
+
+      // --- canal buoys with cyan/magenta beacons ---
+      const buoyXs = [-62, -54, -40, -30, 26, 36, 52, 60];
+      for (let i = 0; i < buoyXs.length; i++) {
+        const bx = buoyXs[i];
+        const bz = 7.2 + (rand() - 0.5) * 2.2;
+        cyl(V.buoyRed, bx, CANAL.water + 0.22, bz, 0.46, 1.15);
+        cyl(V.steelDark, bx, CANAL.water + 0.86, bz, 0.32, 0.32);
+        add(L.coneGeo, i % 2 === 0 ? V.containerTeal : V.containerOrange, bx, CANAL.water + 1.42, bz, 0.36, 0.85, 0.36);
+        add(L.sphereGeo, pal.neonWarm, bx, CANAL.water + 1.92, bz, 0.14, 0.14, 0.14);
+        halo(bx, CANAL.water + 2.05, bz, i % 2 === 0 ? pal.main : pal.alt, 0.66);
+      }
+
+      // --- waterfront lamp posts along both quay promenades ---
+      const promLamps = [[-58, 13.2], [-46, 13.2], [46, 13.2], [58, 13.2], [-52, 0.6], [52, 0.6]];
+      for (const [lx, lz] of promLamps) {
+        box(V.steelDark, lx, 0.18, lz, 0.34, 0.36, 0.34);
+        cyl(V.steelDark, lx, 2.1, lz, 0.09, 3.8);
+        const dir = lx < 0 ? 1 : -1;
+        box(V.steelDark, lx + dir * 0.42, 3.86, lz, 0.9, 0.08, 0.08);
+        box(V.steelDark, lx + dir * 0.82, 3.74, lz, 0.44, 0.16, 0.26);
+        box(V.civicLight, lx + dir * 0.82, 3.63, lz, 0.34, 0.07, 0.2);
+        halo(lx + dir * 0.82, 3.56, lz, 0x9fe8ff, 0.78);
+        pool(lx + dir * 1.2, lz, 4.2, 0x4fc8e8, 0.42, 1.8);
+      }
+
+      // --- tarps and awnings over the quay market stalls ---
+      const tarps = [[-32.5, 14.2, V.tarpTeal], [-29.8, 14.2, V.tarpMagenta], [-27.1, 14.2, V.tarpCanvas]];
+      for (const [tx, tz, tm] of tarps) {
+        box(tm, tx, 2.62, tz, 2.7, 0.07, 2.1, 0, true, 0.16);
+        box(tm, tx + 1.28, 2.34, tz, 0.5, 0.55, 2.1, 0, false, 0.1);
+        box(V.timber, tx - 1.26, 0.55, tz - 0.86, 0.14, 1.1, 0.14);
+        box(V.timber, tx - 1.26, 0.55, tz + 0.86, 0.14, 1.1, 0.14);
+        box(V.timber, tx + 1.26, 2.42, tz - 0.86, 0.12, 2.4, 0.12);
+        box(V.timber, tx + 1.26, 2.42, tz + 0.86, 0.12, 2.4, 0.12);
+      }
+
+      // --- striped quay lighthouse on the west side ---
+      const LH = -88;
+      const LZ = -58;
+      cyl(V.stoneLight, LH, 2.6, LZ, 4.6, 5.2, 0, 0, 0, true);
+      cyl(V.containerTeal, LH, 12.4, LZ, 2.9, 14.4, 0, 0, 0, true);
+      cyl(V.stoneLight, LH, 14.4, LZ, 2.65, 4.6);
+      cyl(V.containerTeal, LH, 18.2, LZ, 2.4, 3.2);
+      cyl(V.stoneLight, LH, 21.2, LZ, 2.15, 2.8);
+      cyl(V.steelDark, LH, 22.8, LZ, 2.75, 0.6);
+      cyl(V.lanternGlass, LH, 24.4, LZ, 1.7, 2.6);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        box(V.steelDark, LH + Math.cos(a) * 1.85, 24.4, LZ + Math.sin(a) * 1.85, 0.18, 2.7, 0.18);
+      }
+      add(L.coneGeo, V.steelDark, LH, 26.6, LZ, 2.5, 2.2, 2.5);
+      add(L.sphereGeo, pal.neonWarm, LH, 27.9, LZ, 0.34, 0.34, 0.34);
+      halo(LH, 24.6, LZ, 0x9fe8ff, 1.0);
+      halo(LH, 28.1, LZ, pal.warm, 0.75);
+
+      // --- wall-mounted dock dressing: fenders, hanging tarps, life rings, dock lamps ---
+      const wallZ = [-64, -48, -32, -22, -6, 2, 30, 36, 62];
+      for (let i = 0; i < wallZ.length; i++) {
+        const sx = i % 2 === 0 ? -1 : 1;
+        const z = wallZ[i];
+        const wx = sx * 68.52;
+        if (i % 3 === 0) {
+          box(V.timber, wx, 1.1, z - 0.9, 0.26, 2.0, 0.34);
+          box(V.timber, wx, 1.1, z + 0.9, 0.26, 2.0, 0.34);
+          box(V.timber, wx, 1.9, z, 0.22, 0.26, 2.2);
+          box(V.steelDark, wx, 0.35, z, 0.3, 0.3, 2.2);
+        } else if (i % 3 === 1) {
+          box(i % 2 === 0 ? V.tarpTeal : V.tarpMagenta, wx, 2.1, z, 0.08, 2.4, 3.0);
+          box(V.timber, wx - sx * 0.05, 3.36, z, 0.14, 0.14, 3.2);
+          add(L.torusGeo, V.containerOrange, sx * 68.32, 1.5, z + 2.3, 0.42, 0.42, 0.42, 0, Math.PI / 2, 0);
+        } else {
+          box(V.steelDark, wx, 3.0, z, 0.16, 0.16, 0.16);
+          box(V.steelDark, sx * 68.12, 3.04, z, 0.9, 0.12, 0.12);
+          box(V.steelDark, sx * 67.72, 2.9, z, 0.42, 0.18, 0.3);
+          box(V.civicLight, sx * 67.72, 2.78, z, 0.32, 0.08, 0.22);
+          halo(sx * 67.6, 2.72, z, 0x7fe8ff, 0.8);
+          pool(sx * 64.5, z, 5.4, 0x4fc8e8, 0.42, 1.8);
+          cyl(V.timber, sx * 68.3, 0.4, z + 2.2, 0.26, 0.8);
+          add(L.torusGeo, V.tarpCanvas, sx * 68.03, 0.62, z + 2.2, 0.34, 0.34, 0.34, Math.PI / 2, 0, 0);
+        }
+      }
+      // rope coils and crab pots tucked behind the wall line
+      for (const [cx, cz] of [[-70.8, 14.2], [70.8, -44], [-70.8, -52]]) {
+        cyl(V.timber, cx, 0.45, cz, 0.75, 0.9);
+        add(L.torusGeo, V.tarpCanvas, cx, 0.94, cz, 0.62, 0.62, 0.62, Math.PI / 2, 0, 0);
+        box(V.containerOrange, cx + 1.6, 0.45, cz + 0.8, 1.0, 0.9, 0.9);
+      }
+      return;
+    }
+
+    if (k === 1) {
+      // ===================================================================
+      // IRONWORKS — MOLTEN FOUNDRY
+      // ===================================================================
+      // --- glowing furnace mouths set into both corridor walls ---
+      const ventZ = [-62, -46, -34, -22, -8, 2, 30, 44, 60];
+      for (let i = 0; i < ventZ.length; i++) {
+        const sx = i % 2 === 0 ? -1 : 1;
+        const z = ventZ[i];
+        const wx = sx * 68.45;
+        box(V.brickSoot, wx, 1.5, z, 0.55, 2.7, 3.6);
+        box(V.ironDark, sx * 68.12, 1.42, z, 0.26, 2.15, 2.5);
+        box(V.furnaceGlow, sx * 67.96, 1.42, z, 0.12, 1.85, 2.1);
+        for (const gy of [0.75, 1.42, 2.09]) box(V.ironDark, sx * 67.88, gy, z, 0.1, 0.14, 2.15);
+        box(V.steelDark, sx * 68.34, 2.95, z, 0.72, 0.36, 4.0);
+        box(V.steelDark, sx * 68.54, 0.22, z, 0.5, 0.44, 3.8);
+        box(V.furnaceGlow, sx * 68.25, 3.35, z, 0.3, 0.9, 0.6);
+        halo(sx * 67.7, 1.6, z, 0xff8a2a, 0.95);
+        halo(sx * 68.1, 3.8, z, 0xffb24a, 0.6);
+        pool(sx * 62.5, z, 7.0, 0xff6a20, 0.5, 2.0);
+      }
+
+      // --- tall brick/steel smokestacks beyond the walls ---
+      const stackDefs = [[-84, -48, 46, 3.0], [-80, 34, 40, 2.6], [84, -34, 44, 2.9], [81, 46, 38, 2.5]];
+      for (let si = 0; si < stackDefs.length; si++) {
+        const [sx, sz, sh, sr] = stackDefs[si];
+        box(V.brickSoot, sx, 2.2, sz, sr * 3.0, 4.4, sr * 3.0, 0, true);
+        cyl(V.brickSoot, sx, 4.4 + sh * 0.3, sz, sr, sh * 0.6, 0, 0, 0, true);
+        cyl(V.brickSoot, sx, 4.4 + sh * 0.82, sz, sr * 0.78, sh * 0.44);
+        cyl(V.furnaceGlow, sx, 4.4 + sh * 0.62, sz, sr * 0.92, 0.8, 0, 0, 0, true);
+        cyl(V.steelDark, sx, 4.4 + sh * 1.05, sz, sr * 0.92, 1.3);
+        add(L.sphereGeo, pal.neonWarm, sx, 4.4 + sh * 1.05 + 1.4, sz, 0.44, 0.44, 0.44);
+        for (const fy of [0.25, 0.45]) cyl(V.ironDark, sx, 4.4 + sh * fy, sz, sr * 0.9 + 0.12, 0.5);
+        box(V.ironDark, sx + sr + 0.14, 4.4 + sh * 0.5, sz, 0.1, sh, 0.4);
+        halo(sx, 4.4 + sh * 1.05 + 1.7, sz, 0xff9a3a, 0.9);
+      }
+
+      // --- storage tanks / boiler drums with glowing level bands ---
+      const tankDefs = [[-86, 20, 5.2, 11], [86, -16, 5.6, 12.5], [-82, 58, 4.4, 9], [82, 42, 4.2, 8.5]];
+      for (let ti = 0; ti < tankDefs.length; ti++) {
+        const [tx, tz, tr, th] = tankDefs[ti];
+        cyl(V.steelBlue, tx, th * 0.5, tz, tr, th, 0, 0, 0, true);
+        add(L.sphereGeo, V.steelDark, tx, th, tz, tr, tr * 0.42, tr);
+        for (const fy of [0.28, 0.58, 0.86]) cyl(V.ironDark, tx, th * fy, tz, tr + 0.14, 0.46);
+        cyl(V.furnaceGlow, tx, th * 0.72, tz, tr + 0.18, 0.3);
+        box(V.ironDark, tx + tr + 0.16, th * 0.5, tz, 0.12, th, 0.5);
+        cyl(V.steelDark, tx - tr * 0.5, th * 0.3, tz + tr + 2.2, 0.42, 5.6, Math.PI / 2, 0, 0);
+        halo(tx, th + tr * 0.5 + 0.8, tz, 0xff9a3a, 0.8);
+      }
+
+      // --- pipe bridges, service racks and wall catwalks ---
+      for (const sx of [-1, 1]) {
+        const px = sx * 72.4;
+        for (const [z0, z1] of [[-64, -12], [16, 64]]) {
+          const zc = (z0 + z1) * 0.5;
+          const len = z1 - z0;
+          cyl(V.steelBlue, px, 5.6, zc, 0.85, len, Math.PI / 2);
+          cyl(V.steelDark, px, 7.0, zc, 0.4, len, Math.PI / 2);
+          cyl(V.furnaceGlow, px - sx * 0.5, 8.1, zc, 0.16, len, Math.PI / 2);
+          for (const fz of [z0 + 6, zc, z1 - 6]) {
+            cyl(V.ironDark, px, 5.6, fz, 1.05, 0.5, Math.PI / 2);
+            box(V.ironDark, px, 3.1, fz, 0.42, 5.2, 0.42);
+            box(V.ironDark, px - sx * 1.6, 0.9, fz, 0.3, 1.8, 0.3);
+            strut(V.ironDark, px, 8.4, fz, px - sx * 2.2, 5.9, fz, 0.12);
+          }
+        }
+        // catwalks mounted high on the corridor wall face
+        for (const [z0, z1] of [[-58, -42], [-18, 0], [24, 46]]) {
+          const zc = (z0 + z1) * 0.5;
+          const len = z1 - z0;
+          const wx = sx * 68.05;
+          box(V.ironDark, wx, 5.4, zc, 1.15, 0.14, len);
+          box(V.ironDark, sx * 67.48, 6.25, zc, 0.08, 0.08, len);
+          box(V.ironDark, sx * 67.48, 5.85, zc, 0.06, 0.06, len);
+          for (let z = z0 + 1.5; z < z1; z += 4.2) {
+            box(V.ironDark, sx * 67.48, 5.85, z, 0.08, 0.94, 0.08);
+            strut(V.ironDark, sx * 68.5, 4.5, z, sx * 67.62, 5.34, z, 0.09);
+          }
+          // amber work lights along the catwalk
+          for (let z = z0 + 3; z < z1; z += 9.5) {
+            box(V.steelDark, sx * 68.0, 6.55, z, 0.3, 0.2, 0.6);
+            box(V.furnaceGlow, sx * 67.82, 6.45, z, 0.12, 0.1, 0.46);
+            halo(sx * 67.6, 6.4, z, 0xffb24a, 0.62);
+          }
+        }
+      }
+
+      // --- glowing slag channels running along both kerbs ---
+      for (const sx of [-1, 1]) {
+        const cx = sx * 63.2;
+        for (const [z0, z1] of [[14, 64], [-64, 0]]) {
+          const zc = (z0 + z1) * 0.5;
+          const len = z1 - z0;
+          box(V.ironDark, cx, 0.05, zc, 1.5, 0.1, len);
+          box(V.steelDark, cx - 0.72, 0.11, zc, 0.18, 0.22, len);
+          box(V.steelDark, cx + 0.72, 0.11, zc, 0.18, 0.22, len);
+          for (let z = z0 + 2.4; z < z1 - 1; z += 5.2) {
+            box(Math.floor(z / 5.2) % 2 === 0 ? V.slagGlow : V.furnaceGlow, cx, 0.115, z, 0.62, 0.05, 3.2);
+          }
+        }
+        for (const cz of [24, -12, -44]) {
+          box(V.ironDark, sx * 64.4, 0.05, cz, 3.4, 0.1, 1.15);
+          box(V.furnaceGlow, cx + sx * 1.2, 0.115, cz, 1.8, 0.05, 0.4);
+          pool(sx * 60.5, cz, 6.4, 0xff7a2a, 0.46, 1.9);
+          halo(sx * 63.2, 0.4, cz, 0xff8a2a, 0.55);
+        }
+        pool(sx * 63.2, 38, 9.0, 0xff6a20, 0.4, 1.4);
+        pool(sx * 63.2, -30, 9.0, 0xff6a20, 0.4, 1.4);
+      }
+
+      // --- wall flues, valves and vertical service pipes ---
+      const pipeZ = [-58, -40, -26, -6, 12, 34, 50, 64];
+      for (let i = 0; i < pipeZ.length; i++) {
+        const sx = i % 2 === 0 ? 1 : -1;
+        const z = pipeZ[i];
+        cyl(V.steelBlue, sx * 68.42, 2.6, z, 0.14, 5.2);
+        cyl(V.furnaceGlow, sx * 68.42, 5.2, z, 0.17, 0.24);
+        for (const y of [1.2, 4.0]) box(V.ironDark, sx * 68.5, y, z, 0.3, 0.16, 0.5);
+        box(V.steelDark, sx * 68.34, 2.2, z + 0.55, 0.2, 0.2, 0.9);
+        add(L.torusGeo, V.containerOrange, sx * 68.18, 2.2, z + 1.0, 0.3, 0.3, 0.3, 0, Math.PI / 2, 0);
+        cyl(V.ironDark, sx * 68.5, 1.3, z - 0.75, 0.22, 2.6);
+        cyl(V.steelDark, sx * 68.5, 2.66, z - 0.75, 0.32, 0.2);
+      }
+
+      // --- crucibles, ingot stacks and glowing slag on the yards ---
+      for (const [cx, cz] of [[-75.5, 44], [-72.2, 49], [75.5, -52], [72.6, 32]]) {
+        cyl(V.brickSoot, cx, 1.2, cz, 1.6, 2.4, 0, 0, 0, true);
+        add(L.coneGeo, V.furnaceGlow, cx, 2.6, cz, 1.4, 0.8, 1.4);
+        halo(cx, 3.3, cz, 0xff7a2a, 0.85);
+        for (let i = 0; i < 3; i++) box(V.steelDark, cx + 2.6 + i * 1.35, 0.28 + (i % 2) * 0.5, cz + 0.9, 1.2, 0.5, 0.85);
+      }
+      return;
+    }
+
+    if (k === 2) {
+      // ===================================================================
+      // OLD TOWN — GASLIGHT ECLIPSE
+      // ===================================================================
+      // --- wrought-iron gas lanterns on wall brackets (warm halos) ---
+      const lanternZ = [-64, -48, -34, -22, -6, 2, 28, 36, 60];
+      for (let i = 0; i < lanternZ.length; i++) {
+        const sx = i % 2 === 0 ? -1 : 1;
+        const z = lanternZ[i];
+        const wx = sx * 68.55;
+        box(V.ironDark, wx, 3.5, z, 0.16, 0.7, 0.9);
+        strut(V.ironDark, sx * 68.3, 3.2, z, sx * 67.42, 3.34, z, 0.07);
+        box(V.ironDark, sx * 67.42, 3.3, z, 0.86, 0.1, 0.14);
+        box(V.ironDark, sx * 67.0, 3.2, z, 0.07, 0.24, 0.07);
+        box(V.ironDark, sx * 67.0, 2.66, z, 0.34, 0.1, 0.34);
+        box(V.lanternGlass, sx * 67.0, 2.88, z, 0.26, 0.38, 0.26);
+        for (const [ox, oz] of [[-0.16, -0.16], [-0.16, 0.16], [0.16, -0.16], [0.16, 0.16]]) {
+          box(V.ironDark, sx * 67.0 + ox, 2.88, z + oz, 0.045, 0.42, 0.045);
+        }
+        add(L.pyramidGeo, V.ironDark, sx * 67.0, 3.22, z, 0.3, 0.24, 0.3, 0, Math.PI / 4, 0);
+        add(L.sphereGeo, V.ironDark, sx * 67.0, 2.44, z, 0.07, 0.1, 0.07);
+        halo(sx * 67.0, 2.9, z, 0xffc070, 0.95);
+        halo(sx * 66.6, 2.9, z, 0xff9a50, 0.5);
+        pool(sx * 63.2, z, 5.6, 0xffb060, 0.52, 1.9);
+      }
+
+      // --- free-standing wrought-iron gas lamp posts along both quay promenades ---
+      const postDefs = [[-62, 13.1], [-34, 13.1], [-54, 0.7], [-28, 0.7], [28, 0.7], [54, 0.7], [34, 13.1], [62, 13.1]];
+      for (const [lx, lz] of postDefs) {
+        const dir = lx < 0 ? 1 : -1;
+        box(V.ironDark, lx, 0.25, lz, 0.46, 0.5, 0.46);
+        cyl(V.ironDark, lx, 2.0, lz, 0.09, 3.6);
+        strut(V.ironDark, lx, 3.7, lz, lx + dir * 0.66, 3.98, lz, 0.06);
+        box(V.ironDark, lx + dir * 0.78, 3.86, lz, 0.09, 0.24, 0.09);
+        box(V.ironDark, lx + dir * 0.78, 3.44, lz, 0.36, 0.1, 0.36);
+        box(V.lanternGlass, lx + dir * 0.78, 3.66, lz, 0.27, 0.4, 0.27);
+        for (const [ox, oz] of [[-0.17, -0.17], [-0.17, 0.17], [0.17, -0.17], [0.17, 0.17]]) {
+          box(V.ironDark, lx + dir * 0.78 + ox, 3.66, lz + oz, 0.045, 0.44, 0.045);
+        }
+        add(L.pyramidGeo, V.ironDark, lx + dir * 0.78, 4.02, lz, 0.32, 0.26, 0.32, 0, Math.PI / 4, 0);
+        halo(lx + dir * 0.78, 3.66, lz, 0xffc070, 0.95);
+        pool(lx + dir * 1.0, lz, 5.2, 0xffb060, 0.52, 1.9);
+      }
+
+      // --- wrought-iron gas lantern rows along both inner sidewalks ---
+      const sideLamps = [[-58, -1], [-47, 1], [-35, -1], [-23, 1], [18.5, 1], [27.5, -1], [34.5, 1], [42.5, -1], [49.5, 1], [56.5, -1], [-25.5, 1], [-33.5, -1], [-39.5, 1], [-54.5, -1], [-61, 1]];
+      for (const [lz, side] of sideLamps) {
+        const lx = side * 15.5;
+        const dir = -side;
+        box(V.ironDark, lx, 0.32, lz, 0.5, 0.64, 0.5);
+        box(V.ironDark, lx, 0.7, lz, 0.34, 0.16, 0.34);
+        cyl(V.ironDark, lx, 2.2, lz, 0.085, 3.2);
+        strut(V.ironDark, lx, 3.75, lz, lx + dir * 0.62, 4.02, lz, 0.055);
+        box(V.ironDark, lx + dir * 0.74, 3.9, lz, 0.08, 0.22, 0.08);
+        box(V.ironDark, lx + dir * 0.74, 3.46, lz, 0.36, 0.1, 0.36);
+        box(V.lanternGlass, lx + dir * 0.74, 3.68, lz, 0.27, 0.4, 0.27);
+        for (const [ox, oz] of [[-0.17, -0.17], [-0.17, 0.17], [0.17, -0.17], [0.17, 0.17]]) {
+          box(V.ironDark, lx + dir * 0.74 + ox, 3.68, lz + oz, 0.045, 0.44, 0.045);
+        }
+        add(L.pyramidGeo, V.ironDark, lx + dir * 0.74, 4.04, lz, 0.32, 0.26, 0.32, 0, Math.PI / 4, 0);
+        halo(lx + dir * 0.74, 3.68, lz, 0xffc070, 0.95);
+        pool(lx + dir * 1.5, lz, 4.6, 0xffb060, 0.5, 1.8);
+      }
+
+      // --- historic gabled townhouses outside both walls ---
+      const houseDefs = [
+        [-80, -58, 11, 11, 15, V.brickWarm], [80, -58, 10, 11, 13, V.plaster],
+        [-82, -34, 12, 12, 17, V.plaster], [81, -32, 11, 11, 16, V.brickWarm],
+        [-80, -18, 10, 12, 14, V.brickWarm], [82, -16, 12, 12, 18, V.plaster],
+        [-81, 20, 11, 11, 15, V.plaster], [80, 20, 10, 12, 14, V.brickWarm],
+        [-82, 36, 12, 11, 18, V.brickWarm], [81, 36, 11, 11, 16, V.plaster],
+        [-80, 52, 10, 12, 14, V.plaster], [82, 52, 12, 11, 17, V.brickWarm],
+      ];
+      for (let hi = 0; hi < houseDefs.length; hi++) {
+        const [hx, hz, w, d, h, mat] = houseDefs[hi];
+        const side = hx < 0 ? 1 : -1;
+        const faceX = hx + side * (w * 0.5 + 0.06);
+        box(mat, hx, h * 0.5, hz, w, h, d, 0, true);
+        box(V.ironDark, hx, 0.5, hz, w + 0.24, 1.0, d + 0.24);
+        for (const fy of [h * 0.35, h * 0.68]) box(V.timber, hx, fy, hz, w + 0.18, 0.28, d + 0.18);
+        add(L.pyramidGeo, V.ironDark, hx, h + 3.4, hz, w * 0.82, 7.2, d * 0.82, 0, Math.PI / 4, 0);
+        add(L.coneGeo, V.ironDark, hx, h + 7.0, hz, 0.28, 1.6, 0.28);
+        box(V.brickSoot, hx + side * 1.5, h + 5.6, hz - d * 0.24, 1.2, 4.2, 1.2, 0, true);
+        box(V.ironDark, hx + side * 1.5, h + 7.8, hz - d * 0.24, 1.5, 0.34, 1.5);
+        const dz = hz + (hi % 2 === 0 ? -d * 0.2 : d * 0.2);
+        box(V.timber, hx + side * (w * 0.28), h + 2.0, dz, 1.6, 2.2, 1.8);
+        box(V.lanternGlass, faceX + side * 0.02, h + 2.1, dz, 0.06, 1.1, 1.1);
+        // warm lit windows down the corridor-facing facade
+        const rows = Math.max(2, Math.floor(h / 5.5));
+        for (let r = 0; r < rows; r++) {
+          const wy = 3.1 + r * ((h - 4.2) / Math.max(1, rows - 1));
+          for (const wz of [-d * 0.28, 0, d * 0.28]) {
+            if ((r + hi) % 3 === 0 && wz === 0) continue;
+            box(V.ironDark, faceX + side * 0.02, wy, hz + wz, 0.12, 1.9, 1.15);
+            box(V.lanternGlass, faceX + side * 0.09, wy, hz + wz, 0.05, 1.5, 0.8);
+            box(V.timber, faceX + side * 0.11, wy, hz + wz, 0.05, 0.08, 1.0);
+          }
+        }
+        // small wrought-iron balcony on the first floor
+        box(V.ironDark, faceX + side * 0.3, 5.0, hz, 0.72, 0.1, d * 0.55);
+        box(V.ironDark, faceX + side * 0.62, 5.5, hz, 0.07, 0.07, d * 0.55);
+        for (let bz = -d * 0.26; bz <= d * 0.26 + 0.01; bz += d * 0.13) {
+          box(V.ironDark, faceX + side * 0.62, 5.28, hz + bz, 0.05, 0.48, 0.05);
+        }
+        halo(faceX + side * 0.5, h * 0.55, hz, 0xffb070, 0.62);
+        pool(hx + side * (w * 0.5 + 3.2), hz, 6.0, 0xff9a50, 0.34, 1.9);
+      }
+
+      // --- old bell tower with glowing clock faces (east side) ---
+      const BT = 84;
+      const BZ = -2;
+      box(V.brickWarm, BT, 2.5, BZ, 6.4, 5.0, 6.4, 0, true);
+      box(V.plaster, BT, 15.5, BZ, 5.0, 21.0, 5.0, 0, true);
+      for (const fy of [8.0, 13.0, 18.0, 23.0]) box(V.ironDark, BT, fy, BZ, 5.5, 0.4, 5.5);
+      for (const [nx, nz, ry] of [[1, 0, Math.PI / 2], [-1, 0, -Math.PI / 2], [0, 1, 0], [0, -1, Math.PI]] ) {
+        add(L.discGeo, V.ironDark, BT + nx * 2.56, 20.5, BZ + nz * 2.56, 1.5, 1.5, 1, 0, ry, 0);
+        add(L.discGeo, V.lanternGlass, BT + nx * 2.62, 20.5, BZ + nz * 2.62, 1.15, 1.15, 1, 0, ry, 0);
+      }
+      add(L.pyramidGeo, V.ironDark, BT, 30.5, BZ, 4.6, 9.0, 4.6, 0, Math.PI / 4, 0);
+      add(L.sphereGeo, V.lanternGlass, BT, 35.2, BZ, 0.32, 0.32, 0.32);
+      halo(BT, 20.5, BZ, 0xffc070, 0.9);
+      halo(BT, 35.4, BZ, 0xffb060, 0.7);
+      return;
+    }
+
+    if (k === 3) {
+      // ===================================================================
+      // CIVIC MILE — AEGIS PLAZA
+      // ===================================================================
+      // --- polished stone paving inlays and kerb strips ---
+      for (const sx of [-1, 1]) {
+        box(V.civicPolish, sx * 14.4, 0.075, 42.2, 0.6, 0.05, 46.0);
+        box(V.civicPolish, sx * 14.4, 0.075, -34.5, 0.6, 0.05, 61.4);
+        box(V.civicPolish, sx * 16.9, 0.07, 42.2, 0.3, 0.04, 46.0);
+        box(V.civicPolish, sx * 16.9, 0.07, -34.5, 0.3, 0.04, 61.4);
+      }
+      for (const [px, pz, pw, pd] of [[0, 27.6, 31.0, 0.28], [0, 27.6, 0.28, 4.2], [0, -33.6, 15.0, 0.26], [-8, 27.6, 0.24, 4.2], [8, 27.6, 0.24, 4.2]]) {
+        box(V.civicPolish, px, 0.075, pz, pw, 0.045, pd);
+      }
+
+      // --- bright sleek holo arches framing the avenue ---
+      for (let ai = 0; ai < 2; ai++) {
+        const z = ai === 0 ? 38 : -6;
+        for (const sx of [-1, 1]) {
+          box(V.stoneLight, sx * 14.3, 0.35, z, 1.5, 0.7, 1.5, 0, true);
+          box(V.stoneLight, sx * 14.3, 2.2, z, 0.72, 3.2, 0.72, 0, true);
+          box(V.civicLight, sx * 14.3, 2.2, z + 0.38, 0.16, 2.6, 0.05);
+          box(V.civicLight, sx * 14.3, 2.2, z - 0.38, 0.16, 2.6, 0.05);
+          box(V.stoneLight, sx * 14.3, 5.4, z, 0.9, 3.2, 0.9, 0, true);
+          box(V.civicGold, sx * 14.3, 4.4, z + 0.47, 0.2, 0.22, 0.06);
+          box(V.civicGold, sx * 14.3, 6.4, z + 0.47, 0.2, 0.22, 0.06);
+        }
+        box(V.stoneLight, 0, 7.3, z, 29.5, 0.52, 0.78, 0, true);
+        box(V.stoneLight, 0, 7.0, z, 26.0, 0.24, 0.6);
+        box(V.civicLight, 0, 6.72, z + 0.34, 25.6, 0.12, 0.12);
+        box(V.civicLight, 0, 6.72, z - 0.34, 25.6, 0.12, 0.12);
+        box(V.civicGold, 0, 7.66, z, 21.5, 0.1, 0.5);
+        const holo = C.holos[(ai + 3) % C.holos.length];
+        box(C.dark, 0, 9.35, z, 8.4, 3.0, 0.16);
+        add(A.unitPlane, holo, 0, 9.35, z + 0.1, 7.9, 2.76, 1, 0, 0, 0, false, false);
+        add(A.unitPlane, holo, 0, 9.35, z - 0.1, 7.9, 2.76, 1, 0, Math.PI, 0, false, false);
+        box(V.civicLight, 0, 10.74, z, 8.5, 0.12, 0.2);
+        box(V.civicGold, 0, 7.96, z, 8.5, 0.12, 0.2);
+        for (const sx of [-1, 1]) box(V.stoneLight, sx * 3.6, 8.5, z, 0.22, 2.9, 0.24);
+        pool(0, z, 9.0, 0x6fe8ff, 0.42, 1.3);
+        halo(0, 9.8, z, 0x9fe8ff, 0.9);
+        halo(0, 7.6, z, 0xffe2a0, 0.62);
+      }
+
+      // --- holo rings around the rotunda + floating above the avenue ---
+      const cpal = C.palettes[3];
+      add(L.torusGeo, cpal.neon, 82, 26, -20, 11.5, 11.5, 11.5, 1.15, 0, 0.25);
+      add(L.torusGeo, cpal.neonAlt, 82, 30, -20, 9.2, 9.2, 9.2, 1.35, 0, -0.2);
+      add(L.torusGeo, cpal.neonWarm, 82, 34, -20, 6.8, 6.8, 6.8, 1.55, 0, 0.35);
+      halo(82, 27, -20, pal.main, 0.8);
+      halo(82, 33, -20, pal.alt, 0.75);
+      const ringDefs = [
+        [0, 19.5, 22, 4.6, cpal.neon, pal.main], [0, 22.0, 22, 3.2, cpal.neonAlt, pal.alt],
+        [0, 20.5, -2, 5.2, cpal.neon, pal.main], [0, 24.2, 30, 3.4, cpal.neonWarm, pal.warm],
+      ];
+      for (const [rx, ry, rz, rs, rm, col] of ringDefs) {
+        add(L.torusGeo, rm, rx, ry, rz, rs, rs, rs, Math.PI / 2, 0, 0);
+        halo(rx, ry, rz, col, 0.75);
+        halo(rx, ry - 0.4, rz, col, 0.45);
+      }
+
+      // --- advertising monoliths beyond the walls ---
+      const monolithZ = [-56, -40, -18, 24, 44, 60];
+      for (let i = 0; i < monolithZ.length; i++) {
+        const sx = i % 2 === 0 ? -1 : 1;
+        const x = sx * (74.5 + (i % 3) * 1.6);
+        const z = monolithZ[i];
+        const H = 12 + (i % 3) * 2.4;
+        box(V.stoneLight, x, 0.35, z, 4.4, 0.7, 2.2, 0, true);
+        box(V.stoneLight, x, H * 0.5 + 0.7, z, 1.1, H - 0.7, 4.0, 0, true);
+        box(V.civicPolish, x, H * 0.5 + 0.7, z, 1.24, H - 1.0, 4.14);
+        box(C.dark, x - sx * 0.66, H * 0.56, z, 0.12, H * 0.68, 3.1);
+        add(A.unitPlane, C.holos[(i + 5) % C.holos.length], x - sx * 0.74, H * 0.56, z, 3.0, H * 0.66, 1, 0, sx > 0 ? -Math.PI / 2 : Math.PI / 2, 0, false, false);
+        add(A.unitPlane, C.holos[(i + 2) % C.holos.length], x + sx * 0.66, H * 0.56, z, 3.0, H * 0.66, 1, 0, sx > 0 ? Math.PI / 2 : -Math.PI / 2, 0, false, false);
+        box(V.civicGold, x, H + 0.82, z, 1.5, 0.18, 4.3);
+        box(V.civicLight, x, H - 0.1, z, 1.26, 0.14, 4.2);
+        box(V.civicLight, x - sx * 0.6, H * 0.5, z + 2.03, 0.14, H * 0.86, 0.08);
+        box(V.civicLight, x - sx * 0.6, H * 0.5, z - 2.03, 0.14, H * 0.86, 0.08);
+        box(C.chrome, x, H + 1.6, z, 0.14, 1.5, 0.14);
+        box(V.civicLight, x, H + 2.4, z, 0.26, 0.26, 0.26);
+        halo(x - sx * 0.9, H * 0.62, z, pal.main, 0.82);
+        halo(x, H + 2.6, z, pal.warm, 0.7);
+      }
+
+      // --- glass civic towers with white stone fins and halo crowns ---
+      const towerDefs = [[-86, -50, 10, 10, 44], [86, -40, 11, 11, 48], [-87, -6, 10, 10, 40], [87, 30, 12, 11, 46]];
+      for (const [tx, tz, tw, td, th] of towerDefs) {
+        box(V.glassTower, tx, th * 0.5, tz, tw, th, td, 0, true);
+        box(V.stoneLight, tx, 1.2, tz, tw + 1.6, 2.4, td + 1.6, 0, true);
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            box(V.stoneLight, tx + sx * (tw * 0.5), th * 0.5, tz + sz * (td * 0.5), 0.9, th, 0.9, 0, true);
+          }
+        }
+        const tiers = Math.floor(th / 9);
+        for (let i = 1; i < tiers; i++) box(V.stoneLight, tx, (th / tiers) * i, tz, tw + 0.4, 0.5, td + 0.4);
+        box(V.stoneLight, tx, th + 0.5, tz, tw + 1.0, 1.0, td + 1.0);
+        box(V.glassTower, tx, th + 3.0, tz, tw * 0.6, 4.2, td * 0.6);
+        box(V.stoneLight, tx, th + 5.4, tz, tw * 0.66, 0.6, td * 0.66);
+        box(V.civicLight, tx, th + 6.0, tz, tw * 0.5, 0.3, td * 0.5);
+        box(V.civicLight, tx, th * 0.82, tz + td * 0.5 + 0.06, tw * 0.8, 0.36, 0.1);
+        box(V.civicGold, tx, th * 0.45, tz + td * 0.5 + 0.06, tw * 0.8, 0.3, 0.1);
+        add(L.torusGeo, cpal.neon, tx, th + 8.4, tz, 4.2, 4.2, 4.2, Math.PI / 2, 0, 0);
+        box(V.civicGold, tx, th + 11.0, tz, 0.2, 4.4, 0.2);
+        halo(tx, th + 9.4, tz, pal.main, 0.85);
+        halo(tx, th + 13.4, tz, pal.warm, 0.8);
+      }
+
+      // --- security searchlights on the wall tops with additive cones ---
+      for (const [hx, hz, tx, tz] of [[-68.3, -42, -44, -44], [68.3, -16, 44, -18], [-68.3, 24, -44, 26], [68.3, 48, 44, 50]]) {
+        const s = Math.sign(tx);
+        box(V.steelDark, hx, 4.6, hz, 0.3, 4.2, 0.3, 0, true);
+        box(V.stoneLight, hx, 2.8, hz, 0.9, 0.6, 0.9);
+        box(V.steelDark, hx, 6.85, hz, 0.9, 0.5, 0.7);
+        box(V.steelDark, hx + s * 0.42, 6.7, hz, 0.36, 0.36, 0.36);
+        box(V.civicLight, hx + s * 0.62, 6.7, hz, 0.1, 0.26, 0.26);
+        halo(hx + s * 0.7, 6.7, hz, 0xdff6ff, 1.0);
+        const headX = hx + s * 0.62;
+        const headY = 6.7;
+        const dx = tx - headX;
+        const dy = 0.25 - headY;
+        const dz = tz - hz;
+        const len = Math.hypot(dx, dy, dz);
+        const cone = new THREE.Mesh(A.vibeGeo.spotCone, FX.spotlight);
+        cone.position.set((headX + tx) * 0.5, (headY + 0.25) * 0.5, (hz + tz) * 0.5);
+        _axis.set(-dx / len, -dy / len, -dz / len);
+        cone.quaternion.setFromUnitVectors(_upVec, _axis);
+        cone.scale.set(3.4, len, 3.4);
+        cone.frustumCulled = false;
+        g.add(cone);
+        pool(tx, tz, 7.5, 0xbfeaff, 0.42, 1.3);
+      }
+
+      // --- neat planter rows and clipped hedges on the south mall ---
+      for (const hx of [-8.2, 0, 8.2]) {
+        box(V.stoneLight, hx, 0.42, 27.6, 2.5, 0.84, 0.9, 0, true);
+        box(V.stoneLight, hx, 0.87, 27.6, 2.34, 0.08, 0.76);
+        box(D.mat.greenB, hx, 1.18, 27.6, 2.1, 0.56, 0.62);
+        add(L.sphereGeo, D.mat.greenA, hx - 1.4, 0.95, 27.6, 0.34, 0.34, 0.34);
+        add(L.sphereGeo, D.mat.greenB, hx + 1.4, 0.95, 27.6, 0.34, 0.34, 0.34);
+      }
+
+      // --- sleek holo banners mounted on the corridor walls ---
+      const bannerZ = [-62, -48, -30, -4, 14, 30, 44, 62];
+      for (let i = 0; i < bannerZ.length; i++) {
+        const sx = i % 2 === 0 ? -1 : 1;
+        const z = bannerZ[i];
+        box(V.stoneLight, sx * 68.56, 5.1, z, 0.18, 5.6, 2.3);
+        add(A.unitPlane, C.holoTowers[3], sx * 68.44, 5.1, z, 1.7, 4.9, 1, 0, sx > 0 ? -Math.PI / 2 : Math.PI / 2, 0, false, false);
+        box(V.civicLight, sx * 68.36, 7.95, z, 0.1, 0.12, 2.4);
+        box(V.civicGold, sx * 68.36, 2.25, z, 0.1, 0.12, 2.4);
+        halo(sx * 67.8, 5.2, z, pal.main, 0.62);
+      }
+      return;
+    }
+
+    // THE CORE — REACTOR STORM (dedicated megastructure builder)
+    this._buildCoreReactor(g, k);
+  }
+
+  /**
+   * THE CORE — REACTOR STORM megastructure pass: citadel reactor rings and
+   * containment column around the extraction compound, reactor corner pylons
+   * with energy beams, three armored Core gates framing the avenue, kerb
+   * conduits, glowing chevrons, reactor wall vents, titan pylons outside the
+   * walls with overhead conduits, floating holo arcs and the far skyline's
+   * titan spire + twin mega halos. Additive pieces register in `this.coreFx`
+   * for pulsing/rotation; opaque structure merges in the static pass.
+   */
+  _buildCoreReactor(g, k) {
+    const A = this.assets;
+    const V = A.vibe;
+    const L = A.landmark;
+    const C = A.cyber;
+    const FX = A.vibeFx;
+    const S = A.street;
+    const pal = C.palettes[4];
+
+    const add = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0, cast = false, recv = true) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.scale.set(sx, sy, sz);
+      m.rotation.set(rx, ry, rz);
+      m.castShadow = cast;
+      m.receiveShadow = recv;
+      g.add(m);
+      return m;
+    };
+    const box = (mat, x, y, z, w, h, d, ry = 0, cast = false, rz = 0) =>
+      add(A.unitBox, mat, x, y, z, w, h, d, 0, ry, rz, cast, true);
+    const cyl = (mat, x, y, z, r, h, rx = 0, ry = 0, rz = 0, cast = false) =>
+      add(L.cylGeo, mat, x, y, z, r, h, r, rx, ry, rz, cast, true);
+    const halo = (x, y, z, color, gain = 0.8) => {
+      if (this._nightGlow) this._nightGlow.halos.push({ x, y, z: z - k * CHUNK_LEN, color, gain });
+    };
+    const pool = (x, z, r, color, alpha = 0.42, elong = 1.8) => {
+      if (this._nightGlow) this._nightGlow.pools.push({ x, y: 0.044, z: z - k * CHUNK_LEN, r, elong, color, alpha });
+    };
+    const strut = (mat, x1, y1, z1, x2, y2, z2, r = 0.14, geo = L.cylGeo) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dz = z2 - z1;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 0.001) return null;
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set((x1 + x2) * 0.5, (y1 + y2) * 0.5, (z1 + z2) * 0.5);
+      _axis.set(dx / len, dy / len, dz / len);
+      m.quaternion.setFromUnitVectors(_upVec, _axis);
+      m.scale.set(r, len, r);
+      m.castShadow = false;
+      m.receiveShadow = false;
+      g.add(m);
+      return m;
+    };
+
+    const fx = {
+      stats: { rings: 0, arcs: 0, gates: 0, pylons: 0, beams: 0, columns: 0, wallVents: 0, conduits: 0 },
+      spin: [],
+      pulse: [],
+      glowMats: [],
+      attached: [],
+    };
+    const attachFx = (m) => {
+      if (!m) return m;
+      m.frustumCulled = false;
+      fx.attached.push(m);
+      return m;
+    };
+    const spin = (m, axis, speed) => {
+      fx.spin.push({ mesh: m, axis, speed });
+      return m;
+    };
+
+    const CX = 0;
+    const CZ = TARGET.localZ; // extraction compound centre
+
+    // ---- 1. reactor megastructure rings around the compound ---------------
+    const ringSpecs = [
+      { x: -2.4, y: 25.0, r: 12.6, rx: 1.12, rz: 0.3, speed: 0.14, fxMat: FX.coreShock, structure: V.coreSteel, trim: V.coreRed },
+      { x: -2.4, y: 25.0, r: 10.0, rx: 1.28, rz: -0.34, speed: -0.19, fxMat: FX.coreBeam, structure: V.corePlate, trim: V.coreCyan },
+      { x: -2.4, y: 14.5, r: 8.2, rx: 1.55, rz: 0.14, speed: 0.24, fxMat: FX.coreBeamRed, structure: V.coreSteel, trim: V.coreRed },
+    ];
+    for (let i = 0; i < ringSpecs.length; i++) {
+      const rs = ringSpecs[i];
+      add(L.torusGeo, rs.structure, rs.x, rs.y, CZ, rs.r, rs.r, rs.r, rs.rx, 0, rs.rz, true);
+      add(A.vibeGeo.ringThin, rs.trim, rs.x, rs.y, CZ, rs.r + 1.4, rs.r + 1.4, rs.r + 1.4, rs.rx, 0, rs.rz);
+      // clamp nodes seated on the structural ring (rotated with it)
+      for (let ci = 0; ci < 4; ci++) {
+        const ca = (ci / 4) * Math.PI * 2 + 0.4;
+        const lx = Math.cos(ca) * rs.r;
+        const ly = Math.sin(ca) * rs.r;
+        const x1 = lx * Math.cos(rs.rz) - ly * Math.sin(rs.rz);
+        const y1 = lx * Math.sin(rs.rz) + ly * Math.cos(rs.rz);
+        const ny = rs.y + y1 * Math.cos(rs.rx);
+        const nz = CZ + y1 * Math.sin(rs.rx);
+        box(ci % 2 === 0 ? V.coreRed : V.coreCyan, rs.x + x1, ny, nz, 1.3, 1.3, 1.3, 0, true, rs.rz);
+      }
+      const glow = new THREE.Mesh(A.vibeGeo.ringThin, rs.fxMat);
+      glow.position.set(rs.x, rs.y, CZ);
+      glow.rotation.set(rs.rx, 0, rs.rz);
+      glow.scale.setScalar(rs.r + 0.7);
+      glow.name = 'core-reactor-ring';
+      g.add(glow);
+      attachFx(spin(glow, 'y', rs.speed));
+      fx.stats.rings++;
+      halo(rs.x, rs.y + rs.r * 0.5, CZ, rs.fxMat === FX.coreBeam ? pal.alt : pal.main, 0.95);
+      halo(rs.x - rs.r * 0.7, rs.y, CZ, pal.main, 0.78);
+    }
+
+    // ---- 2. suspended containment column over the extraction beacon --------
+    const colOuter = new THREE.Mesh(A.vibeGeo.beamCyl, FX.coreBeamRed);
+    colOuter.position.set(CX, 26, CZ);
+    colOuter.scale.set(5.6, 52, 5.6);
+    colOuter.name = 'core-energy-column';
+    g.add(colOuter);
+    attachFx(colOuter);
+    const colInner = new THREE.Mesh(A.vibeGeo.beamCyl, FX.coreBeam);
+    colInner.position.set(CX, 30, CZ);
+    colInner.scale.set(3.4, 60, 3.4);
+    g.add(colInner);
+    attachFx(colInner);
+    fx.stats.columns += 2;
+    for (let i = 0; i < 4; i++) {
+      const y = 9 + i * 7.4;
+      const r = 4.6 + (i % 2) * 1.5;
+      const band = new THREE.Mesh(A.vibeGeo.ringThin, i % 2 === 0 ? FX.coreArc : FX.coreShock);
+      band.position.set(CX, y, CZ);
+      band.rotation.set(Math.PI / 2 + 0.12, i * 0.9, 0.08);
+      band.scale.setScalar(r);
+      g.add(band);
+      attachFx(spin(band, 'y', i % 2 === 0 ? 0.72 : -0.58));
+      fx.stats.rings++;
+    }
+    // twin containment conduit masts in the empty gaps flanking the yard
+    for (const sx of [-1, 1]) {
+      const px = sx * 8;
+      box(V.corePlate, px, 0.8, CZ, 1.3, 1.6, 1.3, 0, true);
+      box(V.coreSteel, px, 9.5, CZ, 0.6, 17.4, 0.6, 0, true);
+      box(sx < 0 ? V.coreRed : V.coreCyan, px, 10.5, CZ + 0.34, 0.24, 14.5, 0.08);
+      box(sx < 0 ? V.coreRed : V.coreCyan, px, 10.5, CZ - 0.34, 0.24, 14.5, 0.08);
+      for (const fy of [4.5, 9.5, 14.5]) box(V.corePlate, px, fy, CZ, 1.15, 0.4, 1.15);
+      add(L.torusGeo, sx < 0 ? V.coreCyan : V.coreRed, px, 17.6, CZ, 1.1, 1.1, 1.1, Math.PI / 2, 0, 0);
+      add(L.sphereGeo, V.coreWhite, px, 19.0, CZ, 0.34, 0.34, 0.34);
+      halo(px, 19.5, CZ, sx < 0 ? pal.alt : pal.main, 0.8);
+    }
+
+    // ---- 3. reactor corner pylons + arcing energy beams --------------------
+    const reactorPylon = (px, pz, h) => {
+      box(V.coreSteel, px, 0.7, pz, 3.2, 1.4, 3.2, 0, true);
+      box(V.corePlate, px, 2.05, pz, 2.2, 1.3, 2.2, 0, true);
+      box(V.coreSteel, px, h * 0.5, pz, 1.5, h, 1.5, 0, true);
+      box(V.corePlate, px, h * 0.5, pz, 1.9, h * 0.22, 1.9);
+      for (const fy of [0.3, 0.54, 0.76]) box(fy < 0.5 ? V.coreRed : V.coreCyan, px, h * fy, pz, 1.66, 0.24, 1.66);
+      box(V.coreRed, px, h * 0.5, pz + 0.82, 0.2, h * 0.84, 0.1);
+      box(V.coreCyan, px + 0.82, h * 0.5, pz, 0.1, h * 0.84, 0.2);
+      box(V.corePlate, px, h * 0.94, pz, 2.5, 0.5, 2.5);
+      add(L.coneGeo, V.coreSteel, px, h + 1.5, pz, 1.2, 3.0, 1.2, 0, Math.PI / 4, 0);
+      add(L.torusGeo, V.coreCyan, px, h * 0.87, pz, 2.1, 2.1, 2.1, Math.PI / 2, 0, 0);
+      add(L.sphereGeo, V.coreWhite, px, h + 3.3, pz, 0.42, 0.42, 0.42);
+      halo(px, h + 3.6, pz, pal.main, 0.92);
+      halo(px, h * 0.6, pz, pal.alt, 0.72);
+      const beam = strut(FX.coreBeam, px, h * 0.9, pz, CX, 14.5, CZ, 0.24, A.vibeGeo.beamCyl);
+      attachFx(beam);
+      fx.stats.beams++;
+      fx.stats.pylons++;
+    };
+    reactorPylon(-13.2, -47.4, 17);
+    reactorPylon(13.2, -47.4, 17);
+    reactorPylon(-13.2, -67.2, 18);
+    reactorPylon(13.2, -67.2, 18);
+
+    // ---- 4. armored Core gates framing the avenue ---------------------------
+    const gateZ = [40, 14, -36];
+    for (let gi = 0; gi < gateZ.length; gi++) {
+      const z = gateZ[gi];
+      for (const sx of [-1, 1]) {
+        box(V.coreSteel, sx * 14.7, 0.8, z, 2.6, 1.6, 2.8, 0, true);
+        box(V.corePlate, sx * 14.7, 2.1, z, 2.0, 1.2, 2.2);
+        for (let seg = 0; seg < 4; seg++) {
+          box(seg % 2 === 0 ? V.coreSteel : V.corePlate, sx * 14.7, 3.4 + seg * 2.1, z, 1.55, 2.0, 1.75, 0, true);
+          box(seg % 2 === 0 ? V.coreRed : V.coreCyan, sx * 14.7, 3.4 + seg * 2.1, z + 0.9, 0.2, 1.5, 0.08);
+          box(seg % 2 === 0 ? V.coreCyanDim : V.coreRedDim, sx * 14.7 - sx * 0.8, 3.4 + seg * 2.1, z, 0.08, 1.6, 0.9);
+        }
+        box(V.corePlate, sx * 14.7, 11.9, z, 2.1, 0.7, 2.3, 0, true);
+        strut(V.coreSteel, sx * 16.6, 0.5, z, sx * 15.4, 6.4, z, 0.34);
+        strut(V.coreSteel, sx * 12.8, 0.5, z, sx * 14.0, 6.4, z, 0.34);
+        strut(V.corePlate, sx * 16.2, 8.6, z, sx * 15.4, 11.4, z, 0.26);
+        halo(sx * 14.7, 12.4, z, sx < 0 ? pal.main : pal.alt, 0.8);
+        pool(sx * 12.4, z, 5.2, sx < 0 ? pal.main : pal.alt, 0.4, 1.6);
+      }
+      // crossbeam truss + central reactor node + district sign
+      box(V.coreSteel, 0, 12.5, z, 31.0, 0.8, 1.5, 0, true);
+      box(V.corePlate, 0, 13.35, z, 27.0, 0.7, 1.1);
+      box(V.coreRed, 0, 12.94, z + 0.78, 29.0, 0.16, 0.12);
+      box(V.coreCyan, 0, 12.94, z - 0.78, 29.0, 0.16, 0.12);
+      box(V.coreCyan, 0, 11.76, z + 0.7, 27.6, 0.12, 0.1);
+      box(V.coreRed, 0, 11.76, z - 0.7, 27.6, 0.12, 0.1);
+      box(V.corePlate, 0, 13.6, z, 4.4, 3.0, 1.9, 0, true);
+      add(L.torusGeo, V.coreCyan, 0, 13.6, z + 1.0, 1.9, 1.9, 1.9, 0, 0, 0);
+      add(L.sphereGeo, V.coreWhite, 0, 13.6, z + 1.0, 0.62, 0.62, 0.62);
+      box(V.coreRed, 0, 15.32, z, 3.6, 0.3, 1.9);
+      box(C.dark, 0, 10.6, z, 8.8, 2.5, 0.34, 0, true);
+      add(A.unitPlane, S.signMats[4], 0, 10.6, z + 0.19, 8.2, 2.05, 1, 0, 0, 0, false, false);
+      add(A.unitPlane, S.signMats[4], 0, 10.6, z - 0.19, 8.2, 2.05, 1, 0, Math.PI, 0, false, false);
+      for (const sx of [-1, 1]) box(V.coreCyan, sx * 4.25, 10.6, z, 0.14, 2.6, 0.54);
+      // horizontal energy beam under the truss (pulses with the reactor)
+      const gateBeam = new THREE.Mesh(A.vibeGeo.beamCyl, gi === 1 ? FX.coreBeamRed : FX.coreBeam);
+      gateBeam.position.set(0, 11.55, z);
+      gateBeam.rotation.z = Math.PI / 2;
+      gateBeam.scale.set(0.55, 28.6, 0.55);
+      gateBeam.name = 'core-gate';
+      g.add(gateBeam);
+      attachFx(gateBeam);
+      fx.stats.beams++;
+      fx.stats.gates++;
+      pool(0, z, 10.0, pal.main, 0.4, 1.25);
+      halo(0, 13.6, z, pal.alt, 0.95);
+      halo(0, 11.2, z, pal.main, 0.8);
+    }
+
+    // ---- 5. avenue energy conduits, kerb nodes + citadel chevrons ----------
+    for (const sx of [-1, 1]) {
+      box(V.coreCyanDim, sx * 13.9, 0.075, 40, 0.24, 0.09, 52.0);
+      box(V.coreCyanDim, sx * 13.9, 0.075, -32, 0.24, 0.09, 68.0);
+      box(V.coreRedDim, sx * 12.9, 0.06, 40, 0.14, 0.06, 52.0);
+      box(V.coreRedDim, sx * 12.9, 0.06, -32, 0.14, 0.06, 68.0);
+      for (let z = -64; z <= 64; z += 11) {
+        if (z > 2 && z < 12) continue;
+        box(z % 22 === 0 ? V.coreRed : V.coreCyan, sx * 13.9, 0.1, z, 0.5, 0.1, 1.1);
+        halo(sx * 13.9, 0.35, z, z % 22 === 0 ? pal.main : pal.alt, 0.55);
+        fx.stats.conduits++;
+      }
+    }
+    for (let z = -37.5; z >= -43; z -= 1.9) {
+      const mat = z > -41 ? V.coreCyan : V.coreRed;
+      for (const sx of [-1, 1]) box(mat, sx * 2.4, 0.05, z, 3.4, 0.05, 0.32, 0, false, sx * 0.5);
+      pool(0, z, 6.2, 0xff2e5e, 0.34, 1.2);
+    }
+
+    // ---- 6. reactor vents and armored panels on both corridor walls --------
+    const wallZ = [-64, -50, -36, -24, -10, 2, 26, 38, 54, 62];
+    for (let i = 0; i < wallZ.length; i++) {
+      const sx = i % 2 === 0 ? -1 : 1;
+      const z = wallZ[i];
+      if (i % 2 === 0) {
+        cyl(V.corePlate, sx * 68.5, 2.4, z, 1.35, 0.24, 0, 0, Math.PI / 2);
+        add(L.torusGeo, i % 4 === 0 ? V.coreRed : V.coreCyan, sx * 68.36, 2.4, z, 1.05, 1.05, 1.05, 0, Math.PI / 2, 0);
+        add(L.sphereGeo, V.coreSteel, sx * 68.32, 2.4, z, 0.55, 0.55, 0.5);
+        cyl(V.coreSteel, sx * 68.56, 1.1, z - 1.75, 0.24, 2.2);
+        cyl(V.corePlate, sx * 68.56, 2.32, z - 1.75, 0.34, 0.3);
+        box(i % 4 === 0 ? V.coreRed : V.coreCyan, sx * 68.46, 4.3, z, 0.12, 0.18, 2.8);
+        halo(sx * 67.9, 2.4, z, i % 4 === 0 ? pal.main : pal.alt, 0.85);
+        pool(sx * 63.0, z, 5.8, i % 4 === 0 ? pal.main : pal.alt, 0.42, 1.9);
+        fx.stats.wallVents++;
+      } else {
+        box(V.coreSteel, sx * 68.55, 1.7, z, 0.36, 3.0, 3.4);
+        box(V.corePlate, sx * 68.32, 1.7, z, 0.18, 2.4, 2.8);
+        box(i % 4 === 1 ? V.coreRed : V.coreCyan, sx * 68.2, 1.7, z, 0.08, 1.7, 0.3);
+        for (const oz of [-1.1, 1.1]) box(V.corePlate, sx * 68.18, 1.7, z + oz, 0.14, 2.5, 0.2);
+        box(V.coreSteel, sx * 68.4, 3.6, z, 0.5, 0.3, 3.8);
+        cyl(V.corePlate, sx * 68.42, 4.9, z, 0.16, 2.4);
+        cyl(i % 4 === 1 ? V.coreRed : V.coreCyan, sx * 68.42, 6.05, z, 0.2, 0.22);
+        halo(sx * 67.9, 1.9, z, i % 4 === 1 ? pal.main : pal.alt, 0.72);
+        pool(sx * 63.0, z, 5.4, i % 4 === 1 ? pal.main : pal.alt, 0.38, 1.9);
+      }
+    }
+
+    // ---- 7. titan pylons outside the walls + overhead energy conduits ------
+    const titanZ = [-58, -30, -4, 26, 54];
+    for (const sx of [-1, 1]) {
+      let prev = null;
+      for (let i = 0; i < titanZ.length; i++) {
+        const z = titanZ[i];
+        const x = sx * (ARENA.wall + 2.5);
+        const H = 27 + (i % 2) * 6;
+        box(V.coreSteel, x, 1.4, z, 4.0, 2.8, 4.0, 0, true);
+        box(V.corePlate, x, 3.8, z, 3.0, 1.8, 3.0, 0, true);
+        box(V.coreSteel, x, H * 0.5, z, 2.1, H, 2.1, 0, true);
+        for (const fy of [0.24, 0.44, 0.64, 0.84]) box(fy < 0.5 ? V.coreRed : V.coreCyan, x, H * fy, z, 2.34, 0.34, 2.34);
+        strut(V.corePlate, x + sx * 2.3, 2.0, z, x + sx * 1.0, H * 0.45, z, 0.3);
+        strut(V.corePlate, x - sx * 2.3, 2.0, z, x - sx * 1.0, H * 0.45, z, 0.3);
+        box(V.coreSteel, x, H * 0.92, z, 3.6, 0.8, 3.6);
+        box(V.coreRed, x - sx * 1.86, H * 0.92, z, 0.12, 2.4, 2.8);
+        add(L.torusGeo, V.coreCyan, x, H + 1.4, z, 3.0, 3.0, 3.0, Math.PI / 2, 0, 0);
+        add(L.torusGeo, V.coreRed, x, H + 1.4, z, 2.1, 2.1, 2.1, 0, 0, 0.4);
+        add(L.coneGeo, V.coreSteel, x, H + 4.2, z, 1.5, 4.0, 1.5, 0, Math.PI / 4, 0);
+        add(L.sphereGeo, V.coreWhite, x, H + 6.6, z, 0.46, 0.46, 0.46);
+        halo(x, H + 6.9, z, pal.main, 0.95);
+        halo(x, H + 1.4, z, pal.alt, 0.8);
+        fx.stats.pylons++;
+        // sky-reaching energy column on two pylons per side
+        if (i === 1 || i === 3) {
+          const up = new THREE.Mesh(A.vibeGeo.beamCyl, FX.coreArc);
+          up.position.set(x, H + 20, z);
+          up.scale.set(0.3, 26, 0.3);
+          up.name = 'core-energy-column';
+          g.add(up);
+          attachFx(up);
+          fx.stats.columns++;
+        }
+        if (prev) {
+          const zc = (prev.z + z) * 0.5;
+          const len = Math.abs(z - prev.z);
+          box(V.coreRedDim, x, prev.H * 0.98 - 1.6, zc, 0.34, 0.34, len);
+          box(V.coreCyan, x, prev.H * 0.98 - 1.6, zc, 0.14, 0.14, len * 0.86);
+          const arc = new THREE.Mesh(A.vibeGeo.beamCyl, FX.coreArc);
+          arc.position.set(x, prev.H * 0.98 - 6.2, zc);
+          arc.rotation.x = Math.PI / 2;
+          arc.scale.set(0.26, len, 0.26);
+          g.add(arc);
+          attachFx(arc);
+          fx.stats.beams++;
+        }
+        prev = { z, H };
+      }
+    }
+
+    // ---- 8. floating holo arcs sweeping above the avenue --------------------
+    const arcDefs = [
+      { z: 34, y: 25.0, r: 8.8, rx: 0.62, rz: 0.3, ry: 0.2, mat: FX.holoArc, speed: 0.26 },
+      { z: 21, y: 27.5, r: 7.2, rx: 1.08, rz: -0.38, ry: 0.7, mat: FX.coreArc, speed: -0.32 },
+      { z: -4, y: 26.0, r: 9.4, rx: 0.52, rz: 0.52, ry: 1.3, mat: FX.coreShock, speed: 0.24 },
+      { z: -46, y: 31.0, r: 11.2, rx: 0.92, rz: -0.3, ry: 0.4, mat: FX.holoArc, speed: -0.28 },
+    ];
+    for (const ad of arcDefs) {
+      const arc = new THREE.Mesh(A.vibeGeo.arc, ad.mat);
+      arc.position.set(0, ad.y, ad.z);
+      arc.rotation.set(ad.rx, ad.ry, ad.rz);
+      arc.scale.setScalar(ad.r);
+      arc.name = 'core-holo-arc';
+      g.add(arc);
+      attachFx(spin(arc, 'y', ad.speed));
+      fx.stats.arcs++;
+      halo(0, ad.y + ad.r * 0.35, ad.z, pal.alt, 0.72);
+    }
+
+    // ---- 9. far skyline: titan spire flankers + twin mega halos ------------
+    for (const sx of [-1, 1]) {
+      const tx = sx * 48;
+      const tz = -150;
+      box(V.coreSteel, tx, 20, tz, 14, 40, 14, 0, true);
+      box(V.corePlate, tx, 48, tz, 11, 20, 11, 0, true);
+      box(V.coreSteel, tx, 68, tz, 7, 22, 7);
+      box(sx < 0 ? V.coreRed : V.coreCyan, tx, 40.5, tz + 7.1, 12, 1.4, 0.4);
+      box(sx < 0 ? V.coreCyan : V.coreRed, tx, 58.5, tz + 5.6, 9, 1.2, 0.4);
+      add(L.torusGeo, sx < 0 ? V.coreRed : V.coreCyan, tx, 82, tz, 10.5, 10.5, 10.5, Math.PI / 2, 0, 0);
+      add(L.torusGeo, V.coreCyan, tx, 82, tz, 7.0, 7.0, 7.0, 0, 0, 0.3);
+      add(L.coneGeo, V.coreSteel, tx, 96, tz, 4.5, 14, 4.5, 0, Math.PI / 4, 0);
+      add(L.sphereGeo, V.coreWhite, tx, 104, tz, 1.2, 1.2, 1.2);
+      strut(V.corePlate, tx - sx * 10, 24, tz, tx - sx * 3.5, 56, tz, 0.9);
+      halo(tx, 84, tz, sx < 0 ? pal.main : pal.alt, 0.9);
+      halo(tx, 105, tz, pal.alt, 0.85);
+      const cond = strut(FX.coreArc, tx - sx * 4, 80, tz, sx * 10, 74, tz, 0.45, A.vibeGeo.beamCyl);
+      attachFx(cond);
+      fx.stats.beams++;
+      fx.stats.pylons++;
+    }
+    const megaHalos = [
+      [0, 76, -150, 36, 1.12, 0.22, V.coreSteel, FX.coreShock, 0.1],
+      [0, 99, -150, 26, 1.34, -0.28, V.corePlate, FX.coreBeam, -0.14],
+    ];
+    for (const [hx, hy, hz, hr, rx, rz, sm, fm, sp] of megaHalos) {
+      add(L.torusGeo, sm, hx, hy, hz, hr, hr, hr, rx, 0, rz, true);
+      add(A.vibeGeo.ringThin, hx < 0 ? V.coreRed : V.coreCyan, hx, hy, hz, hr + 2.2, hr + 2.2, hr + 2.2, rx, 0, rz);
+      const glow = new THREE.Mesh(A.vibeGeo.ringThin, fm);
+      glow.position.set(hx, hy, hz);
+      glow.rotation.set(rx, 0, rz);
+      glow.scale.setScalar(hr + 1.1);
+      g.add(glow);
+      attachFx(spin(glow, 'y', sp));
+      fx.stats.rings += 2;
+      halo(hx, hy + hr * 0.4, hz, pal.main, 0.9);
+      halo(hx - hr * 0.6, hy, hz, pal.alt, 0.8);
+    }
+
+    fx.pulse.push(
+      { mat: FX.coreBeam, base: 0.2 },
+      { mat: FX.coreBeamRed, base: 0.24 },
+      { mat: FX.coreShock, base: 0.48 },
+      { mat: FX.coreArc, base: 0.42 },
+    );
+    fx.glowMats.push(
+      { mat: V.coreRed, base: V.coreRed.color.clone() },
+      { mat: V.coreCyan, base: V.coreCyan.color.clone() },
+    );
+    this.coreFx = fx;
   }
 
   /**
@@ -6384,6 +8232,7 @@ export class World {
     }
     this._hazardFallers.length = 0;
     if (this.cars) this.cars.reset();
+    if (this._amb) this._ambSnap = true;
     this.updateChunks(spawnZ);
   }
 
@@ -7787,7 +9636,8 @@ export class World {
   }
 
   /** Cheap animated night accents: crane beacons + flickering neon signs. */
-  updateNightAtmosphere() {
+  updateNightAtmosphere(dt = 1 / 60) {
+    this._updateAmbience(dt);
     const A = this.assets;
     if (!A) return;
     const t = this.time;
@@ -7826,7 +9676,8 @@ export class World {
   update(dt) {
     this.time += dt;
     if (this.skyMat) this.skyMat.uniforms.uTime.value = this.time;
-    this.updateNightAtmosphere();
+    this.updateNightAtmosphere(dt);
+    this._updateCoreFx(dt);
     if (this.waterTex) {
       this.waterTex.offset.x = (this.waterTex.offset.x + dt * 0.012) % 1;
       this.waterTex.offset.y = Math.sin(this.time * 0.25) * 0.02;
