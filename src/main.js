@@ -34,6 +34,7 @@ import { EnemySystem } from './enemies.js';
 import { PickupSystem, PICKUP_TYPES, PICKUP_ORDER } from './pickups.js';
 import { DeployableSystem } from './deployables.js';
 import { Visor } from './visor.js';
+import { DistrictMechanics } from './districts.js';
 import { HUD } from './hud.js';
 import {
   DIFFICULTY_MODES,
@@ -274,6 +275,7 @@ class Game {
     this.deployables = new DeployableSystem(this);
     this.visor = new Visor(this);
     this.hardGatesOpened = new Array(HARD_SECTION_LOCK_Z.length).fill(false);
+    this.districts = new DistrictMechanics(this);
     this._gateBumpAt = -99999;
     this._initHardSectionGates();
 
@@ -870,6 +872,7 @@ class Game {
     this.hud.setOverlayFx(0, 0);
     this.enemies.reset();
     this._resetHardRunState();
+    if (this.districts) this.districts.reset();
 
     this.elapsed = 0;
     this.finishTime = 0;
@@ -2714,6 +2717,7 @@ class Game {
     if (!cp || !this._hardCheckpointRespawnEnabled()) return false;
     this._resetHold();
     this._clearFieldForRespawn();
+    if (this.districts) this.districts.reset();
     if (this.deployables) this.deployables.reset();
     this.selectedSupport = null;
     if (this.visor) this.visor.reset();
@@ -4898,6 +4902,7 @@ class Game {
     }
 
     this.world.update(dt);
+    if (this.districts) this.districts.update(dt);
     if (this.deployables) this.deployables.update(dt);
     this._updateLaserBeam(dt);
 
@@ -5827,6 +5832,7 @@ class Game {
       pickupsOnGround: this.pickups ? this.pickups.pickups.length : 0,
       weaponCases: this.weaponPickups.length,
       encountersDone: this.encounters.filter((e) => e.done).length,
+      districtMechanics: this.districts && typeof this.districts.getDebugState === 'function' ? this.districts.getDebugState() : null,
       expansionSpawnsDone: this.expansionSpawns ? this.expansionSpawns.filter((s) => s.done).length : 0,
       expansionSpawnsTotal: this.expansionSpawns ? this.expansionSpawns.length : 0,
       encountersTotal: this.encounters.length,
