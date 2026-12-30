@@ -117,7 +117,12 @@ export class HUD {
     this.ammoStatus = $('ammo-status');
     this.ammoHint = $('ammo-hint');
     this.ammoFoot = document.querySelector('.ammo-foot');
+    this.batteryRow = $('battery-row');
+    this.batteryFill = $('battery-fill');
+    this.batteryPct = $('battery-pct');
+    this.batteryBar = $('battery-bar');
     this.arcChargeRow = $('arc-charge');
+    this.arcChargeLabel = document.querySelector('#arc-charge .arc-label');
     this.arcChargeFill = $('arc-charge-fill');
     this.arcChargePct = $('arc-charge-pct');
     this.arcChargeBar = $('arc-charge-bar');
@@ -330,15 +335,18 @@ export class HUD {
     if (this.ammoMax) this.ammoMax.textContent = String(def.magSize);
     this.ammoPips.innerHTML = '';
     this.pips = [];
-    this.weaponPanel.classList.remove('ticks', 'shells', 'support');
+    this.weaponPanel.classList.remove('ticks', 'shells', 'support', 'battery');
     if (this.ammoHint) this.ammoHint.textContent = '';
     if (def.display === 'ticks') this.weaponPanel.classList.add('ticks');
     else if (def.display === 'shells') this.weaponPanel.classList.add('shells');
-    for (let i = 0; i < def.magSize; i++) {
-      const pip = document.createElement('span');
-      pip.className = 'pip';
-      this.ammoPips.appendChild(pip);
-      this.pips.push(pip);
+    else if (def.display === 'battery') this.weaponPanel.classList.add('battery');
+    if (def.display !== 'battery') {
+      for (let i = 0; i < def.magSize; i++) {
+        const pip = document.createElement('span');
+        pip.className = 'pip';
+        this.ammoPips.appendChild(pip);
+        this.pips.push(pip);
+      }
     }
     for (const [id, el] of Object.entries(this.slotEls)) {
       el.classList.toggle('active', id === def.id);
@@ -358,8 +366,9 @@ export class HUD {
     if (this.ammoMax) this.ammoMax.textContent = String(max);
     this.ammoPips.innerHTML = '';
     this.pips = [];
-    this.weaponPanel.classList.remove('ticks', 'shells');
+    this.weaponPanel.classList.remove('ticks', 'shells', 'battery');
     this.weaponPanel.classList.add('support');
+    if (this.batteryRow) this.batteryRow.hidden = true;
     if (this.ammoHint) this.ammoHint.textContent = 'LMB DEPLOY';
     for (let i = 0; i < max; i++) {
       const pip = document.createElement('span');
@@ -444,14 +453,22 @@ export class HUD {
     if (this.powerupShield) this.powerupShield.classList.remove('show');
     this.unlockSig = null;
     this.currentWeaponId = null;
-    this.weaponPanel.classList.remove('reloading', 'empty', 'support');
+    this.weaponPanel.classList.remove('reloading', 'empty', 'support', 'battery');
     this.ammoStatus.textContent = '';
     if (this.ammoHint) this.ammoHint.textContent = '';
     if (this.ammoFoot) this.ammoFoot.hidden = true;
+    if (this.batteryRow) {
+      this.batteryRow.hidden = true;
+      this.batteryRow.classList.remove('cooling', 'empty', 'overdrive');
+    }
+    if (this.batteryFill) this.batteryFill.style.width = '100%';
+    if (this.batteryPct) this.batteryPct.textContent = '100%';
+    if (this.batteryBar) this.batteryBar.setAttribute('aria-valuenow', '100');
     if (this.arcChargeRow) {
       this.arcChargeRow.hidden = true;
-      this.arcChargeRow.classList.remove('full');
+      this.arcChargeRow.classList.remove('full', 'overdrive');
     }
+    if (this.arcChargeLabel) this.arcChargeLabel.textContent = 'ARC CHARGE';
     if (this.arcChargeFill) this.arcChargeFill.style.width = '0%';
     if (this.arcChargeBar) this.arcChargeBar.setAttribute('aria-valuenow', '0');
     if (this.arcChargePct) this.arcChargePct.textContent = '0%';
@@ -605,6 +622,8 @@ export class HUD {
     this._updateSupportSlots(game, supportDef);
     if (supportDef) {
       this._ensureSupport(supportDef);
+      this.weaponPanel.classList.remove('battery');
+      if (this.batteryRow) this.batteryRow.hidden = true;
       const count = (game.supportInventory && game.supportInventory[supportDef.id]) || 0;
       const max = supportDef.maxCarry ?? 3;
       this.ammoCount.textContent = String(count);
@@ -641,38 +660,96 @@ export class HUD {
     } else {
       const def = launcher.def;
       this._ensureWeapon(def);
-      this.ammoCount.textContent = String(launcher.ammo);
-      for (let i = 0; i < this.pips.length; i++) {
-        this.pips[i].classList.toggle('spent', i >= launcher.ammo);
+      const isLaser = def.kind === 'laser';
+      this.weaponPanel.classList.toggle('battery', isLaser);
+      if (this.batteryRow) this.batteryRow.hidden = !isLaser;
+      if (isLaser) {
+        // Battery readout replaces bullet count/pips for the ARC-7.
+        const max = Math.max(1, def.magSize);
+        const ammo = Math.max(0, Math.min(max, launcher.ammo));
+        const overdrive = !!game.arcOverdrive;
+        const odT = Math.max(0, Number(game.arcOverdriveT) || 0);
+        let state = 'ready';
+        let frac = ammo / max;
+        let pct = Math.round(frac * 100);
+        if (launcher.reloading) {
+          state = 'cooling';
+          frac = Math.max(0, Math.min(1, launcher.reloadProgress));
+          pct = Math.round(frac * 100);
+        } else if (ammo === 0) {
+          state = 'empty';
+        } else if (overdrive) {
+          state = 'overdrive';
+        }
+        if (this.batteryFill) this.batteryFill.style.width = `${(frac * 100).toFixed(1)}%`;
+        if (this.batteryPct) setText(this.batteryPct, `${pct}%`);
+        if (this.batteryBar) this.batteryBar.setAttribute('aria-valuenow', String(pct));
+        if (this.batteryRow) {
+          this.batteryRow.classList.toggle('cooling', state === 'cooling');
+          this.batteryRow.classList.toggle('empty', state === 'empty');
+          this.batteryRow.classList.toggle('overdrive', state === 'overdrive');
+        }
+        this.weaponPanel.classList.toggle('reloading', launcher.reloading);
+        this.weaponPanel.classList.toggle('empty', !launcher.reloading && ammo === 0);
+        this.ammoStatus.textContent = launcher.reloading
+          ? `${def.reloadLabel || 'COOLING'} ${Math.round(launcher.reloadProgress * 100)}%`
+          : ammo === 0
+            ? 'EMPTY'
+            : overdrive
+              ? `OVERDRIVE ${odT.toFixed(1)}s`
+              : 'READY';
+        if (this.ammoHint) this.ammoHint.textContent = 'R · RECHARGE';
+        if (this.ammoFoot) this.ammoFoot.hidden = !this.ammoStatus.textContent;
+      } else {
+        this.ammoCount.textContent = String(launcher.ammo);
+        for (let i = 0; i < this.pips.length; i++) {
+          this.pips[i].classList.toggle('spent', i >= launcher.ammo);
+        }
+        this.weaponPanel.classList.toggle('reloading', launcher.reloading);
+        this.weaponPanel.classList.toggle('empty', !launcher.reloading && launcher.ammo === 0);
+        const reloadWord = def.reloadLabel || 'LOADING';
+        this.ammoStatus.textContent = launcher.reloading
+          ? `${reloadWord} ${Math.round(launcher.reloadProgress * 100)}%`
+          : launcher.ammo === 0
+            ? 'EMPTY'
+            : '';
+        if (this.ammoHint) this.ammoHint.textContent = '';
+        if (this.ammoFoot) this.ammoFoot.hidden = !this.ammoStatus.textContent;
       }
-      this.weaponPanel.classList.toggle('reloading', launcher.reloading);
-      this.weaponPanel.classList.toggle('empty', !launcher.reloading && launcher.ammo === 0);
-      const reloadWord = def.reloadLabel || 'LOADING';
-      this.ammoStatus.textContent = launcher.reloading
-        ? `${reloadWord} ${Math.round(launcher.reloadProgress * 100)}%`
-        : launcher.ammo === 0
-          ? 'EMPTY'
-          : '';
-      if (this.ammoHint) this.ammoHint.textContent = '';
-      if (this.ammoFoot) this.ammoFoot.hidden = !this.ammoStatus.textContent;
       this.crosshair.classList.toggle('reloading', launcher.reloading);
       this.crosshair.classList.toggle('aiming', !!player.aiming);
       this.crosshair.classList.remove('support');
       this.reloadRing.style.setProperty('--p', `${(launcher.reloadProgress * 360).toFixed(1)}deg`);
     }
 
-    // ARC-7 charge readout (only while the laser is equipped)
+    // ARC-7 charge / overdrive readout (only while the laser is equipped)
     if (this.arcChargeRow) {
       const laserEquipped = !supportDef && launcher.def.kind === 'laser';
       this.arcChargeRow.hidden = !laserEquipped;
       if (laserEquipped) {
         const charge = Math.max(0, Math.min(1, Number(game.arcCharge) || 0));
+        const overdrive = !!game.arcOverdrive;
+        const odT = Math.max(0, Number(game.arcOverdriveT) || 0);
+        const odDur = Math.max(0.1, Number(WEAPONS.laser.arcOverdriveDuration) || 4);
         const full = charge >= 0.999;
-        const pct = Math.round(charge * 100);
-        this.arcChargeRow.classList.toggle('full', full);
-        if (this.arcChargeFill) this.arcChargeFill.style.width = `${(charge * 100).toFixed(1)}%`;
-        if (this.arcChargeBar) this.arcChargeBar.setAttribute('aria-valuenow', String(pct));
-        if (this.arcChargePct) setText(this.arcChargePct, full ? 'OVERLOAD' : `${pct}%`);
+        this.arcChargeRow.classList.toggle('full', full && !overdrive);
+        this.arcChargeRow.classList.toggle('overdrive', overdrive);
+        if (this.arcChargeLabel) setText(this.arcChargeLabel, overdrive ? 'OVERDRIVE' : 'ARC CHARGE');
+        if (overdrive) {
+          const frac = Math.max(0, Math.min(1, odT / odDur));
+          const pct = Math.round(frac * 100);
+          if (this.arcChargeFill) this.arcChargeFill.style.width = `${(frac * 100).toFixed(1)}%`;
+          if (this.arcChargeBar) this.arcChargeBar.setAttribute('aria-valuenow', String(pct));
+          if (this.arcChargePct) setText(this.arcChargePct, `OVERDRIVE ${odT.toFixed(1)}s`);
+        } else {
+          const pct = Math.round(charge * 100);
+          if (this.arcChargeFill) this.arcChargeFill.style.width = `${(charge * 100).toFixed(1)}%`;
+          if (this.arcChargeBar) this.arcChargeBar.setAttribute('aria-valuenow', String(pct));
+          if (this.arcChargePct) setText(this.arcChargePct, full ? 'OVERLOAD' : `${pct}%`);
+        }
+      } else {
+        this.arcChargeRow.classList.remove('full', 'overdrive');
+        if (this.arcChargeLabel) setText(this.arcChargeLabel, 'ARC CHARGE');
       }
     }
 

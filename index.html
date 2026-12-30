@@ -1333,6 +1333,72 @@
       filter: grayscale(0.5);
     }
     .hud-ammo.reloading .pips { opacity: 0.45; }
+    .hud-ammo.battery .ammo-count,
+    .hud-ammo.battery .pips { display: none; }
+    .battery {
+      margin-top: 8px;
+    }
+    .battery[hidden] { display: none !important; }
+    .battery-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 0.56rem;
+      letter-spacing: 0.16em;
+      color: #8fdbe8;
+    }
+    .battery-pct {
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      color: #d8fbff;
+      text-shadow: 0 0 10px rgba(95, 242, 255, 0.5);
+    }
+    .battery-track {
+      position: relative;
+      height: 13px;
+      margin-top: 5px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(95, 242, 255, 0.3);
+      overflow: hidden;
+    }
+    .battery-fill {
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(90deg, #177d9a, #5ff2ff 58%, #e2ffff);
+      box-shadow: 0 0 12px rgba(95, 242, 255, 0.55);
+      transition: width 0.08s linear, background 0.18s ease, box-shadow 0.18s ease;
+    }
+    .battery-track::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        90deg,
+        transparent 0,
+        transparent calc(10% - 1px),
+        rgba(4, 12, 16, 0.78) calc(10% - 1px),
+        rgba(4, 12, 16, 0.78) 10%
+      );
+    }
+    .battery.cooling .battery-fill {
+      background: linear-gradient(90deg, #9a621c, #ffb24a);
+      box-shadow: none;
+      opacity: 0.85;
+    }
+    .battery.cooling .battery-pct { color: #ffb24a; text-shadow: none; }
+    .battery.empty .battery-fill {
+      background: rgba(255, 255, 255, 0.12);
+      box-shadow: none;
+    }
+    .battery.empty .battery-pct { color: var(--red); text-shadow: none; }
+    .battery.overdrive .battery-fill {
+      background: linear-gradient(90deg, #ff8a1f, #ffe9a8 55%, #ffffff);
+      box-shadow: 0 0 14px rgba(255, 210, 110, 0.9);
+    }
+    .battery.overdrive .battery-pct { color: #fff3c4; text-shadow: 0 0 12px rgba(255, 220, 130, 0.8); }
     .hud-ammo.ticks { min-width: 342px; }
     .hud-ammo.ticks .pips { gap: 2px; }
     .hud-ammo.ticks .pip {
@@ -1473,6 +1539,17 @@
       color: #fff6d8;
       animation: arcOverloadPulse 0.36s ease-in-out infinite alternate;
     }
+    .arc-charge.overdrive .arc-head { color: #ffd980; }
+    .arc-charge.overdrive .arc-pct {
+      color: #fff6d8;
+      font-weight: 800;
+      animation: arcOverloadPulse 0.3s ease-in-out infinite alternate;
+    }
+    .arc-charge.overdrive .arc-fill {
+      background: linear-gradient(90deg, #ff8a1f, #ffe9a8 50%, #ffffff);
+      box-shadow: 0 0 16px rgba(255, 210, 110, 0.95);
+    }
+    .arc-charge.overdrive .arc-track { border-color: rgba(255, 220, 130, 0.5); }
     @keyframes arcOverloadPulse {
       from { opacity: 0.62; }
       to { opacity: 1; }
@@ -3414,6 +3491,12 @@
             <span class="ammo-count"><b id="ammo-count">6</b> / <span id="ammo-max">6</span></span>
           </div>
           <div class="pips" id="ammo-pips" aria-hidden="true"></div>
+          <div class="battery" id="battery-row" role="group" aria-label="Battery" hidden>
+            <div class="battery-head"><span class="battery-label">BATTERY</span><span class="battery-pct" id="battery-pct">100%</span></div>
+            <div class="battery-track" id="battery-bar" role="progressbar" aria-label="Battery" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+              <div class="battery-fill" id="battery-fill"></div>
+            </div>
+          </div>
           <div class="arc-charge" id="arc-charge" role="group" aria-label="ARC charge" hidden>
             <div class="arc-head"><span class="arc-label">ARC CHARGE</span><span class="arc-pct" id="arc-charge-pct">0%</span></div>
             <div class="arc-track" role="progressbar" aria-label="ARC charge" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="arc-charge-bar">

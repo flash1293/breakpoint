@@ -432,6 +432,12 @@ class Game {
     this.arcBeamHeld = false;
     this.arcOverloadCooldown = 0;
     this.laserOverloadCount = 0;
+    this.arcOverdrive = false;
+    this.arcOverdriveT = 0;
+    this.arcOverdriveChainT = 0;
+    this.laserOverdriveCount = 0;
+    this.arcOverdriveChains = 0;
+    this._arcOverdriveOrigin = new THREE.Vector3();
     this._beamColCoreA = new THREE.Color(0xe8ffff);
     this._beamColCoreB = new THREE.Color(0xffffff);
     this._beamColGlowA = new THREE.Color(0x24d7ff);
@@ -3221,7 +3227,7 @@ class Game {
     this.beamChargeLevel = 0;
   }
 
-  _setLaserBeam(from, to, charge = 0) {
+  _setLaserBeam(from, to, charge = 0, overdrive = false) {
     _vBeamDir.copy(to).sub(from);
     const len = _vBeamDir.length();
     if (len < 0.15) {
@@ -3229,24 +3235,29 @@ class Game {
       return;
     }
     const k = clamp(charge, 0, 1);
+    const od = overdrive ? 1 : 0;
     this.beamChargeLevel = k;
     _vBeamDir.divideScalar(len);
     const q = new THREE.Quaternion().setFromUnitVectors(_upVec, _vBeamDir);
     this.beamCore.position.copy(from);
     this.beamCore.quaternion.copy(q);
-    const coreT = 0.05 + 0.055 * k;
+    const coreT = (0.05 + 0.055 * k) * (od ? 1.18 : 1);
     this.beamCore.scale.set(coreT, len, coreT);
     this.beamGlow.position.copy(from);
     this.beamGlow.quaternion.copy(q);
-    const glowT = 0.21 + 0.18 * k;
+    const glowT = (0.21 + 0.18 * k) * (od ? 1.22 : 1);
     this.beamGlow.scale.set(glowT, len, glowT);
     this.beamCoreMat.color.lerpColors(this._beamColCoreA, this._beamColCoreB, k);
     this.beamGlowMat.color.lerpColors(this._beamColGlowA, this._beamColGlowB, k);
+    if (overdrive) {
+      this.beamCoreMat.color.set(0xffffff);
+      this.beamGlowMat.color.set(0xffe9a8);
+    }
     this.beamCore.visible = true;
     this.beamGlow.visible = true;
     this.beamT = 0.09;
     this.beamCoreMat.opacity = 1;
-    this.beamGlowMat.opacity = 0.55 + 0.35 * k;
+    this.beamGlowMat.opacity = (0.55 + 0.35 * k) * (od ? 1.05 : 1);
   }
 
   _updateLaserBeam(dt) {
@@ -3543,28 +3554,104 @@ class Game {
     this.arcHitGap = 0;
     this.arcBeamHeld = false;
     this.arcOverloadCooldown = 0;
-    if (resetCount) this.laserOverloadCount = 0;
+    this.arcOverdrive = false;
+    this.arcOverdriveT = 0;
+    this.arcOverdriveChainT = 0;
+    if (resetCount) {
+      this.laserOverloadCount = 0;
+      this.laserOverdriveCount = 0;
+      this.arcOverdriveChains = 0;
+    }
+  }
+
+  _startArcOverdrive(def) {
+    this.arcOverdrive = true;
+    this.arcOverdriveT = def.arcOverdriveDuration ?? 4.0;
+    this.arcOverdriveChainT = def.arcOverdriveChainInterval ?? 0.4;
+    this.arcCharge = 1;
+    this.arcHitGap = 0;
+    this.arcBeamHeld = true;
+    this.arcOverloadCooldown = 0;
+    this.laserOverdriveCount = (this.laserOverdriveCount || 0) + 1;
+  }
+
+  _endArcOverdrive(def) {
+    const d = def || WEAPONS.laser;
+    this.arcOverdrive = false;
+    this.arcOverdriveT = 0;
+    this.arcOverdriveChainT = 0;
+    this.arcCharge = 0;
+    this.arcHitGap = 0;
+    this.arcBeamHeld = false;
+    this.arcOverloadCooldown = d.arcOverloadCooldown ?? 0.7;
+  }
+
+  _arcOverdriveChainTick(def) {
+    const dmgMult = this._damageScale();
+    const origin = this._arcOverdriveOrigin || _vArcPos;
+    const maxTargets = def.arcOverdriveChainMaxTargets ?? def.arcChainMaxTargets ?? 4;
+    const range = def.arcOverdriveChainRange ?? def.arcChainRange ?? 12;
+    const candidates = [];
+    for (const e of this.enemies.enemies) {
+      if (!e || !e.alive) continue;
+      const d = Math.hypot(e.pos.x - origin.x, e.pos.y - origin.y, e.pos.z - origin.z);
+      if (d > range) continue;
+      candidates.push({ e, d });
+    }
+    candidates.sort((a, b) => a.d - b.d);
+    const count = Math.min(maxTargets, candidates.length);
+    if (count > 0) this.arcOverdriveChains = (this.arcOverdriveChains || 0) + 1;
+    for (let i = 0; i < count; i++) {
+      const e = candidates[i].e;
+      const stun = e.boss ? (def.arcOverdriveChainBossStun ?? 0.3) : (def.arcOverdriveChainStun ?? 0.4);
+      e.stunT = Math.max(e.stunT || 0, stun);
+      const hitPos = e.pos.clone();
+      _vArcDir.copy(e.pos).sub(origin);
+      if (_vArcDir.lengthSq() > 1e-5) _vArcDir.normalize();
+      const r = this.enemies.damageEnemy(e, (def.arcOverdriveChainDamage ?? 50) * dmgMult, _vArcDir, hitPos);
+      if (r && r.hit) this.hud.hitmarker(r.killed);
+      if (this.fx.zapBeam) this.fx.zapBeam(origin, hitPos, 0xffe9a8, 0.15);
+      if (this.fx.impactSparks) this.fx.impactSparks(hitPos, '#fff3c4', 0.75);
+    }
+    if (count > 0 && this.fx.laserImpact) this.fx.laserImpact(origin, '#fff3c4');
   }
 
   _updateArcState(dt) {
     if (this.arcOverloadCooldown > 0) this.arcOverloadCooldown = Math.max(0, this.arcOverloadCooldown - dt);
+    const def = WEAPONS.laser;
     if (this.launcher.current !== 'laser' || this.selectedSupport) {
       this.arcBeamHeld = false;
       this.arcCharge = 0;
       this.arcHitGap = 0;
+      if (this.arcOverdrive) this._endArcOverdrive(def);
+      return;
+    }
+    if (this.arcOverdrive) {
+      // OVERDRIVE is a fixed window: it keeps counting even if the beam
+      // briefly loses its target, and only expires on timer / reset.
+      this.arcOverdriveT = Math.max(0, this.arcOverdriveT - dt);
+      this.arcHitGap += dt;
+      if (this.arcOverdriveT <= 0) {
+        this._endArcOverdrive(def);
+        return;
+      }
+      this.arcOverdriveChainT -= dt;
+      if (this.arcOverdriveChainT <= 0) {
+        this.arcOverdriveChainT = def.arcOverdriveChainInterval ?? 0.4;
+        if (this.arcHitGap <= 0.16) this._arcOverdriveChainTick(def);
+      }
       return;
     }
     if (!this.arcBeamHeld) return;
-    const def = WEAPONS.laser;
     this.arcHitGap += dt;
-    if (this.arcHitGap > (def.arcGapTolerance ?? 0.2)) {
+    if (this.arcHitGap > (def.arcGapTolerance ?? 0.25)) {
       this.arcBeamHeld = false;
       this.arcCharge = 0;
       this.arcHitGap = 0;
       return;
     }
     if (this.arcOverloadCooldown > 0) return;
-    if (this.arcCharge < 1) this.arcCharge = Math.min(1, this.arcCharge + dt / (def.arcChargeTime ?? 1.18));
+    if (this.arcCharge < 1) this.arcCharge = Math.min(1, this.arcCharge + dt / (def.arcChargeTime ?? 0.9));
   }
 
   _fireLaser(def) {
@@ -3590,7 +3677,8 @@ class Game {
     const hit = this._castHitscan(_vOrigin, _vDir, def.range);
     const validTarget = hit.type === 'enemy' || hit.type === 'block';
     const charge = clamp(this.arcCharge, 0, 1);
-    const fullCharge = charge >= 0.999 && this.arcOverloadCooldown <= 0;
+    const overdriveActive = !!this.arcOverdrive;
+    const fullCharge = charge >= 0.999 && this.arcOverloadCooldown <= 0 && !overdriveActive;
     const canOverload =
       validTarget &&
       hit.type === 'enemy' &&
@@ -3608,28 +3696,43 @@ class Game {
     } else if (canBlockOverload) {
       this._onHitscanHit(hit, def, true, 1);
       this._triggerArcBlockOverload(hit.block, def, hit.point);
+    } else if (overdriveActive) {
+      this._onHitscanHit(hit, def, true, 1, def.arcOverdriveDamageMult ?? 2.2);
     } else {
       this._onHitscanHit(hit, def, true, charge);
     }
     if (validTarget && !overloaded) {
       this.arcHitGap = 0;
       this.arcBeamHeld = true;
+      if (this.arcOverdrive) this._arcOverdriveOrigin.copy(hit.point);
     }
-    const beamCharge = overloaded ? 1 : charge;
-    this._setLaserBeam(_vMuzzle, hit.point, beamCharge);
+    const overdriveNow = !!this.arcOverdrive;
+    const beamCharge = overdriveNow || overloaded ? 1 : charge;
+    this._setLaserBeam(_vMuzzle, hit.point, beamCharge, overdriveNow);
+    if (overdriveNow) {
+      // OVERDRIVE fires slightly faster, so the battery drains ~15% quicker.
+      const st = this.launcher.state;
+      if (st && st.cooldown > 0) st.cooldown = def.cooldown / (def.arcOverdriveDrainMult ?? 1.15);
+    }
     if (hit.type !== 'none' && hit.type !== 'water') {
-      const fxColor = beamCharge > 0.55 ? '#ffe9a8' : beamCharge > 0.25 ? '#a9f4ff' : '#8df7ff';
-      this.fx.impactSparks(hit.point, fxColor, 0.35 + beamCharge * 0.55);
+      const fxColor = overdriveNow
+        ? '#fff6d8'
+        : beamCharge > 0.55
+          ? '#ffe9a8'
+          : beamCharge > 0.25
+            ? '#a9f4ff'
+            : '#8df7ff';
+      this.fx.impactSparks(hit.point, fxColor, (overdriveNow ? 0.65 : 0.35) + beamCharge * 0.55);
       if (this.fx.laserImpact && this.elapsed - this.laserImpactT > 0.09) {
         this.laserImpactT = this.elapsed;
         this.fx.laserImpact(hit.point, fxColor);
       }
-      if (beamCharge >= 0.999 && this.fx.impactSparks) {
-        this.fx.impactSparks(hit.point, '#fff3c4', 0.7);
+      if ((beamCharge >= 0.999 || overdriveNow) && this.fx.impactSparks) {
+        this.fx.impactSparks(hit.point, '#fff3c4', overdriveNow ? 0.95 : 0.7);
       }
-      if (beamCharge > 0.55 && this.fx.zapBeam && this.elapsed - this._laserCrackleT > 0.12) {
+      if ((beamCharge > 0.55 || overdriveNow) && this.fx.zapBeam && this.elapsed - this._laserCrackleT > (overdriveNow ? 0.075 : 0.12)) {
         this._laserCrackleT = this.elapsed;
-        this.fx.zapBeam(_vMuzzle, hit.point, 0xffe9a8, 0.085);
+        this.fx.zapBeam(_vMuzzle, hit.point, overdriveNow ? 0xfff6d8 : 0xffe9a8, overdriveNow ? 0.1 : 0.085);
       }
     }
   }
@@ -3698,10 +3801,9 @@ class Game {
       points: null,
     });
 
-    this.arcCharge = 0;
-    this.arcHitGap = 0;
-    this.arcBeamHeld = false;
-    this.arcOverloadCooldown = def.arcOverloadCooldown ?? 0.8;
+    // Keep the charge and open the OVERDRIVE window instead of resetting now.
+    this._arcOverdriveOrigin.copy(_vArcPos);
+    this._startArcOverdrive(def);
   }
 
   // Full charge with only a block in the beam discharges as a block surge so
@@ -3729,10 +3831,13 @@ class Game {
       sub: [{ text: 'BLOCK SURGE', hot: true }],
       points: null,
     });
+    // Blocks end the surge cleanly (no overdrive without an enemy to arc to).
+    this.arcOverdrive = false;
+    this.arcOverdriveT = 0;
     this.arcCharge = 0;
     this.arcHitGap = 0;
     this.arcBeamHeld = false;
-    this.arcOverloadCooldown = def.arcOverloadCooldown ?? 0.8;
+    this.arcOverloadCooldown = def.arcOverloadCooldown ?? 0.7;
   }
 
   _fireRailgun(def) {
@@ -3968,10 +4073,12 @@ class Game {
     return res;
   }
 
-  _onHitscanHit(hit, def, isLaser = false, charge = 0) {
+  _onHitscanHit(hit, def, isLaser = false, charge = 0, rampOverride = null) {
     const p = hit.point;
     const dmgMult = this._damageScale();
-    const ramp = isLaser ? 1 + ((def.arcDamageRamp ?? 1) - 1) * clamp(charge, 0, 1) : 1;
+    const ramp = isLaser
+      ? (rampOverride ?? 1 + ((def.arcDamageRamp ?? 1) - 1) * clamp(charge, 0, 1))
+      : 1;
     switch (hit.type) {
       case 'block': {
         this._applyBlockBulletHit(hit.block, def.damageBlock * dmgMult * ramp, p);
@@ -7089,6 +7196,12 @@ class Game {
       laserCharge: +clamp(this.arcCharge || 0, 0, 1).toFixed(3),
       laserOverloadCount: this.laserOverloadCount || 0,
       laserOverloadCooldown: +Math.max(0, this.arcOverloadCooldown || 0).toFixed(2),
+      laserOverdrive: !!this.arcOverdrive,
+      laserOverdriveT: +Math.max(0, this.arcOverdriveT || 0).toFixed(2),
+      laserOverdriveCount: this.laserOverdriveCount || 0,
+      laserOverdriveChains: this.arcOverdriveChains || 0,
+      laserBattery: +(this.launcher.ammo / Math.max(1, this.launcher.def.magSize)).toFixed(3),
+      laserBatteryPct: Math.round((this.launcher.ammo / Math.max(1, this.launcher.def.magSize)) * 100),
       activeVortices: this.gravity ? this.gravity.activeCount : 0,
       activeVortexCount: this.gravity ? this.gravity.activeCount : 0,
       destroyedTotal: this.world.destroyedCount,

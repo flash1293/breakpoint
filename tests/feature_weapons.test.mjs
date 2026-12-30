@@ -126,13 +126,17 @@ await page.evaluate(() => {
   });
   check('ARC-7: laser selectable and charge state reset on switch', setup.weapon === 'laser', `weapon=${setup.weapon}`);
   check(
-    'ARC-7: config has charge time/ramp/overload/chain tuning',
-    setup.def.arcChargeTime >= 1.1 && setup.def.arcChargeTime <= 1.25 &&
-      setup.def.arcDamageRamp >= 2.4 && setup.def.arcDamageRamp <= 2.8 &&
+    'ARC-7: config has charge time/ramp/overload/chain/overdrive tuning',
+    setup.def.arcChargeTime >= 0.85 && setup.def.arcChargeTime <= 0.95 &&
+      setup.def.arcDamageRamp >= 2.4 && setup.def.arcDamageRamp <= 2.6 &&
+      setup.def.arcGapTolerance >= 0.22 && setup.def.arcGapTolerance <= 0.28 &&
       setup.def.arcOverloadDamage >= 140 && setup.def.arcOverloadDamage <= 180 &&
       setup.def.arcChainDamage >= 65 && setup.def.arcChainDamage <= 85 &&
-      setup.def.arcChainMaxTargets === 4,
-    JSON.stringify({ ct: setup.def.arcChargeTime, ramp: setup.def.arcDamageRamp, burst: setup.def.arcOverloadDamage, chain: setup.def.arcChainDamage }),
+      setup.def.arcChainMaxTargets === 4 &&
+      setup.def.arcOverdriveDuration >= 3.8 && setup.def.arcOverdriveDuration <= 4.2 &&
+      setup.def.arcOverdriveDamageMult >= 2.0 && setup.def.arcOverdriveDamageMult <= 2.4 &&
+      setup.def.arcOverdriveChainInterval >= 0.35 && setup.def.arcOverdriveChainInterval <= 0.45,
+    JSON.stringify({ ct: setup.def.arcChargeTime, ramp: setup.def.arcDamageRamp, burst: setup.def.arcOverloadDamage, chain: setup.def.arcChainDamage, od: setup.def.arcOverdriveDuration }),
   );
   await page.waitForTimeout(380);
 
@@ -244,7 +248,7 @@ await page.evaluate(() => {
     const chargeAfterLoss = bp.state().laserCharge;
     return { midCharge, hudMid, beamScales, beamAfterRelease, chargeAfterLoss };
   });
-  check('ARC-7: continuous hits build charge 0→1 over ~1.2s', partial.midCharge > 0.18 && partial.midCharge < 0.55, `charge@420ms=${partial.midCharge}`);
+  check('ARC-7: continuous hits build charge 0→1 over ~0.9s', partial.midCharge > 0.25 && partial.midCharge < 0.62, `charge@420ms=${partial.midCharge}`);
   check(
     'ARC-7: HUD ARC CHARGE row updates while laser equipped',
     partial.hudMid.hidden === false && /^\d+%$/.test(partial.hudMid.pct) && parseFloat(partial.hudMid.width) > 5 && partial.hudMid.full === false,
@@ -406,6 +410,9 @@ await page.evaluate(() => {
       count: s.laserOverloadCount,
       chargeAfter: s.laserCharge,
       cooldown: s.laserOverloadCooldown,
+      overdrive: s.laserOverdrive,
+      overdriveT: s.laserOverdriveT,
+      overdriveCount: s.laserOverdriveCount,
       primaryDmg: beforePrimary - primary.hp,
       primaryStun: primary.stunT,
       chainDmg: chains.map((e, i) => beforeChains[i] - e.hp),
@@ -417,7 +424,7 @@ await page.evaluate(() => {
     return res;
   });
   const arcScale = overload.scale || 1;
-  check('ARC-7: overload triggers after ~1.2s of continuous enemy hits', overload.sawOverload && overload.elapsed > 900 && overload.elapsed < 1900, `elapsed=${overload.elapsed.toFixed(0)}ms seenCharge=${overload.seenCharge}`);
+  check('ARC-7: overload triggers after ~0.9s of continuous enemy hits', overload.sawOverload && overload.elapsed > 750 && overload.elapsed < 1500, `elapsed=${overload.elapsed.toFixed(0)}ms seenCharge=${overload.seenCharge}`);
   check('ARC-7: primary takes bonus burst (~165) + ~1.5s stun', overload.primaryDmg > 165 * arcScale * 0.95 && overload.primaryStun > 1.0, `dmg=${overload.primaryDmg.toFixed(1)} stun=${overload.primaryStun.toFixed(2)} scale=${arcScale}`);
   check(
     'ARC-7: chain lightning hits up to 4 nearby enemies (~75 each) + ~0.8s stun',
@@ -427,7 +434,11 @@ await page.evaluate(() => {
     `dmg=${overload.chainDmg.map((d) => d.toFixed(0)).join(',')} stun=${overload.chainStun.map((t) => t.toFixed(2)).join(',')}`,
   );
   check('ARC-7: out-of-range enemy is not chained', overload.farDmg === 0, `farDmg=${overload.farDmg}`);
-  check('ARC-7: overload resets charge and starts ~0.8s internal cooldown', overload.chargeAfter === 0 && overload.cooldown > 0.5 && overload.cooldown <= 0.8, `charge=${overload.chargeAfter} cd=${overload.cooldown}`);
+  check(
+    'ARC-7: overload keeps full charge and enters OVERDRIVE window',
+    overload.chargeAfter === 1 && overload.overdrive === true && overload.overdriveT > 3.0 && overload.overdriveT <= 4.0 && overload.overdriveCount === 1 && overload.cooldown === 0,
+    `charge=${overload.chargeAfter} od=${overload.overdrive} t=${overload.overdriveT} count=${overload.overdriveCount}`,
+  );
   check('ARC-7: overload count increments and toast fires', overload.count === 1 && /ARC OVERLOAD/.test(overload.toast), `count=${overload.count}`);
 
   // ---- charge/build reset on switch, reload, death; still cools/reloads ------
@@ -491,7 +502,7 @@ await page.evaluate(() => {
   check('ARC-7: charge builds before switch', resets.built > 0.12, `built=${resets.built}`);
   check('ARC-7: weapon switch resets charge/count and hides HUD row', resets.afterSwitch.charge === 0 && resets.afterSwitch.count === 0 && resets.afterSwitch.hudHidden === true, JSON.stringify(resets.afterSwitch));
   check('ARC-7: reload resets charge and hides beam', resets.built2 > 0.1 && resets.reloadOk === true && resets.afterReload.charge === 0 && resets.afterReload.beam === false && resets.afterReload.reloading === true, JSON.stringify({ built2: resets.built2, ...resets.afterReload }));
-  check('ARC-7: laser still cools/reloads to full mag (~1.7s)', resets.reloadDone.ammo === resets.reloadDone.max && resets.reloadDone.reloading === false && resets.reloadDone.elapsed >= 1500 && resets.reloadDone.elapsed <= 2300, JSON.stringify(resets.reloadDone));
+  check('ARC-7: laser still cools/reloads to full battery (~2.1s)', resets.reloadDone.ammo === resets.reloadDone.max && resets.reloadDone.reloading === false && resets.reloadDone.elapsed >= 1700 && resets.reloadDone.elapsed <= 2700, JSON.stringify(resets.reloadDone));
   check('ARC-7: death resets charge/count/cooldown and hides beam', resets.afterDeath.charge === 0 && resets.afterDeath.count === 0 && resets.afterDeath.cooldown === 0 && resets.afterDeath.beam === false, JSON.stringify(resets.afterDeath));
 
   // restart after forced death to restore playing state + helpers
