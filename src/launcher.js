@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WEAPONS, WEAPON_ORDER } from './config.js';
+import { createWeaponMaterials, createWeaponLabelGeometry, WEAPON_LABEL_CELLS } from './weapon_materials.js';
 
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
@@ -496,22 +497,8 @@ export class Launcher {
   // =========================================================================
 
   _createMaterials() {
-    const std = (opts) => new THREE.MeshStandardMaterial({ fog: false, ...opts });
-    this.mats = {
-      body: std({ color: 0x3d4639, roughness: 0.5, metalness: 0.32 }),
-      bodyDark: std({ color: 0x262c25, roughness: 0.55, metalness: 0.3 }),
-      dark: std({ color: 0x191b1f, roughness: 0.44, metalness: 0.5 }),
-      steel: std({ color: 0x878e93, roughness: 0.34, metalness: 0.72 }),
-      rubber: std({ color: 0x141413, roughness: 0.92, metalness: 0.02 }),
-      orange: std({ color: 0xff7a2c, roughness: 0.42, metalness: 0.18, emissive: 0xff4b0a, emissiveIntensity: 0.55 }),
-      lens: std({ color: 0x3a1a06, roughness: 0.3, metalness: 0.1, emissive: 0xffb23d, emissiveIntensity: 3.0 }),
-      cream: std({ color: 0xd8cfbb, roughness: 0.7, metalness: 0.05 }),
-      cyan: std({ color: 0x0c3c46, roughness: 0.28, metalness: 0.15, emissive: 0x4fe9ff, emissiveIntensity: 3.0 }),
-      cyanDim: std({ color: 0x123f49, roughness: 0.36, metalness: 0.2, emissive: 0x2ec8e0, emissiveIntensity: 1.1 }),
-      amber: std({ color: 0x3a2a06, roughness: 0.3, metalness: 0.2, emissive: 0xffc45a, emissiveIntensity: 3.0 }),
-      violet: std({ color: 0x1b0c38, roughness: 0.3, metalness: 0.15, emissive: 0xa67dff, emissiveIntensity: 3.0 }),
-      violetDim: std({ color: 0x241348, roughness: 0.38, metalness: 0.18, emissive: 0x7c5cff, emissiveIntensity: 1.2 }),
-    };
+    // Shared, cached procedural material kit (see weapon_materials.js).
+    this.mats = createWeaponMaterials();
   }
 
   _flashSprite(root, pose) {
@@ -570,6 +557,10 @@ export class Launcher {
     add(zCyl(0.089, 0.089, 0.026, m.orange), 0, 0, 0.14);
     add(zCyl(0.108, 0.09, 0.1, m.dark), 0, 0, 0.385);
     add(zCyl(0.112, 0.112, 0.028, m.steel), 0, 0, 0.332);
+    // copper heat-exchanger windings + hazard warning band + receiver label
+    add(zCyl(0.091, 0.091, 0.05, m.copper), 0, 0, 0.235);
+    add(zCyl(0.087, 0.087, 0.028, m.hazard), 0, 0, -0.46);
+    add(new THREE.Mesh(createWeaponLabelGeometry(WEAPON_LABEL_CELLS.rocket, 0.105, 0.028), m.label), -0.1015, -0.006, -0.02, 0, -Math.PI / 2, 0);
 
     // top rail + iron sights
     add(box(0.055, 0.034, 0.56, m.dark), 0, 0.102, -0.07);
@@ -614,23 +605,24 @@ export class Launcher {
     add(box(0.026, 0.086, 0.032, m.steel), 0, 0.155, -0.31);
     add(box(0.018, 0.018, 0.028, m.lens), 0, 0.202, -0.31);
 
-    // handguard with hazard vent slits
+    // handguard with amber vent slits
     add(box(0.095, 0.092, 0.27, m.bodyDark), 0, 0.012, -0.335);
     for (let i = 0; i < 3; i++) {
-      add(box(0.012, 0.015, 0.085, m.orange), 0.052, 0.038 - i * 0.027, -0.335);
+      add(box(0.012, 0.015, 0.085, m.amberPaint), 0.052, 0.038 - i * 0.027, -0.335);
       add(box(0.012, 0.015, 0.085, m.dark), -0.052, 0.038 - i * 0.027, -0.335);
     }
     add(box(0.05, 0.034, 0.34, m.dark), 0, -0.055, -0.28);
 
-    // barrel + muzzle brake
+    // barrel + copper solenoid + muzzle brake
     add(zCyl(0.03, 0.03, 0.38, m.steel, 12), 0, 0.02, -0.46);
+    add(zCyl(0.0345, 0.0345, 0.085, m.copper, 12), 0, 0.02, -0.44);
     add(zCyl(0.052, 0.056, 0.1, m.dark, 12), 0, 0.02, -0.665);
-    add(zCyl(0.058, 0.058, 0.022, m.orange, 12), 0, 0.02, -0.62);
+    add(zCyl(0.058, 0.058, 0.022, m.amberPaint, 12), 0, 0.02, -0.62);
     add(zCyl(0.04, 0.04, 0.03, m.steel, 12), 0, 0.02, -0.6);
 
     // magazine (slightly angled forward)
     add(box(0.065, 0.24, 0.115, m.steel), 0, -0.155, -0.065, 0.2, 0, 0);
-    add(box(0.072, 0.032, 0.122, m.orange), 0, -0.262, -0.043, 0.2, 0, 0);
+    add(box(0.072, 0.032, 0.122, m.amberPaint), 0, -0.262, -0.043, 0.2, 0, 0);
     add(box(0.012, 0.1, 0.06, m.dark), 0.036, -0.15, -0.066, 0.2, 0, 0);
     add(box(0.012, 0.1, 0.06, m.dark), -0.036, -0.15, -0.066, 0.2, 0, 0);
 
@@ -644,10 +636,11 @@ export class Launcher {
     add(box(0.064, 0.13, 0.035, m.rubber), 0, 0.0, 0.418);
     add(box(0.022, 0.03, 0.17, m.steel), 0, 0.085, 0.34);
 
-    // receiver accents
-    add(box(0.012, 0.018, 0.13, m.orange), 0.055, 0.064, -0.02);
-    add(box(0.012, 0.018, 0.13, m.orange), -0.055, 0.064, -0.02);
+    // receiver accents + designation label
+    add(box(0.012, 0.018, 0.13, m.amberPaint), 0.055, 0.064, -0.02);
+    add(box(0.012, 0.018, 0.13, m.amberPaint), -0.055, 0.064, -0.02);
     add(box(0.013, 0.04, 0.07, m.steel), 0.055, 0.03, 0.055);
+    add(new THREE.Mesh(createWeaponLabelGeometry(WEAPON_LABEL_CELLS.nailer, 0.095, 0.026), m.label), -0.0575, 0.02, 0.115, 0, -Math.PI / 2, 0);
 
     return {};
   }
@@ -665,7 +658,8 @@ export class Launcher {
     // barrel
     add(zCyl(0.112, 0.102, 0.42, m.dark, 20), 0, 0.01, -0.36);
     add(zCyl(0.118, 0.118, 0.03, m.orange, 20), 0, 0.01, -0.5);
-    add(zCyl(0.115, 0.115, 0.022, m.cream, 20), 0, 0.01, -0.435);
+    add(zCyl(0.115, 0.115, 0.022, m.hazard, 20), 0, 0.01, -0.435);
+    add(zCyl(0.117, 0.117, 0.045, m.copper, 20), 0, 0.01, -0.383);
     add(zCyl(0.12, 0.138, 0.095, m.steel, 20), 0, 0.01, -0.6);
 
     // revolving drum (rotates one chamber per shot)
@@ -679,7 +673,7 @@ export class Launcher {
     const drumRingR = zCyl(0.141, 0.141, 0.028, m.steel, 20);
     drumRingR.position.z = 0.155;
     drum.add(drumRingR);
-    const hub = zCyl(0.045, 0.045, 0.365, m.orange, 12);
+    const hub = zCyl(0.045, 0.045, 0.365, m.copper, 12);
     drum.add(hub);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
@@ -705,10 +699,13 @@ export class Launcher {
     add(box(0.045, 0.022, 0.13, m.dark), 0, -0.098, 0.12);
     add(box(0.02, 0.06, 0.026, m.steel), 0, -0.108, 0.1, -0.32, 0, 0);
 
-    // side accents
+    // side accents, hazard strips + designation label
     add(box(0.014, 0.03, 0.14, m.orange), 0.066, 0.03, 0.19);
     add(box(0.014, 0.03, 0.14, m.orange), -0.066, 0.03, 0.19);
+    add(box(0.012, 0.018, 0.09, m.hazard), 0.066, 0.064, 0.19);
+    add(box(0.012, 0.018, 0.09, m.hazard), -0.066, 0.064, 0.19);
     add(box(0.016, 0.085, 0.09, m.steel), 0.066, -0.025, 0.14);
+    add(new THREE.Mesh(createWeaponLabelGeometry(WEAPON_LABEL_CELLS.grenade, 0.105, 0.027), m.label), -0.0615, -0.032, 0.22, 0, -Math.PI / 2, 0);
 
     return { drum, drumTarget: 0 };
   }
@@ -719,17 +716,18 @@ export class Launcher {
     // main housing
     add(box(0.15, 0.16, 0.5, m.body), 0, 0.02, 0.05);
     add(box(0.12, 0.05, 0.28, m.bodyDark), 0, 0.125, 0.08);
-    // twin launch tubes
+    // twin launch tubes with induction coils
     for (const ty of [0.045, 0.145]) {
       add(zCyl(0.072, 0.072, 0.56, m.dark, 16), -0.005, ty, -0.3);
-      add(zCyl(0.08, 0.08, 0.035, m.orange, 16), -0.005, ty, -0.55);
+      add(zCyl(0.08, 0.08, 0.035, m.violetPaint, 16), -0.005, ty, -0.55);
       add(zCyl(0.074, 0.074, 0.02, m.steel, 16), -0.005, ty, -0.585);
+      add(zCyl(0.076, 0.076, 0.075, m.copper, 16), -0.005, ty, -0.36);
       // missile nose glow peeking out
-      add(zCyl(0.045, 0.03, 0.03, m.cyanDim, 12), -0.005, ty, -0.596);
+      add(zCyl(0.045, 0.03, 0.03, m.violetDim, 12), -0.005, ty, -0.596);
     }
-    // side targeting pod with cyan lens
+    // side targeting pod with violet lens
     add(box(0.07, 0.115, 0.22, m.bodyDark), 0.105, 0.075, -0.12);
-    add(zCyl(0.036, 0.036, 0.03, m.cyan, 12), 0.105, 0.08, -0.24);
+    add(zCyl(0.036, 0.036, 0.03, m.violet, 12), 0.105, 0.08, -0.24);
     // top carry handle / sight rail
     add(box(0.05, 0.035, 0.34, m.dark), 0, 0.205, 0.0);
     add(box(0.035, 0.075, 0.045, m.dark), 0, 0.18, 0.18);
@@ -740,9 +738,10 @@ export class Launcher {
     add(box(0.02, 0.055, 0.026, m.steel), 0, -0.102, 0.1, -0.32, 0, 0);
     add(box(0.08, 0.11, 0.16, m.bodyDark), 0, 0.02, 0.36);
     add(box(0.095, 0.135, 0.035, m.rubber), 0, -0.005, 0.455);
-    // hazard accents
-    add(box(0.012, 0.025, 0.14, m.orange), 0.077, 0.05, 0.12);
-    add(box(0.012, 0.025, 0.14, m.orange), -0.077, 0.05, 0.12);
+    // violet accent strips + designation label
+    add(box(0.012, 0.025, 0.14, m.violetPaint), 0.077, 0.05, 0.12);
+    add(box(0.012, 0.025, 0.14, m.violetPaint), -0.077, 0.05, 0.12);
+    add(new THREE.Mesh(createWeaponLabelGeometry(WEAPON_LABEL_CELLS.seeker, 0.1, 0.027), m.label), -0.0765, -0.02, 0.1, 0, -Math.PI / 2, 0);
     return {};
   }
 
@@ -753,10 +752,12 @@ export class Launcher {
     add(box(0.105, 0.15, 0.36, m.body), 0, 0.02, 0.14);
     add(box(0.09, 0.11, 0.15, m.bodyDark), 0, 0.02, 0.36);
     add(box(0.102, 0.145, 0.03, m.rubber), 0, 0.02, 0.442);
-    // glowing energy cell cylinder on the side
+    // glowing energy cell cylinder on the side, held by copper coils
     add(zCyl(0.048, 0.048, 0.24, m.cyanDim, 14), 0.078, 0.01, 0.12);
     add(zCyl(0.054, 0.054, 0.026, m.steel, 14), 0.078, 0.01, 0.0);
     add(zCyl(0.054, 0.054, 0.026, m.steel, 14), 0.078, 0.01, 0.24);
+    add(zCyl(0.056, 0.056, 0.035, m.copper, 14), 0.078, 0.01, 0.06);
+    add(zCyl(0.056, 0.056, 0.035, m.copper, 14), 0.078, 0.01, 0.18);
     // emitter housing
     add(box(0.12, 0.13, 0.36, m.bodyDark), 0, 0.035, -0.17);
     add(box(0.13, 0.035, 0.22, m.dark), 0, 0.105, -0.17);
@@ -764,10 +765,10 @@ export class Launcher {
     add(box(0.035, 0.045, 0.44, m.steel), -0.048, 0.055, -0.42);
     add(box(0.035, 0.045, 0.44, m.steel), 0.048, 0.055, -0.42);
     add(box(0.085, 0.022, 0.36, m.dark), 0, 0.025, -0.42);
-    // focusing coils glowing cyan
+    // focusing coils glowing cyan between copper winding collars
     for (let i = 0; i < 4; i++) {
       add(zCyl(0.052, 0.052, 0.024, m.cyan, 14), 0, 0.055, -0.32 - i * 0.085);
-      add(zCyl(0.062, 0.062, 0.014, m.steel, 14), 0, 0.055, -0.354 - i * 0.085);
+      add(zCyl(0.062, 0.062, 0.022, m.copper, 14), 0, 0.055, -0.354 - i * 0.085);
     }
     // muzzle emitter lens
     add(zCyl(0.034, 0.034, 0.03, m.cyan, 14), 0, 0.055, -0.64);
@@ -781,9 +782,10 @@ export class Launcher {
     add(box(0.066, 0.18, 0.085, m.rubber), 0, -0.14, 0.15, -0.26, 0, 0);
     add(box(0.04, 0.02, 0.12, m.dark), 0, -0.08, 0.1);
     add(box(0.018, 0.05, 0.024, m.steel), 0, -0.09, 0.085, -0.32, 0, 0);
-    // orange hazard bands
-    add(box(0.016, 0.028, 0.1, m.orange), 0.064, 0.07, -0.11);
-    add(box(0.016, 0.028, 0.1, m.orange), -0.064, 0.07, -0.11);
+    // hazard bands + designation label
+    add(box(0.016, 0.028, 0.1, m.hazard), 0.064, 0.07, -0.11);
+    add(box(0.016, 0.028, 0.1, m.hazard), -0.064, 0.07, -0.11);
+    add(new THREE.Mesh(createWeaponLabelGeometry(WEAPON_LABEL_CELLS.laser, 0.11, 0.026), m.label), -0.054, 0.035, 0.17, 0, -Math.PI / 2, 0);
     return {};
   }
 
@@ -800,21 +802,27 @@ export class Launcher {
     add(box(0.045, 0.075, 1.05, m.steel), 0.062, 0.055, -0.72);
     add(box(0.19, 0.09, 0.22, m.dark), 0, 0.055, -0.34);
     for (let i = 0; i < 5; i++) {
-      add(zCyl(0.075, 0.075, 0.045, m.amber, 14), 0, 0.055, -0.42 - i * 0.13);
+      add(zCyl(0.075, 0.075, 0.045, m.amberHot, 14), 0, 0.055, -0.42 - i * 0.13);
       add(zCyl(0.088, 0.088, 0.016, m.steel, 14), 0, 0.055, -0.49 - i * 0.13);
     }
     add(zCyl(0.05, 0.065, 0.12, m.dark, 14), 0, 0.055, -1.18);
-    add(zCyl(0.03, 0.03, 0.06, m.amber, 12), 0, 0.055, -1.27);
-    // top scope + side capacitor
+    add(zCyl(0.03, 0.03, 0.06, m.amberHot, 12), 0, 0.055, -1.27);
+    // copper collars clamping the twin rails
+    add(box(0.055, 0.09, 0.055, m.copper), -0.062, 0.055, -1.06);
+    add(box(0.055, 0.09, 0.055, m.copper), 0.062, 0.055, -1.06);
+    // top scope + side capacitor + copper coil pack
     add(box(0.075, 0.075, 0.28, m.dark), 0, 0.18, -0.02);
-    add(zCyl(0.038, 0.038, 0.06, m.amber, 12), 0, 0.18, -0.17);
-    add(box(0.07, 0.12, 0.3, m.violetDim), 0.13, 0.02, 0.02);
-    add(zCyl(0.055, 0.055, 0.26, m.amber, 14), -0.115, 0.02, 0.02);
+    add(zCyl(0.038, 0.038, 0.06, m.amberHot, 12), 0, 0.18, -0.17);
+    add(box(0.07, 0.12, 0.3, m.copper), 0.13, 0.02, 0.02);
+    add(zCyl(0.055, 0.055, 0.26, m.copper, 14), -0.115, 0.02, 0.02);
+    add(zCyl(0.057, 0.057, 0.018, m.amberHot, 14), -0.115, 0.02, -0.115);
+    add(zCyl(0.057, 0.057, 0.018, m.amberHot, 14), -0.115, 0.02, 0.155);
     // grip, trigger, under-rail brace
     add(box(0.075, 0.19, 0.095, m.rubber), 0, -0.16, 0.18, -0.24, 0, 0);
     add(box(0.045, 0.022, 0.13, m.dark), 0, -0.092, 0.12);
     add(box(0.02, 0.058, 0.026, m.steel), 0, -0.102, 0.1, -0.32, 0, 0);
     add(box(0.09, 0.05, 0.5, m.bodyDark), 0, -0.06, -0.56);
+    add(new THREE.Mesh(createWeaponLabelGeometry(WEAPON_LABEL_CELLS.railgun, 0.1, 0.026), m.label), -0.0765, 0.02, 0.24, 0, -Math.PI / 2, 0);
     return {};
   }
 
@@ -832,26 +840,30 @@ export class Launcher {
     add(zCyl(0.2, 0.2, 0.065, m.steel, 20), 0, 0.03, -0.64);
     add(zCyl(0.185, 0.185, 0.055, m.violet, 20), 0, 0.03, -0.78);
     add(zCyl(0.16, 0.18, 0.1, m.steel, 20), 0, 0.03, -0.9);
-    // exposed singularity core in a side cradle
+    // exposed singularity core in a side cradle, ringed by copper coils
     add(zCyl(0.09, 0.09, 0.34, m.violetDim, 16), -0.19, 0.03, -0.08);
     add(zCyl(0.11, 0.11, 0.035, m.steel, 16), -0.19, 0.03, -0.25);
     add(zCyl(0.11, 0.11, 0.035, m.steel, 16), -0.19, 0.03, 0.09);
+    add(zCyl(0.096, 0.096, 0.05, m.copper, 16), -0.19, 0.03, -0.15);
+    add(zCyl(0.096, 0.096, 0.05, m.copper, 16), -0.19, 0.03, -0.015);
     add(zCyl(0.065, 0.065, 0.22, m.violet, 14), 0.19, 0.03, -0.02);
     // top targeting rail + optic
     add(box(0.055, 0.04, 0.48, m.dark), 0, 0.17, -0.04);
     add(box(0.09, 0.07, 0.14, m.bodyDark), 0, 0.21, 0.06);
     add(box(0.045, 0.045, 0.05, m.violet), 0, 0.21, -0.02);
-    // under-barrel canisters
+    // under-barrel canisters wrapped in a copper winding sleeve
     add(zCyl(0.07, 0.07, 0.42, m.violetDim, 14), 0, -0.155, -0.24);
     add(zCyl(0.075, 0.075, 0.04, m.steel, 14), 0, -0.155, -0.46);
     add(zCyl(0.075, 0.075, 0.04, m.steel, 14), 0, -0.155, -0.02);
+    add(zCyl(0.0735, 0.0735, 0.2, m.copper, 14), 0, -0.155, -0.24);
     // grip + trigger
     add(box(0.072, 0.19, 0.095, m.rubber), 0, -0.17, 0.18, -0.25, 0, 0);
     add(box(0.044, 0.022, 0.13, m.dark), 0, -0.098, 0.12);
     add(box(0.02, 0.058, 0.026, m.steel), 0, -0.108, 0.1, -0.32, 0, 0);
-    // hazard trim
-    add(box(0.015, 0.028, 0.12, m.amber), 0.115, 0.07, 0.18);
-    add(box(0.015, 0.028, 0.12, m.amber), -0.115, 0.07, 0.18);
+    // cyan trim + designation label
+    add(box(0.015, 0.028, 0.12, m.cyan), 0.115, 0.07, 0.18);
+    add(box(0.015, 0.028, 0.12, m.cyan), -0.115, 0.07, 0.18);
+    add(new THREE.Mesh(createWeaponLabelGeometry(WEAPON_LABEL_CELLS.gravity, 0.11, 0.03), m.label), -0.1115, 0.02, 0.22, 0, -Math.PI / 2, 0);
     return {};
   }
 }
