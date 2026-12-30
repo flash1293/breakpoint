@@ -183,10 +183,23 @@ try {
     `peak=${stress.stats.peakActiveSfx} active=${stress.stats.activeSfx} dropped=${stress.stats.droppedSfx}`);
 
   // Wait out the longest tail (~3.8 s) and confirm every tracked voice cleaned up.
-  await page.waitForTimeout(4400);
-  const settled = await page.evaluate(() => window.__BREAKPOINT__.game.audio.getDebugStats());
-  check('SFX tails finish and clean up (no runaway voices/timers)', settled.activeSfx === 0 && settled.activeTails === 0 && settled.peakActiveSfx <= 128,
-    `active=${settled.activeSfx} tails=${settled.activeTails} created=${settled.createdSfx} peak=${settled.peakActiveSfx}`);
+  // Pause the run so background enemies/district events cannot schedule new SFX
+  // while we measure that the stress burst's own voices and tails drain.
+  await page.evaluate(() => window.__BREAKPOINT__.game.pauseRun());
+  let settled = null;
+  try {
+    await page.waitForFunction(() => {
+      const stats = window.__BREAKPOINT__.game.audio.getDebugStats();
+      return stats.activeSfx === 0 && stats.activeTails === 0;
+    }, null, { timeout: 10000 });
+  } catch (err) {}
+  settled = await page.evaluate(() => {
+    const audio = window.__BREAKPOINT__.game.audio;
+    const stats = audio.getDebugStats();
+    return { ...stats, pruneTimerPending: audio._sfxPruneTimer !== null };
+  });
+  check('SFX tails finish and clean up (no runaway voices/timers)', settled.activeSfx === 0 && settled.activeTails === 0 && settled.peakActiveSfx <= 128 && settled.pruneTimerPending === false,
+    `active=${settled.activeSfx} tails=${settled.activeTails} timer=${settled.pruneTimerPending} created=${settled.createdSfx} peak=${settled.peakActiveSfx}`);
 
   // Mute / unmute.
   await page.evaluate(() => window.__BREAKPOINT__.game.audio.setMuted(true));

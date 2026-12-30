@@ -3459,7 +3459,6 @@ class Game {
     this.launcher.getMuzzleWorld(_vMuzzle);
     this.fx.impactSparks(_vMuzzle, '#ffe0a0', 0.5);
     this.fx.tracer(_vMuzzle, hit.point);
-    if (this.launcher.reloading) this.audio.reload(def.reloadTime);
   }
 
   _resetArcState(resetCount = false) {
@@ -3514,24 +3513,32 @@ class Game {
     const hit = this._castHitscan(_vOrigin, _vDir, def.range);
     const validTarget = hit.type === 'enemy' || hit.type === 'block';
     const charge = clamp(this.arcCharge, 0, 1);
+    const fullCharge = charge >= 0.999 && this.arcOverloadCooldown <= 0;
     const canOverload =
       validTarget &&
       hit.type === 'enemy' &&
       hit.enemy &&
       hit.enemy.alive &&
-      this.arcOverloadCooldown <= 0 &&
-      charge >= 0.999;
+      fullCharge;
+    const canBlockOverload =
+      hit.type === 'block' &&
+      hit.block &&
+      fullCharge;
+    const overloaded = canOverload || canBlockOverload;
     if (canOverload) {
       this._onHitscanHit(hit, def, true, 1);
       this._triggerArcOverload(hit.enemy, def, hit.point);
+    } else if (canBlockOverload) {
+      this._onHitscanHit(hit, def, true, 1);
+      this._triggerArcBlockOverload(hit.block, def, hit.point);
     } else {
       this._onHitscanHit(hit, def, true, charge);
     }
-    if (validTarget && !canOverload) {
+    if (validTarget && !overloaded) {
       this.arcHitGap = 0;
       this.arcBeamHeld = true;
     }
-    const beamCharge = canOverload ? 1 : charge;
+    const beamCharge = overloaded ? 1 : charge;
     this._setLaserBeam(_vMuzzle, hit.point, beamCharge);
     if (hit.type !== 'none' && hit.type !== 'water') {
       const fxColor = beamCharge > 0.55 ? '#ffe9a8' : beamCharge > 0.25 ? '#a9f4ff' : '#8df7ff';
@@ -3614,6 +3621,37 @@ class Game {
       points: null,
     });
 
+    this.arcCharge = 0;
+    this.arcHitGap = 0;
+    this.arcBeamHeld = false;
+    this.arcOverloadCooldown = def.arcOverloadCooldown ?? 0.8;
+  }
+
+  // Full charge with only a block in the beam discharges as a block surge so
+  // the HUD cannot sit on OVERLOAD forever with no enemy to chain.
+  _triggerArcBlockOverload(block, def, hitPoint = null) {
+    if (!block) return;
+    const dmgMult = this._damageScale();
+    this.laserOverloadCount = (this.laserOverloadCount || 0) + 1;
+    _vArcPos.copy(hitPoint || block.pos);
+    const burst = (def.arcOverloadDamage ?? 165) * dmgMult;
+    this._applyBlockBulletHit(block, burst, _vArcPos.clone());
+    if (this.fx.zapBeam) this.fx.zapBeam(_vMuzzle, _vArcPos, 0xffe9a8, 0.18);
+    if (this.fx.sonicRing) this.fx.sonicRing(_vArcPos, 3.6, 0xffe9a8);
+    if (this.fx.laserImpact) this.fx.laserImpact(_vArcPos, '#fff3c4');
+    if (this.fx.impactSparks) this.fx.impactSparks(_vArcPos, '#fff3c4', 1.35);
+    if (this.fx.enemyLightPulse) this.fx.enemyLightPulse(_vArcPos, '#ffe9a8', 2.0, 0.3);
+    if (typeof this.audio.arcOverload === 'function') this.audio.arcOverload();
+    else if (this.audio.laserShot) this.audio.laserShot();
+    this._rumble(0.55, 0.4, 140);
+    this.player.addShake(0.42);
+    this.fovKick = Math.max(this.fovKick, 2.2);
+    this.screenFlash = Math.max(this.screenFlash, 0.2);
+    this.hud.toast({
+      site: 'ARC OVERLOAD',
+      sub: [{ text: 'BLOCK SURGE', hot: true }],
+      points: null,
+    });
     this.arcCharge = 0;
     this.arcHitGap = 0;
     this.arcBeamHeld = false;
@@ -3765,7 +3803,6 @@ class Game {
       }
     }
     this.screenFlash = Math.max(this.screenFlash, 0.16);
-    if (this.launcher.reloading) this.audio.reload(def.reloadTime);
   }
 
   _fireGravity(def) {
@@ -3789,7 +3826,6 @@ class Game {
     this.gravity.spawn(_vOrigin, _vDir, def);
     this.launcher.getMuzzleWorld(_vMuzzle);
     this.fx.muzzle(_vMuzzle, _vDir);
-    if (this.launcher.reloading) this.audio.reload(def.reloadTime);
   }
 
   _castHitscan(origin, dir, range) {

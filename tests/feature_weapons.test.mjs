@@ -280,6 +280,87 @@ await page.evaluate(() => {
     JSON.stringify(hudFull),
   );
 
+  // ---- full charge on a block discharges as a block surge (HUD cannot stick) --
+  const blockOverload = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const T = window.__T;
+    T.clear(g);
+    T.disableProps(g);
+    const st = g.launcher.states.laser;
+    const blocks = [...g.world.blocks.values()].filter(
+      (b) => b && b.pos && b.pos.z > 18 && b.pos.z < 62 && Math.abs(b.pos.x) < 45 && b.pos.y > 0.5 && b.pos.y < 5,
+    );
+    let target = null;
+    let targetFrom = null;
+    const dirs = [[0, 7], [0, -7], [7, 0], [-7, 0], [0, 9], [0, -9], [9, 0], [-9, 0]];
+    outer: for (const b of blocks) {
+      for (const [ox, oz] of dirs) {
+        const px = b.pos.x + ox;
+        const pz = b.pos.z + oz;
+        if (Math.abs(px) > 60 || pz > 66 || pz < -660) continue;
+        const gy = g.world.groundHeightAt(px, pz);
+        if (Math.abs(gy) > 0.1) continue;
+        bp.setPlayer(px, pz, 0, 0);
+        T.aim(g, b.pos.x, b.pos.y, b.pos.z);
+        g.camera.updateMatrixWorld(true);
+        const origin = g.camera.position.clone();
+        const dir = g.camera.getWorldDirection(origin.clone());
+        const hit = g._castHitscan(origin, dir, 115);
+        if (hit.type === 'block' && hit.block && hit.block.key === b.key) {
+          target = b;
+          targetFrom = [px, pz];
+          break outer;
+        }
+      }
+    }
+    T.prep(g, 0, 62, 0, 1.62, 52);
+    if (!target) return { ok: false, tried: blocks.length };
+    bp.setPlayer(targetFrom[0], targetFrom[1], 0, 0);
+    T.aim(g, target.pos.x, target.pos.y, target.pos.z);
+    g.camera.updateMatrixWorld(true);
+    target.hp = 100000;
+    target.maxHp = 100000;
+    st.ammo = 80;
+    st.cooldown = 0;
+    st.reloading = false;
+    st.switchT = 0;
+    g._resetArcState(true);
+    g.arcCharge = 1;
+    g.arcBeamHeld = true;
+    g.arcHitGap = 0;
+    g.arcOverloadCooldown = 0;
+    await new Promise((r) => setTimeout(r, 40));
+    const row = document.getElementById('arc-charge');
+    const hudBefore = { full: row.classList.contains('full'), pct: document.getElementById('arc-charge-pct').textContent };
+    const countBefore = bp.state().laserOverloadCount;
+    const fired = g.tryFire();
+    const after = {
+      dmg: 100000 - target.hp,
+      charge: bp.state().laserCharge,
+      cooldown: bp.state().laserOverloadCooldown,
+      countDelta: bp.state().laserOverloadCount - countBefore,
+      scale: g._damageScale(),
+    };
+    await new Promise((r) => setTimeout(r, 50));
+    const hudAfter = { full: row.classList.contains('full'), pct: document.getElementById('arc-charge-pct').textContent };
+    g._resetArcState(true);
+    st.ammo = st.def.magSize;
+    st.cooldown = 0;
+    st.reloading = false;
+    T.prep(g, 0, 62, 0, 1.62, 52);
+    return { ok: true, fired, hudBefore, hudAfter, ...after };
+  });
+  const boScale = blockOverload.scale || 1;
+  check(
+    'ARC-7: full charge on a block discharges a block surge and clears OVERLOAD HUD',
+    blockOverload.ok && blockOverload.fired && blockOverload.hudBefore.full && blockOverload.hudBefore.pct === 'OVERLOAD' &&
+      blockOverload.dmg >= 160 * boScale && blockOverload.dmg <= 215 * boScale &&
+      blockOverload.charge === 0 && blockOverload.cooldown > 0.5 && blockOverload.countDelta === 1 &&
+      !blockOverload.hudAfter.full && blockOverload.hudAfter.pct !== 'OVERLOAD',
+    JSON.stringify(blockOverload),
+  );
+
   // ---- natural charge → ARC OVERLOAD burst + chain lightning + stuns + cooldown
   const overload = await page.evaluate(async () => {
     const bp = window.__BREAKPOINT__;
@@ -628,6 +709,10 @@ await page.evaluate(() => {
     T.clear(g);
     T.prep(g, 0, 62, 0, 1.62, 30);
     const st = g.launcher.states.railgun;
+    const audio = g.audio;
+    const origReload = audio.reload;
+    let reloadSfx = 0;
+    audio.reload = (...args) => { reloadSfx++; return origReload.apply(audio, args); };
     st.ammo = st.def.magSize;
     st.reloading = false;
     st.reloadT = 0;
@@ -636,6 +721,7 @@ await page.evaluate(() => {
       st.cooldown = 0;
       if (g.tryFire()) fired++;
     }
+    const autoReloadSfx = reloadSfx;
     const afterMag = { fired, ammo: g.launcher.ammo, reloading: g.launcher.reloading };
     // switch/reload hides beam immediately
     st.ammo = 4;
@@ -643,7 +729,9 @@ await page.evaluate(() => {
     st.cooldown = 0;
     g.tryFire();
     const beamBeforeReload = g.railCore.visible;
+    const beforeManualSfx = reloadSfx;
     const reloadOk = bp.reload();
+    const manualReloadSfx = reloadSfx - beforeManualSfx;
     const afterReloadStart = { reloadOk, beam: g.railCore.visible, reloading: g.launcher.reloading };
     let relElapsed = 0;
     while (relElapsed < 2800 && g.launcher.reloading) {
@@ -662,11 +750,13 @@ await page.evaluate(() => {
     const beamAfterSwitch = g.railCore.visible;
     bp.selectWeapon('railgun');
     await new Promise((r) => setTimeout(r, 360));
-    return { afterMag, beamBeforeReload, afterReloadStart, done, beamAfterShot, beamAfterSwitch };
+    audio.reload = origReload;
+    return { afterMag, beamBeforeReload, afterReloadStart, done, beamAfterShot, beamAfterSwitch, autoReloadSfx, manualReloadSfx };
   });
   check('M-99: 5 shots exhaust mag and trigger reload', ammoReload.afterMag.fired === 5 && ammoReload.afterMag.ammo === 0 && ammoReload.afterMag.reloading === true, JSON.stringify(ammoReload.afterMag));
   check('M-99: manual reload hides beam and completes to full mag (~2.1s)', ammoReload.beamBeforeReload && ammoReload.afterReloadStart.reloadOk && !ammoReload.afterReloadStart.beam && ammoReload.afterReloadStart.reloading && ammoReload.done.ammo === 5 && !ammoReload.done.reloading, JSON.stringify({ start: ammoReload.afterReloadStart, done: ammoReload.done }));
   check('M-99: switching weapons hides rail beam', ammoReload.beamAfterShot && !ammoReload.beamAfterSwitch, `shot=${ammoReload.beamAfterShot} switch=${ammoReload.beamAfterSwitch}`);
+  check('M-99: auto reload plays one reload SFX on final shell; manual reload plays one', ammoReload.autoReloadSfx === 1 && ammoReload.manualReloadSfx === 1, `auto=${ammoReload.autoReloadSfx} manual=${ammoReload.manualReloadSfx}`);
 
   // ---- ADS FOV + visor for railgun ------------------------------------------
   const ads = await page.evaluate(async () => {
@@ -787,6 +877,44 @@ await page.evaluate(() => {
     JSON.stringify({ mag: select.def.magSize, vr: select.def.vortexRadius, dur: select.def.vortexDuration, ie: select.def.implodeEnemyDamage }),
   );
 
+  // ---- final shell auto reload plays exactly one reload SFX -------------------
+  const reloadSfx = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const audio = g.audio;
+    const origReload = audio.reload;
+    let calls = 0;
+    audio.reload = (...args) => { calls++; return origReload.apply(audio, args); };
+    const st = g.launcher.states.gravity;
+    st.ammo = 1;
+    st.cooldown = 0;
+    st.reloading = false;
+    st.reloadT = 0;
+    const fired = g.tryFire();
+    const autoCalls = calls;
+    const autoReloading = st.reloading;
+    const autoAmmo = st.ammo;
+    st.reloading = false;
+    st.reloadT = 0;
+    st.ammo = 2;
+    st.cooldown = 0;
+    const beforeManual = calls;
+    const manual = bp.reload();
+    const manualCalls = calls - beforeManual;
+    st.reloading = false;
+    st.reloadT = 0;
+    st.ammo = st.def.magSize;
+    st.cooldown = 0;
+    g.gravity.clear();
+    audio.reload = origReload;
+    return { fired, autoCalls, autoReloading, autoAmmo, manual, manualCalls };
+  });
+  check(
+    'GRV-2: auto reload plays one reload SFX on final shell; manual reload plays one',
+    reloadSfx.fired && reloadSfx.autoCalls === 1 && reloadSfx.autoReloading && reloadSfx.autoAmmo === 0 && reloadSfx.manual && reloadSfx.manualCalls === 1,
+    JSON.stringify(reloadSfx),
+  );
+
   // ---- projectile creates vortex at impact -----------------------------------
   const launch = await page.evaluate(async () => {
     const bp = window.__BREAKPOINT__;
@@ -875,6 +1003,31 @@ await page.evaluate(() => {
     'GRV-2: vortex tick DoT (~20–28/s) damages enemies inside radius',
     pull.dot.every((d) => d >= 12 && d <= 40),
     `dot=${pull.dot.map((d) => d.toFixed(1)).join(',')}`,
+  );
+
+  // ---- heavy pull resist matches documented ratios (incl. air multiplier) ----
+  const pullRatios = await page.evaluate(() => {
+    const g = window.__BREAKPOINT__.game;
+    const center = g.player.pos.clone().set(0, 1.3, 52);
+    const v = { pos: center, radius: 9, def: { vortexPullSpeed: 11 } };
+    const world = { wallMinZ: -624, wallMaxZ: 69, groundHeightAt: () => 0, sphereHit: () => false };
+    const run = (typeId, ground) => {
+      const e = { typeId, ground, pos: center.clone().set(0, 1.3, 57.5), radius: 1, spec: { centerH: 1.3 }, vel: null, root: null };
+      const d0 = Math.hypot(e.pos.x - center.x, e.pos.z - center.z);
+      g.gravity._pullEnemy(e, v, 0.1, world, false);
+      return d0 - Math.hypot(e.pos.x - center.x, e.pos.z - center.z);
+    };
+    const bruteGround = run('brute', true);
+    return {
+      vulture: run('vulture', false) / bruteGround,
+      magcrane: run('magcrane', true) / bruteGround,
+      giant: run('giant', true) / bruteGround,
+    };
+  });
+  check(
+    'GRV-2: elite pull resistance matches documented ratios (vulture/magcrane ~0.65, giant ~0.35)',
+    Math.abs(pullRatios.vulture - 0.65) < 0.02 && Math.abs(pullRatios.magcrane - 0.65) < 0.02 && Math.abs(pullRatios.giant - 0.35) < 0.02,
+    `vulture=${pullRatios.vulture.toFixed(3)} magcrane=${pullRatios.magcrane.toFixed(3)} giant=${pullRatios.giant.toFixed(3)}`,
   );
 
   // ---- final implosion: enemy + player falloff + cleanup ---------------------
@@ -981,6 +1134,34 @@ await page.evaluate(() => {
     return { fired, vort: bp.state().activeVortices, weapon: bp.state().weapon };
   });
   check('GRV-2: launcher works after run reset', postReset.fired && postReset.vort >= 1 && postReset.weapon === 'gravity', JSON.stringify(postReset));
+}
+
+// Nailer auto-reload SFX must also fire exactly once on the final round.
+{
+  const nailerReload = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    bp.selectWeapon('nailer');
+    await new Promise((r) => setTimeout(r, 360));
+    const audio = g.audio;
+    const origReload = audio.reload;
+    let calls = 0;
+    audio.reload = (...args) => { calls++; return origReload.apply(audio, args); };
+    const st = g.launcher.states.nailer;
+    st.ammo = 1;
+    st.cooldown = 0;
+    st.reloading = false;
+    st.reloadT = 0;
+    const fired = g.tryFire();
+    const reloading = g.launcher.reloading;
+    audio.reload = origReload;
+    st.reloading = false;
+    st.reloadT = 0;
+    st.ammo = st.def.magSize;
+    st.cooldown = 0;
+    return { fired, reloading, calls };
+  });
+  check('Nailer: auto reload plays exactly one reload SFX on final round', nailerReload.fired && nailerReload.reloading && nailerReload.calls === 1, JSON.stringify(nailerReload));
 }
 
 check('zero console/page errors', errs.length === 0, errs.slice(0, 4).join(' | '));

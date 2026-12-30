@@ -1123,6 +1123,7 @@ export class AudioEngine {
     this._sfxBlastTimes = [];
     this._sfxCurves = {};
     this._sfxPruneAt = -1;
+    this._sfxPruneTimer = null;
     this._sfxStats = { created: 0, dropped: 0, blasts: 0, peakActive: 0 };
     this._debugAnalyserSinks = [];
 
@@ -2950,25 +2951,73 @@ export class AudioEngine {
     return curve;
   }
 
-  _sfxPrune() {
+  _releaseSfx(src) {
+    if (!src) return;
+    if (this._sfxSources) this._sfxSources.delete(src);
+    if (this._sfxTailSources) this._sfxTailSources.delete(src);
+    try { src.onended = null; } catch (err) {}
+    try { src.stop(this.ctx ? this.ctx.currentTime : 0); } catch (err) {}
+    try { src.disconnect(); } catch (err) {}
+    const nodes = src._sfxNodes;
+    src._sfxNodes = null;
+    if (nodes) {
+      for (const node of nodes) {
+        if (!node) continue;
+        try { node.disconnect(); } catch (err) {}
+      }
+    }
+  }
+
+  _clearSfxPruneTimer() {
+    if (this._sfxPruneTimer !== null) {
+      clearTimeout(this._sfxPruneTimer);
+      this._sfxPruneTimer = null;
+    }
+  }
+
+  // Bounded rearm while voices exist: clears expired tail/source bookkeeping
+  // even when onended lags or no new sound is created. Stops once empty.
+  _scheduleSfxPrune() {
+    if (this._sfxPruneTimer !== null) return;
     if (!this.ctx || !this._sfxSources || this._sfxSources.size === 0) return;
+    if (this._offlineRender) return;
+    if (this.ctx.state && this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    let earliest = Infinity;
+    for (const src of this._sfxSources) {
+      const stopAt = src && src._sfxStopAt;
+      if (Number.isFinite(stopAt) && stopAt < earliest) earliest = stopAt;
+    }
+    const wait = (Number.isFinite(earliest) ? earliest + 0.07 - now : 0.25) * 1000;
+    const delay = Math.max(30, Math.min(250, wait));
+    const timer = setTimeout(() => {
+      if (this._sfxPruneTimer === timer) this._sfxPruneTimer = null;
+      this._sfxPrune();
+      this._scheduleSfxPrune();
+    }, delay);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+    this._sfxPruneTimer = timer;
+  }
+
+  _sfxPrune() {
+    if (!this.ctx || !this._sfxSources) return;
     const now = this.ctx.currentTime;
     this._sfxPruneAt = now;
     for (const src of Array.from(this._sfxSources)) {
-      if (!src || !src._sfxStopAt || src._sfxStopAt >= now - 0.05) continue;
-      this._sfxSources.delete(src);
-      if (this._sfxTailSources) this._sfxTailSources.delete(src);
-      try { src.onended = null; } catch (err) {}
-      try { src.stop(now); } catch (err) {}
-      try { src.disconnect(); } catch (err) {}
-      const nodes = src._sfxNodes;
-      if (nodes) {
-        for (const node of nodes) {
-          try { node.disconnect(); } catch (err) {}
-        }
-        src._sfxNodes = null;
+      if (!src) {
+        this._sfxSources.delete(src);
+        continue;
+      }
+      const stopAt = Number(src._sfxStopAt);
+      if (Number.isFinite(stopAt) && stopAt >= now - 0.05) continue;
+      this._releaseSfx(src);
+    }
+    if (this._sfxTailSources) {
+      for (const src of Array.from(this._sfxTailSources)) {
+        if (!this._sfxSources.has(src)) this._sfxTailSources.delete(src);
       }
     }
+    if (this._sfxSources.size === 0) this._clearSfxPruneTimer();
   }
 
   _sfxAllow(tier = 0, tail = false) {
@@ -3008,19 +3057,10 @@ export class AudioEngine {
       if (this._sfxSources && this._sfxSources.size > stats.peakActive) stats.peakActive = this._sfxSources.size;
     }
     src.onended = () => {
-      if (this._sfxSources) this._sfxSources.delete(src);
-      if (this._sfxTailSources) this._sfxTailSources.delete(src);
-      try { src.onended = null; } catch (err) {}
-      try { src.disconnect(); } catch (err) {}
-      const list = src._sfxNodes;
-      src._sfxNodes = null;
-      if (list) {
-        for (const node of list) {
-          if (!node) continue;
-          try { node.disconnect(); } catch (err) {}
-        }
-      }
+      this._releaseSfx(src);
+      if (this._sfxSources && this._sfxSources.size === 0) this._clearSfxPruneTimer();
     };
+    this._scheduleSfxPrune();
   }
 
   _sfxNoise(o = {}) {
@@ -3275,6 +3315,7 @@ export class AudioEngine {
 
   /** Debug snapshot of SFX voice pool, context and master state. */
   getDebugStats() {
+    this._sfxPrune();
     return {
       ready: this.ready,
       contextState: this.ctx ? this.ctx.state : 'none',

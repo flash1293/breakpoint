@@ -1,14 +1,16 @@
 import * as THREE from 'three';
-import { ARENA, CANAL, CHAIN_WINDOW, MAX_CHAIN } from './config.js';
+import { ARENA, CANAL, CHAIN_WINDOW, MAX_CHAIN, WEAPONS } from './config.js';
 
 const clamp = THREE.MathUtils.clamp;
-const MAX_VORTICES = 2;
+const MAX_VORTICES = Math.max(1, WEAPONS.gravity?.maxVortices ?? 2);
+const AIR_PULL_MULT = 1.15; // direct air pull before elite resistance
 const PULL_RESIST = {
   giant: 0.35,
   behemoth: 0.35,
   carrier: 0.35,
   magcrane: 0.65,
-  vulture: 0.65,
+  // Air pulls multiply by AIR_PULL_MULT, so pre-divide to land on ~0.65.
+  vulture: 0.65 / AIR_PULL_MULT,
 };
 
 const _tmp = new THREE.Vector3();
@@ -433,7 +435,7 @@ export class GravitySystem {
       e.pos.y = fy;
     } else {
       const d3 = Math.max(0.05, dist3);
-      const move = Math.min(d3, speed * 1.15);
+      const move = Math.min(d3, speed * AIR_PULL_MULT);
       const nx = clamp(e.pos.x + (dx / d3) * move, -64, 64);
       const nz = clamp(e.pos.z + (dz / d3) * move, wallMinZ, wallMaxZ);
       const nyRaw = e.pos.y + (dy / d3) * move;
