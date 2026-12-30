@@ -69,6 +69,7 @@ async function isolateField(page) {
     g._updateExpansionSpawns = () => {};
     g._updateWeaponSupplies = () => {};
     en._ensureLiveSectionPressure = () => {};
+    if (g.districts) g.districts.setEnabled(false);
     g.hurtPlayer = () => false;
     for (let i = en.pending.length - 1; i >= 0; i--) en._removePending(i, false);
     for (const e of [...en.enemies]) if (e.alive) en._despawnEnemy(e);
@@ -831,7 +832,7 @@ try {
       const ang = (i / normalCap) * Math.PI * 2;
       const r = 10 + (i % 5) * 3.2;
       const x = Math.max(-40, Math.min(40, t.x + Math.cos(ang) * r));
-      const z = t.z + Math.sin(ang) * r;
+      const z = Math.max(g.world.zMin + 4, Math.min(g.world.zMax - 4, t.z + Math.sin(ang) * r));
       const id = bp.spawnEnemy(i % 4 === 0 ? 'scout' : 'trooper', x, null, z);
       if (id != null) placed++;
     }
