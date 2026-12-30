@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ARENA, CANAL, CELL, CHUNK_LEN, DISTRICTS, ENEMIES, NUM_CHUNKS } from './config.js';
 import { mulberry32 } from './textures.js';
 import { EXPANSION_PLUGINS, EXPANSION_PLUGIN_LIST } from './expansions/index.js';
+import { getEnemyMaterialKit } from './enemy_materials.js';
 
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
@@ -232,6 +233,10 @@ export class EnemySystem {
     this._buildAreas();
 
     this._buildShared();
+
+    // Shared procedural detail maps for every enemy material (bounded kit).
+    this.enemyMaterials = getEnemyMaterialKit();
+    this.enemyMaterials.prepareShared(this.mats, this.orbMats);
   }
 
   _rr(a, b) {
@@ -280,13 +285,15 @@ export class EnemySystem {
       toneMapped: false,
     });
 
+    // Base colors are lifted slightly so the multiplied detail maps stay
+    // readable under night lighting while keeping each material's role/hue.
     this.mats = {
-      body: new THREE.MeshStandardMaterial({ color: 0x2c3239, roughness: 0.5, metalness: 0.5 }),
-      dark: new THREE.MeshStandardMaterial({ color: 0x171a1e, roughness: 0.45, metalness: 0.55 }),
-      steel: new THREE.MeshStandardMaterial({ color: 0x8f989f, roughness: 0.34, metalness: 0.7 }),
-      rotor: new THREE.MeshStandardMaterial({ color: 0x20252b, roughness: 0.5, metalness: 0.35 }),
-      armor: new THREE.MeshStandardMaterial({ color: 0x4a525a, roughness: 0.55, metalness: 0.42 }),
-      tire: new THREE.MeshStandardMaterial({ color: 0x121417, roughness: 0.85, metalness: 0.05 }),
+      body: new THREE.MeshStandardMaterial({ color: 0x5a6775, roughness: 0.5, metalness: 0.5 }),
+      dark: new THREE.MeshStandardMaterial({ color: 0x47515c, roughness: 0.45, metalness: 0.55 }),
+      steel: new THREE.MeshStandardMaterial({ color: 0xc6d0d8, roughness: 0.34, metalness: 0.7 }),
+      rotor: new THREE.MeshStandardMaterial({ color: 0x46505a, roughness: 0.5, metalness: 0.35 }),
+      armor: new THREE.MeshStandardMaterial({ color: 0x8a98a6, roughness: 0.55, metalness: 0.42 }),
+      tire: new THREE.MeshStandardMaterial({ color: 0x2c3138, roughness: 0.85, metalness: 0.05 }),
       glowWhite: new THREE.MeshStandardMaterial({ color: 0xfff6e0, emissive: 0xffe2a6, emissiveIntensity: 2.4, roughness: 0.3 }),
     };
 
@@ -4672,6 +4679,9 @@ export class EnemySystem {
     else if (spec.critter) visual = this._buildCritterMesh(typeId);
     else if (ground) visual = this._buildWalkerMesh(typeId);
     else visual = this._buildDroneMesh(typeId);
+    // Central material detail pass: applies shared procedural maps to every
+    // opaque MeshStandardMaterial while keeping transparent FX materials intact.
+    this.enemyMaterials.upgradeVisual(visual.root, typeId);
     const startPos = new THREE.Vector3(pos.x, pos.y, pos.z);
     visual.root.position.copy(startPos);
     visual.root.scale.setScalar(0.01);
