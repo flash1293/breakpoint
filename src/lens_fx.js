@@ -59,16 +59,22 @@ const LENS_CSS = `
 `;
 
 // Base map: splat size (fraction of canvas width), alpha, lifetime seconds and
-// flat-layer alpha multiplier (used for dirt-level weighting).
+// flat-layer alpha multiplier (used for dirt-level weighting). Dynamic grime
+// clears out in a few seconds after the last hit (heavy splats last longest,
+// light dust/water wipes first) so the visor recovers quickly once safe.
 const SPLAT_DEFS = {
-  soot: { size: [0.1, 0.24], alpha: [0.34, 0.58], life: [12, 19], weight: 1.0 },
-  mud: { size: [0.08, 0.2], alpha: [0.34, 0.6], life: [12, 18], weight: 1.0 },
-  oil: { size: [0.11, 0.26], alpha: [0.22, 0.42], life: [15, 20], weight: 0.85 },
-  water: { size: [0.06, 0.17], alpha: [0.16, 0.34], life: [10, 14], weight: 0.6 },
-  dust: { size: [0.09, 0.22], alpha: [0.14, 0.3], life: [10, 16], weight: 0.75 },
-  speck: { size: [0.045, 0.11], alpha: [0.14, 0.28], life: [9, 13], weight: 0.45 },
-  streak: { size: [0.16, 0.38], alpha: [0.18, 0.36], life: [10, 16], weight: 0.7 },
+  soot: { size: [0.1, 0.24], alpha: [0.34, 0.58], life: [3.6, 5.2], weight: 1.0 },
+  mud: { size: [0.08, 0.2], alpha: [0.34, 0.6], life: [3.4, 4.8], weight: 1.0 },
+  oil: { size: [0.11, 0.26], alpha: [0.22, 0.42], life: [4.0, 5.4], weight: 0.85 },
+  water: { size: [0.06, 0.17], alpha: [0.16, 0.34], life: [2.6, 3.6], weight: 0.6 },
+  dust: { size: [0.09, 0.22], alpha: [0.14, 0.3], life: [2.6, 3.8], weight: 0.75 },
+  speck: { size: [0.045, 0.11], alpha: [0.14, 0.28], life: [2.2, 3.4], weight: 0.45 },
+  streak: { size: [0.16, 0.38], alpha: [0.18, 0.36], life: [2.6, 4.0], weight: 0.7 },
 };
+// Dynamic splat lifetime bounds: long enough to read during a firefight, short
+// enough that a cleared visor recovers within ~6-7s of calm.
+const MIN_SPLAT_LIFE = 0.8;
+const MAX_SPLAT_LIFE = 8;
 
 function makeCanvas(w, h) {
   const c = document.createElement('canvas');
@@ -294,7 +300,7 @@ export class LensFX {
         alpha: 0.4,
         rot: 0,
         age: 0,
-        life: 14,
+        life: 4.5,
       });
     }
   }
@@ -465,7 +471,7 @@ export class LensFX {
     slot.alpha = clamp(alpha, 0.05, 0.9);
     slot.rot = rot === null ? Math.random() * Math.PI * 2 : rot;
     slot.age = 0;
-    slot.life = clamp(life, 3, 24);
+    slot.life = clamp(life, MIN_SPLAT_LIFE, MAX_SPLAT_LIFE);
     this.splatsAdded++;
     this.lastAdd = type;
     this._dirty = true;
@@ -694,7 +700,7 @@ export class LensFX {
     const def = SPLAT_DEFS.water;
     const x = clamp(rnd(0.05, 0.95), 0.06, 0.94);
     const y = clamp(rnd(0.12, 0.86), 0.1, 0.9);
-    this._addSplat('water', x, y, rnd(def.size[0], def.size[1]) * 0.8, rnd(0.14, 0.26), rnd(8, 12));
+    this._addSplat('water', x, y, rnd(def.size[0], def.size[1]) * 0.8, rnd(0.14, 0.26), rnd(def.life[0], def.life[1]));
     this._refreshDirt();
     return 1;
   }

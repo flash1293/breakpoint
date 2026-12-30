@@ -274,11 +274,24 @@ try {
     const bp = window.__BREAKPOINT__;
     const g = bp.game;
     const en = g.enemies;
+    // Track every rAF gap across the hold completion so a transition freeze
+    // (the old synchronous pending/top-up materialisation burst) is caught.
+    const gaps = [];
+    let lastTs = performance.now();
+    let tracking = true;
+    const gapStart = performance.now();
+    (function trackGap() {
+      const now = performance.now();
+      gaps.push([Math.round(now - gapStart), +(now - lastTs).toFixed(1), g.state]);
+      lastTs = now;
+      if (tracking) requestAnimationFrame(trackGap);
+    })();
     bp.setHoldProgress(1);
     const t0 = performance.now();
     while (performance.now() - t0 < 1600 && g.state !== 'cleared') {
       await new Promise((r) => setTimeout(r, 20));
     }
+    const clearedDelayMs = Math.round(performance.now() - gapStart);
     if (g.state !== 'cleared') return { error: 'not-cleared', state: g.state };
     const tgt = g.world.target;
     const baseY = g._extraction ? g._extraction.baseY : 0;
@@ -291,13 +304,16 @@ try {
       const cam = g.camera;
       const fwd = cam.position.clone().set(0, 0, -1).applyQuaternion(cam.quaternion);
       const ex = g._extraction;
-      const look = ex ? { x: ex.lookX, y: ex.lookY, z: ex.lookZ } : { x: tgt.x, y: baseY, z: tgt.z };
+      const player = g.player;
       let distSum = 0;
       let maxD = 0;
       let finite = true;
       let rootDrift = 0;
       let faceDotSum = 0;
       let faceCount = 0;
+      let enemyYSum = 0;
+      let enemyYCount = 0;
+      let enemyMaxY = -Infinity;
       const dists = {};
       for (const e of en.enemies) {
         if (!e.alive) continue;
@@ -307,6 +323,9 @@ try {
         const d = Math.hypot(dx, dz);
         dists[e.id] = d;
         distSum += d;
+        enemyYSum += e.pos.y;
+        enemyYCount++;
+        if (e.pos.y > enemyMaxY) enemyMaxY = e.pos.y;
         if (d > maxD) maxD = d;
         if (!Number.isFinite(e.pos.x) || !Number.isFinite(e.pos.y) || !Number.isFinite(e.pos.z)) finite = false;
         if (e.root) {
@@ -326,21 +345,25 @@ try {
       for (const p of en.pending) seen.add(p.typeId);
       if (ex && ex.topUpTypes) Object.assign(topUpTypes, ex.topUpTypes);
       topUpQueuedMax = Math.max(topUpQueuedMax, ex ? ex.topUpQueued || 0 : 0);
-      const lx = look.x - cam.position.x;
-      const ly = look.y - cam.position.y;
-      const lz = look.z - cam.position.z;
-      const ll = Math.hypot(lx, ly, lz) || 1;
-      const lookDot = (fwd.x * lx + fwd.y * ly + fwd.z * lz) / ll;
       samples.push({
         t: +g.clearTimer.toFixed(2),
         cam: [cam.position.x, cam.position.y, cam.position.z],
         quat: [cam.quaternion.x, cam.quaternion.y, cam.quaternion.z, cam.quaternion.w],
+        fwd: [fwd.x, fwd.y, fwd.z],
+        player: [player.pos.x, player.pos.y, player.pos.z],
         fov: cam.fov,
-        angle: ex ? ex.panAngle : null,
-        look: [look.x, look.y, look.z],
+        yaw: player.yaw,
+        pitch: player.pitch,
+        yawSweep: ex ? ex.yawSweep : 0,
+        pitchDown: ex ? ex.pitchDown : 0,
+        playerInBeam: ex ? ex.playerInBeam : false,
+        beamDist: ex ? ex.beamDist : 999,
+        camOffsetXZ: ex ? ex.camOffsetXZ : 999,
         alive: en.count,
         pending: en.pending.length,
         total: en.count + en.pending.length,
+        enemyMeanY: enemyYCount ? enemyYSum / enemyYCount : null,
+        enemyMaxY: enemyYCount ? enemyMaxY : null,
         topUpRemaining: ex ? ex.topUpRemaining : 0,
         topUpQueued: ex ? ex.topUpQueued : 0,
         distSum,
@@ -349,11 +372,14 @@ try {
         finite,
         rootDrift,
         faceDot: faceCount ? faceDotSum / faceCount : null,
-        lookDot,
-        playerY: g.player.pos.y,
       });
       await new Promise((r) => setTimeout(r, 110));
     }
+    tracking = false;
+    await new Promise((r) => setTimeout(r, 40));
+    const clearedGaps = gaps.filter((row) => row[0] >= clearedDelayMs - 80);
+    const maxGap = clearedGaps.reduce((m, row) => Math.max(m, row[1]), 0);
+    const sortedGaps = [...clearedGaps].sort((a, b) => b[1] - a[1]).slice(0, 4);
     return {
       samples,
       seen: [...seen],
@@ -363,6 +389,10 @@ try {
       target: { x: tgt.x, z: tgt.z },
       duration: Math.round(performance.now() - tStart),
       endState: g.state,
+      clearedDelayMs,
+      maxGap,
+      sortedGaps,
+      framesAfterClear: clearedGaps.length,
     };
   });
 
@@ -374,40 +404,61 @@ try {
   const maxTotalPan = Math.max(...samples.map((s) => s.total));
   const maxRootDrift = Math.max(...samples.map((s) => s.rootDrift));
   const finiteAll = samples.every((s) => s.finite);
-  let maxCamSpan = 0;
-  for (const s of samples) {
-    for (const q of samples) {
-      const d = Math.hypot(s.cam[0] - q.cam[0], s.cam[1] - q.cam[1], s.cam[2] - q.cam[2]);
-      if (d > maxCamSpan) maxCamSpan = d;
-    }
-  }
-  const camXs = samples.map((s) => s.cam[0]);
-  const minCamX = Math.min(...camXs);
-  const maxCamX = Math.max(...camXs);
+  const maxBeamDist = Math.max(...samples.map((s) => s.beamDist));
+  const maxCamOffsetXZ = Math.max(...samples.map((s) => s.camOffsetXZ));
+  const allInBeam = samples.length > 0 && samples.every((s) => s.playerInBeam && s.beamDist <= 2.4);
+  const allCamOnPlayer = samples.length > 0 && samples.every((s) => s.camOffsetXZ <= 0.35);
+  const camBeamDistMax = Math.max(...samples.map((s) => Math.hypot(s.cam[0] - pan.target.x, s.cam[2] - pan.target.z)));
+  const camRise = last ? last.cam[1] - baseY : 0;
+  const playerRise = last ? last.player[1] - baseY : 0;
   const oriChange = first && last ? quatAngle(first.quat, last.quat) : 0;
-  const midSamples = samples.filter((s) => s.t >= 1.0 && s.t <= 4.3);
-  const fovSane = midSamples.length > 0 && midSamples.every((s) => s.fov >= 59 && s.fov <= 68.5);
+  const yawTotal = last ? last.yawSweep : 0;
+  const yawMonotonic = samples.every((s, i) => i === 0 || s.yawSweep >= samples[i - 1].yawSweep - 1e-6);
+  const finalPitch = last ? last.pitch : 0;
+  const finalFwdY = last ? last.fwd[1] : 0;
+  const midSamples = samples.filter((s) => s.t >= 1.0 && s.t <= 4.2);
+  const fovSane = midSamples.length > 0 && midSamples.every((s) => s.fov >= 64 && s.fov <= 70) && samples.every((s) => s.fov >= 62 && s.fov <= 70);
   const fovMid = midSamples.length ? midSamples[Math.floor(midSamples.length / 2)].fov : null;
-  const finalElev = last ? last.cam[1] - baseY : 0;
-  const finalHoriz = last ? Math.hypot(last.cam[0] - pan.target.x, last.cam[2] - pan.target.z) : 0;
-  const finalLookDot = last ? last.lookDot : 0;
   const trend = distanceTrend(samples, 1.4, 3.8);
   const faceDots = samples.map((s) => s.faceDot).filter((v) => Number.isFinite(v));
   const meanFaceDot = faceDots.length ? faceDots.reduce((a, b) => a + b, 0) / faceDots.length : 0;
+  // Once the lift has carried the player above the low 4-10m air band.
+  const lateSamples = samples.filter((s) => s.t >= 3.2);
+  const lateBelow = lateSamples
+    .filter((s) => s.enemyMeanY !== null)
+    .map((s) => s.player[1] - s.enemyMeanY);
+  const minBelow = lateBelow.length ? Math.min(...lateBelow) : 0;
+  const lateEnemiesAbovePlayer = lateSamples.filter((s) => s.enemyMaxY !== null && s.enemyMaxY > s.player[1] - 2).length;
+  const panAliveEnds = last ? last.alive : 0;
 
   check(
-    'pan: cleared cinematic starts and samples a wide camera arc',
-    samples.length >= 20 && maxCamSpan > 14 && oriChange > 0.12 && minCamX < -4 && maxCamX > 6,
-    `samples=${samples.length} span=${maxCamSpan.toFixed(1)}m ori=${oriChange.toFixed(2)}rad x=[${minCamX.toFixed(1)}, ${maxCamX.toFixed(1)}]`,
+    'pan: cleared pan starts immediately with no transition freeze (rAF gaps bounded)',
+    pan.clearedDelayMs <= 400 && pan.maxGap <= 400 && pan.framesAfterClear >= 20 && samples.length >= 20 && first.t <= 0.35,
+    `clearDelay=${pan.clearedDelayMs}ms maxGap=${pan.maxGap}ms frames=${pan.framesAfterClear} worst=${JSON.stringify(pan.sortedGaps)} firstT=${first ? first.t : 'n/a'}`,
   );
   check(
-    'pan: camera rises to elevated 3/4 view aimed at the Core/horde',
-    finalElev >= 15 && finalElev <= 30 && finalHoriz >= 12 && finalHoriz <= 32 && finalLookDot > 0.9 && last.look[0] === pan.target.x && last.look[2] === pan.target.z,
-    `elev=${finalElev.toFixed(1)} horiz=${finalHoriz.toFixed(1)} lookDot=${finalLookDot.toFixed(3)} look=${last.look.map((v) => v.toFixed(1)).join(',')}`,
+    'pan: player stays anchored inside the tractor beam while lifting straight up',
+    allInBeam && camBeamDistMax <= 2.4 && maxBeamDist <= 2.4 && camRise >= 15 && camRise <= 26 && playerRise >= 14 && playerRise <= 24,
+    `beamDistMax=${maxBeamDist.toFixed(2)} camBeamMax=${camBeamDistMax.toFixed(2)} camRise=${camRise.toFixed(1)} playerRise=${playerRise.toFixed(1)} inBeam=${allInBeam}`,
   );
   check(
-    'pan: FOV widens to aerial lens (~60-68) through the sweep',
-    fovSane,
+    'pan: camera stays attached to the player eye (no detached aerial sweep)',
+    allCamOnPlayer && maxCamOffsetXZ <= 0.35,
+    `maxOffsetXZ=${maxCamOffsetXZ.toFixed(3)}m onPlayer=${allCamOnPlayer}`,
+  );
+  check(
+    'pan: view slowly yaw-rotates widely and tilts down over the courtyard',
+    yawMonotonic && yawTotal >= 2.0 && yawTotal <= 6.5 && oriChange > 0.5 && finalPitch <= -0.5 && finalPitch >= -0.85 && finalFwdY <= -0.55 && finalFwdY >= -0.85,
+    `yaw=${yawTotal.toFixed(2)}rad monotonic=${yawMonotonic} ori=${oriChange.toFixed(2)} pitch=${finalPitch.toFixed(2)} fwdY=${finalFwdY.toFixed(2)}`,
+  );
+  check(
+    'pan: converging horde sits below the lifted player during the pan',
+    lateBelow.length >= 10 && minBelow >= 8 && lateEnemiesAbovePlayer === 0 && panAliveEnds >= 18,
+    `belowSamples=${lateBelow.length} minBelow=${minBelow.toFixed(1)}m above=${lateEnemiesAbovePlayer} aliveEnd=${panAliveEnds}`,
+  );
+  check(
+    'pan: FOV widens gently (~66-70) and settles before victory',
+    fovSane && fovMid !== null && fovMid >= 66 && fovMid <= 69,
     `mid=${fovMid ? fovMid.toFixed(1) : 'n/a'} first=${first ? first.fov.toFixed(1) : 'n/a'} last=${last ? last.fov.toFixed(1) : 'n/a'}`,
   );
   check(
@@ -504,15 +555,16 @@ try {
       }
       for (const p of en.pending) typesSeen.add(p.typeId);
       if (ex && ex.topUpTypes) Object.assign(topUpTypes, ex.topUpTypes);
-      const look = ex ? { x: ex.lookX, y: ex.lookY, z: ex.lookZ } : { x: tgt.x, y: baseY, z: tgt.z };
-      const lx = look.x - cam.position.x;
-      const ly = look.y - cam.position.y;
-      const lz = look.z - cam.position.z;
-      const ll = Math.hypot(lx, ly, lz) || 1;
       samples.push({
         t: +g.clearTimer.toFixed(2),
         cam: [cam.position.x, cam.position.y, cam.position.z],
+        player: [g.player.pos.x, g.player.pos.y, g.player.pos.z],
         fov: cam.fov,
+        pitch: g.player.pitch,
+        yawSweep: ex ? ex.yawSweep : 0,
+        playerInBeam: ex ? ex.playerInBeam : false,
+        beamDist: ex ? ex.beamDist : 999,
+        camOffsetXZ: ex ? ex.camOffsetXZ : 999,
         alive: en.count,
         pending: en.pending.length,
         total: en.count + en.pending.length,
@@ -522,7 +574,6 @@ try {
         distSum,
         finite,
         faceDot: faceCount ? faceDotSum / faceCount : null,
-        lookDot: (fwd.x * lx + fwd.y * ly + fwd.z * lz) / ll,
       });
       await new Promise((r) => setTimeout(r, 110));
     }
@@ -550,6 +601,9 @@ try {
   const topupTrend = distanceTrend(tSamples, 1.5, 3.9);
   const tFinite = tSamples.every((s) => s.finite);
   const tLast = tSamples[tSamples.length - 1];
+  // debug forceWin starts from the menu spawn, so the tractor yank into the
+  // beam finishes inside the first second of the pan.
+  const tInBeam = tSamples.filter((s) => s.t >= 0.8);
   const fpsVal = topupPan.fps ? topupPan.fps.frames / (topupPan.fps.ms / 1000) : 0;
   check(
     'top-up: forceWin with empty field queues 18-26 mixed perimeter enemies',
@@ -569,9 +623,16 @@ try {
       : 'no-trend',
   );
   check(
-    'top-up: enemies finite and pan frames aimed at the Core/horde',
-    tFinite && tLast && tLast.lookDot > 0.9 && tLast.cam[1] - topupPan.baseY >= 15,
-    `finite=${tFinite} lookDot=${tLast ? tLast.lookDot.toFixed(3) : 'n/a'} elev=${tLast ? (tLast.cam[1] - topupPan.baseY).toFixed(1) : 'n/a'}`,
+    'top-up: enemies finite and the player rides the beam looking down over the horde',
+    tFinite &&
+      tLast &&
+      tInBeam.length >= 10 &&
+      tInBeam.every((s) => s.playerInBeam && s.beamDist <= 2.4 && s.camOffsetXZ <= 0.35) &&
+      tInBeam.every((s) => Math.hypot(s.cam[0] - topupPan.target.x, s.cam[2] - topupPan.target.z) <= 2.4) &&
+      tLast.pitch <= -0.5 &&
+      tLast.yawSweep >= 2.0 &&
+      tLast.cam[1] - topupPan.baseY >= 15,
+    `finite=${tFinite} pitch=${tLast ? tLast.pitch.toFixed(2) : 'n/a'} yaw=${tLast ? tLast.yawSweep.toFixed(2) : 'n/a'} beamDist=${tLast ? tLast.beamDist.toFixed(2) : 'n/a'} camOffXZ=${tLast ? tLast.camOffsetXZ.toFixed(2) : 'n/a'} elev=${tLast ? (tLast.cam[1] - topupPan.baseY).toFixed(1) : 'n/a'}`,
   );
   check('perf: cleared pan with converging horde stays interactive', fpsVal >= 15, `${fpsVal.toFixed(1)} fps (${topupPan.fps ? topupPan.fps.frames : 0} frames / ${topupPan.fps ? topupPan.fps.ms : 0}ms)`);
 
@@ -664,6 +725,19 @@ try {
       pending: en.pending.length,
       coreCleared: !!en.areaAtZ(g.world.target.z)?.cleared,
     };
+    // Track rAF gaps from the hold completion through the materialisation ramp.
+    const gaps = [];
+    const gT0 = performance.now();
+    let gLast = gT0;
+    const tracker = { gaps, stop: false };
+    window.__pendingGapTracker = tracker;
+    const track = () => {
+      const now = performance.now();
+      gaps.push([Math.round(now - gT0), +(now - gLast).toFixed(1), g.state]);
+      gLast = now;
+      if (!tracker.stop) requestAnimationFrame(track);
+    };
+    requestAnimationFrame(track);
     bp.setHoldProgress(1);
     return out;
   });
@@ -680,41 +754,65 @@ try {
     const samples = [];
     const t0 = performance.now();
     while (g.state === 'cleared' && performance.now() - t0 < 5600) {
+      const ex = g._extraction;
       samples.push({
         t: +g.clearTimer.toFixed(2),
         alive: en.count,
         pending: en.pending.length,
         total: en.count + en.pending.length,
-        topUpQueued: g._extraction ? g._extraction.topUpQueued : 0,
+        topUpQueued: ex ? ex.topUpQueued : 0,
+        playerInBeam: ex ? ex.playerInBeam : false,
+        beamDist: ex ? ex.beamDist : 999,
+        camOffsetXZ: ex ? ex.camOffsetXZ : 999,
       });
       await new Promise((r) => setTimeout(r, 90));
     }
+    const tracker = window.__pendingGapTracker;
+    if (tracker) tracker.stop = true;
+    await new Promise((r) => setTimeout(r, 50));
+    const gaps = tracker ? tracker.gaps : [];
+    const maxGap = gaps.reduce((m, row) => Math.max(m, row[1]), 0);
+    const worstGaps = [...gaps].sort((a, b) => b[1] - a[1]).slice(0, 4);
     const ov = document.getElementById('overlay-victory');
-    return { samples, endState: g.state, overlay: !!ov && ov.classList.contains('active') };
+    return {
+      samples,
+      endState: g.state,
+      overlay: !!ov && ov.classList.contains('active'),
+      maxGap,
+      worstGaps,
+      frames: gaps.length,
+    };
   });
   const pendingSamples = pendingPan.samples || [];
   const pendingMinAlive = pendingSamples.length ? Math.min(...pendingSamples.map((s) => s.alive)) : 0;
+  const pendingLate = pendingSamples.filter((s) => s.t >= 2.0);
+  const pendingLateMinAlive = pendingLate.length ? Math.min(...pendingLate.map((s) => s.alive)) : 0;
   const pendingMaxTotal = pendingSamples.length ? Math.max(...pendingSamples.map((s) => s.total)) : 0;
   const pendingMaxQueued = pendingSamples.length ? Math.max(...pendingSamples.map((s) => s.topUpQueued)) : 0;
+  const rampSample = pendingSamples.find((s) => s.alive >= 18);
+  const rampT = rampSample ? rampSample.t : 99;
   check(
-    'regression: Core cleared + pending-heavy low-alive hold finish starts with horde alive >=18',
+    'regression: Core cleared + pending-heavy low-alive hold finish ramps to horde >=18 with no freeze',
     clearedSetup.coreCleared &&
       clearedHold.ok &&
       pendingBefore.coreCleared &&
       pendingBefore.alive <= 4 &&
       pendingBefore.pending >= 12 &&
-      pendingMinAlive >= 18,
-    `core=${clearedSetup.coreCleared} hold=${clearedHold.ok} before=${JSON.stringify(pendingBefore)} minAlive=${pendingMinAlive}`,
+      rampT <= 1.9 &&
+      pendingPan.maxGap <= 400,
+    `core=${clearedSetup.coreCleared} hold=${clearedHold.ok} before=${JSON.stringify(pendingBefore)} rampT=${rampT}s maxGap=${pendingPan.maxGap}ms worst=${JSON.stringify(pendingPan.worstGaps)}`,
   );
   check(
-    'regression: pending-heavy pan stays >=18 alive, bounded, and reaches victory',
+    'regression: pending-heavy pan stays >=18 alive after ramp-up, rides the beam, bounded, reaches victory',
     pendingSamples.length >= 15 &&
-      pendingMinAlive >= 18 &&
+      pendingLate.length >= 12 &&
+      pendingLateMinAlive >= 18 &&
       pendingMaxTotal <= 40 &&
       pendingMaxQueued <= 26 &&
+      pendingSamples.every((s) => s.playerInBeam && s.beamDist <= 2.4 && s.camOffsetXZ <= 0.35) &&
       pendingPan.endState === 'victory' &&
       pendingPan.overlay,
-    `samples=${pendingSamples.length} minAlive=${pendingMinAlive} maxTotal=${pendingMaxTotal} queued=${pendingMaxQueued} end=${pendingPan.endState} overlay=${pendingPan.overlay}`,
+    `samples=${pendingSamples.length} lateMinAlive=${pendingLateMinAlive} maxTotal=${pendingMaxTotal} queued=${pendingMaxQueued} frames=${pendingPan.frames} end=${pendingPan.endState} overlay=${pendingPan.overlay}`,
   );
 
   // ======================================================================

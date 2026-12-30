@@ -64,10 +64,7 @@ const _vRailHit = new THREE.Vector3();
 const _vArcPos = new THREE.Vector3();
 const _vArcDir = new THREE.Vector3();
 const _vSpawnTest = new THREE.Vector3();
-const _vExtractCam = new THREE.Vector3();
-const _vExtractLook = new THREE.Vector3();
 const _vExtractFx = new THREE.Vector3();
-const _qExtractLook = new THREE.Quaternion();
 const _upVec = new THREE.Vector3(0, 1, 0);
 
 // Extraction hold finale: the player must defend the beacon courtyard after
@@ -130,16 +127,22 @@ const FINALE_SURGE_PACK_TYPES = ['critter', 'gnat'];
 // Kill screen / redeploy countdown before checkpoint respawn or defeat debrief.
 const DEATH_SCREEN_SECONDS = 5.0;
 const DEATH_SCREEN_INTRO = 0.42; // camera-collapse beat before the kill screen fades in
-// Extraction finale: tractor-beam pull + lift + map pan before the victory debrief.
+// Extraction finale: the player rides the tractor beam up off the beacon while
+// the view slowly rotates and tilts down over the converging horde below.
 const EXTRACTION_SEQUENCE_SECONDS = 5.0;
-const EXTRACTION_LIFT_HEIGHT = 20.5;
-const EXTRACTION_PAN_FOV = 66;
-const EXTRACTION_PAN_SETTLE_FOV = 62;
-const EXTRACTION_HORDE_FLOOR = 18;
+const EXTRACTION_LIFT_HEIGHT = 15.5;
+const EXTRACTION_PAN_FOV = 68;
+const EXTRACTION_PAN_SETTLE_FOV = 65;
+const EXTRACTION_YAW_SWEEP = Math.PI * 1.5; // 270 deg slow sweep of the view around the beam
+const EXTRACTION_PITCH_DOWN = 0.74; // radians tilted down over the Core courtyard
+const EXTRACTION_BEAM_RADIUS = 2.4; // player stays inside the tractor cone (x/z)
 const EXTRACTION_HORDE_TARGET = 28;
 const EXTRACTION_HORDE_MAX = 34;
 const EXTRACTION_HORDE_TOPUP_MAX = 26;
 const EXTRACTION_HORDE_MAX_PENDING = 12;
+// Spacing between materialising units so the cleared transition never builds a
+// dozen enemy meshes in a single frame (no freeze at hold completion).
+const EXTRACTION_MATERIALIZE_GAP = 0.065;
 const EXTRACTION_TOPUP_TYPES = [
   // New expansion types first, then heavies/mid, then fast bodies.
   'cinder', 'sower', 'underminer', 'harpooner', 'rampart', 'magcrane', 'mirage', 'null', 'watcher', 'vulture',
@@ -5040,9 +5043,13 @@ class Game {
     const points = new THREE.Points(moteGeo, moteMat);
     group.add(points);
 
+    // Keep the beam light permanently in the scene at zero intensity: adding a
+    // point light when the pan starts would change the scene light count and
+    // force a full shader recompile (multi-second hitch) at the transition.
     const light = new THREE.PointLight(0x66f0ff, 0, 16, 2);
-    light.position.y = 2;
-    group.add(light);
+    light.castShadow = false;
+    light.position.set(0, 2, 0);
+    this.scene.add(light);
 
     this.scene.add(group);
     this._tractor = {
@@ -5070,18 +5077,7 @@ class Game {
     const baseY = Math.max(0, this.world.groundHeightAt(t.x, t.z));
     const p = this.player;
     const enemies = this.enemies;
-    // Markers already telegraphed around the Core finish materialising right
-    // as the pan opens, so a pending-heavy hold finish starts with an actual
-    // crowd on screen instead of markers that the cleared-area sweep culls.
-    if (enemies && Array.isArray(enemies.pending)) {
-      for (let i = enemies.pending.length - 1; i >= 0; i--) {
-        const marker = enemies.pending[i];
-        if (!marker || !marker.pos) continue;
-        if (Math.hypot(marker.pos.x - t.x, marker.pos.z - t.z) > 92) continue;
-        if (typeof enemies._removePending === 'function') enemies._removePending(i, true);
-        else marker.timer = 0;
-      }
-    }
+    const startDist = Math.hypot(p.pos.x - t.x, p.pos.z - t.z);
     // Only living enemies count as present; pending markers can still be culled
     // or fail to materialise before the pan begins.
     const existingAlive = enemies ? enemies.count : 0;
@@ -5090,61 +5086,54 @@ class Game {
       0,
       EXTRACTION_HORDE_TOPUP_MAX,
     );
+    // Markers already telegraphed around the Core survive the cleared-area
+    // sweep, but materialise on a staggered schedule (~1 every 65ms) instead of
+    // all in the transition frame, which used to freeze for seconds.
+    let schedule = 0;
+    if (enemies && Array.isArray(enemies.pending)) {
+      const near = [];
+      for (const marker of enemies.pending) {
+        if (!marker || !marker.pos) continue;
+        if (Math.hypot(marker.pos.x - t.x, marker.pos.z - t.z) > 92) continue;
+        near.push(marker);
+      }
+      near.sort((a, b) => (a.timer || 0) - (b.timer || 0));
+      for (const marker of near) {
+        schedule += EXTRACTION_MATERIALIZE_GAP;
+        marker.ignoreCleared = true;
+        marker.timer = schedule;
+        marker.total = Math.max(marker.total || 0, schedule, 0.08);
+      }
+    }
     // If the cleared transition started far from the beacon (debug forceWin),
     // wait for the 0.6s pull so the perimeter markers are not culled as too far.
-    const startDist = Math.hypot(p.pos.x - t.x, p.pos.z - t.z);
+    const topUpStart = startDist > 12 ? 0.64 : 0;
     this._extraction = {
       startPos: p.pos.clone(),
-      startCam: this.camera.position.clone(),
-      startQuat: this.camera.quaternion.clone(),
       startYaw: p.yaw,
       startPitch: p.pitch,
       targetX: t.x,
       targetZ: t.z,
       baseY,
-      panAngle: -0.95,
-      panX: this.camera.position.x,
-      panY: this.camera.position.y,
-      panZ: this.camera.position.z,
+      panAngle: 0,
       lookX: t.x,
-      lookY: baseY + 2.2,
+      lookY: baseY,
       lookZ: t.z,
       topUpRemaining: need,
       topUpCursor: 0,
-      topUpT: startDist > 12 ? 0.64 : 0.04,
+      topUpT: topUpStart,
+      // Absolute clearTimer time for the next queued marker to materialise.
+      topUpAt: Math.max(schedule, topUpStart) + EXTRACTION_MATERIALIZE_GAP,
       topUpRecheckT: 0.32,
       topUpQueued: 0,
       topUpTypes: {},
       fxDustT: 0.05,
       fxPulseT: 0.2,
       hordeAlive: existingAlive,
+      beamDist: 0,
+      playerInBeam: true,
+      camOffsetXZ: 0,
     };
-    // Guarantee a visible crowd (>=18) from the very first pan frame; the
-    // remaining top-up still drips in over the opening second.
-    const ex = this._extraction;
-    if (enemies && startDist <= 16 && existingAlive < EXTRACTION_HORDE_FLOOR && ex.topUpRemaining > 0) {
-      const wasSuppressed = this.suppressSpawnWarnings;
-      this.suppressSpawnWarnings = true;
-      const shortfall = EXTRACTION_HORDE_FLOOR - existingAlive;
-      for (let i = 0; i < shortfall && ex.topUpRemaining > 0; i++) {
-        if (enemies.count + enemies.pending.length >= EXTRACTION_HORDE_MAX) break;
-        if (ex.topUpQueued >= EXTRACTION_HORDE_TOPUP_MAX) break;
-        const typeId = this._nextExtractionTopUpType(ex);
-        if (!typeId) break;
-        const pos = this._pickHoldSpawn(typeId);
-        if (!pos) {
-          ex.topUpRemaining--;
-          continue;
-        }
-        const entry = enemies._queueSpawn(typeId, pos, 0, { ignoreCleared: true, suppressWarning: true });
-        ex.topUpRemaining--;
-        if (entry) {
-          ex.topUpQueued++;
-          ex.topUpTypes[typeId] = (ex.topUpTypes[typeId] || 0) + 1;
-        }
-      }
-      this.suppressSpawnWarnings = wasSuppressed;
-    }
     this._extractFxT = 0;
     p.aiming = false;
     p.dead = false;
@@ -5152,6 +5141,13 @@ class Game {
     p.slamActive = false;
     p.jetActive = false;
     p.grounded = false;
+    p.bobAmp = 0;
+    p.sprintK = 0;
+    p.landOffset = 0;
+    p.shake = 0;
+    p.shakePunch = 0;
+    p.shakeDirMag = 0;
+    p.shakeRoll = 0;
     if (this.audio.tractorBeam) this.audio.tractorBeam();
     if (this.world.targetBeacon && this.world.targetBeacon.beam) {
       this.world.targetBeacon.beam.visible = false;
@@ -5241,7 +5237,12 @@ class Game {
     tr.moteGeo.attributes.position.needsUpdate = true;
     tr.moteMat.opacity = 0.78 * on;
 
-    tr.light.position.y = Math.max(1.5, localPlayerY - 0.4);
+    // The light lives in the scene root (not the beam group) so the renderer's
+    // light count never changes at the transition; move it with the beacon.
+    const lightTarget = this.world.target;
+    if (lightTarget) {
+      tr.light.position.set(lightTarget.x, baseY + Math.max(1.5, localPlayerY - 0.4), lightTarget.z);
+    }
     tr.light.intensity = on * (2.0 + Math.sin(t * 8) * 0.55);
 
     // Ground beacon rings pulse with the lift (its vertical beam is hidden so
@@ -5276,7 +5277,7 @@ class Game {
       // Re-arm after the initial drip if the live horde is still thin
       // (e.g. pending markers were culled before they could materialise).
       if (ex.topUpQueued >= EXTRACTION_HORDE_TOPUP_MAX) return;
-      if (this.clearTimer > 2.4) return;
+      if (this.clearTimer > 2.6) return;
       ex.topUpRecheckT = (ex.topUpRecheckT ?? 0.32) - dt;
       if (ex.topUpRecheckT > 0) return;
       ex.topUpRecheckT = 0.32;
@@ -5293,34 +5294,34 @@ class Game {
     }
     ex.topUpT -= dt;
     if (ex.topUpT > 0) return;
-    ex.topUpT = 0.07;
-    let burst = 0;
-    while (ex.topUpRemaining > 0 && burst < 4) {
-      const total = enemies.count + enemies.pending.length;
-      if (total >= EXTRACTION_HORDE_MAX) {
-        ex.topUpRemaining = 0;
-        break;
-      }
-      if (enemies.pending.length >= EXTRACTION_HORDE_MAX_PENDING) break;
-      const typeId = this._nextExtractionTopUpType(ex);
-      if (!typeId) {
-        ex.topUpRemaining = 0;
-        break;
-      }
-      const pos = this._pickHoldSpawn(typeId);
-      if (!pos) {
-        ex.topUpRemaining--;
-        burst++;
-        continue;
-      }
-      const delay = 0.06 + (ex.topUpQueued % 4) * 0.04;
-      const entry = enemies._queueSpawn(typeId, pos, delay, { ignoreCleared: true, suppressWarning: true });
-      ex.topUpRemaining--;
-      burst++;
-      if (entry) {
-        ex.topUpQueued++;
-        ex.topUpTypes[typeId] = (ex.topUpTypes[typeId] || 0) + 1;
-      }
+    ex.topUpT = 0;
+    // Queue at most one unit per frame with a scheduled materialisation slot so
+    // the top-up never builds a burst of enemy meshes in one frame.
+    if (ex.topUpQueued >= EXTRACTION_HORDE_TOPUP_MAX) {
+      ex.topUpRemaining = 0;
+      return;
+    }
+    const total = enemies.count + enemies.pending.length;
+    if (total >= EXTRACTION_HORDE_MAX) {
+      ex.topUpRemaining = 0;
+      return;
+    }
+    if (enemies.pending.length >= EXTRACTION_HORDE_MAX_PENDING) return;
+    const typeId = this._nextExtractionTopUpType(ex);
+    if (!typeId) {
+      ex.topUpRemaining = 0;
+      return;
+    }
+    const pos = this._pickHoldSpawn(typeId);
+    ex.topUpRemaining--;
+    if (!pos) return;
+    const now = this.clearTimer;
+    const at = Math.max(ex.topUpAt ?? now + EXTRACTION_MATERIALIZE_GAP, now + EXTRACTION_MATERIALIZE_GAP);
+    ex.topUpAt = at + EXTRACTION_MATERIALIZE_GAP;
+    const entry = enemies._queueSpawn(typeId, pos, at - now, { ignoreCleared: true, suppressWarning: true });
+    if (entry) {
+      ex.topUpQueued++;
+      ex.topUpTypes[typeId] = (ex.topUpTypes[typeId] || 0) + 1;
     }
   }
 
@@ -5331,14 +5332,18 @@ class Game {
     const world = this.world;
     const u = clamp(this.clearTimer / EXTRACTION_SEQUENCE_SECONDS, 0, 1);
     const ease = u * u * (3 - 2 * u);
-    const ringBase = 11.0 - 6.8 * ease;
+    // Stop the tightening ring a little off the beacon so the ground horde
+    // stays inside the downward-tilted view for the whole pan.
+    const ringBase = 11.0 - 4.5 * ease;
     let alive = 0;
     for (const e of enemies.enemies) {
       if (!e.alive) continue;
       alive++;
       const id = e.id || 0;
       const big = !!(e.spec && (e.spec.giant || e.spec.behemoth || e.spec.carrier));
-      const stopR = ringBase + (id % 5) * 0.28 + (big ? 4.5 : 0);
+      // Air units hold a slightly tighter ring so they stay inside the
+      // downward-tilted view below the lifted player.
+      const stopR = ringBase + (id % 5) * 0.28 + (big ? 4.5 : 0) - (e.ground ? 0 : 1.6);
       let dx = ex.targetX - e.pos.x;
       let dz = ex.targetZ - e.pos.z;
       const dist = Math.hypot(dx, dz);
@@ -5440,67 +5445,65 @@ class Game {
       const k = clamp(x, 0, 1);
       return k * k * (3 - 2 * k);
     };
-    const pull = smooth(t / 0.6);
-    const liftK = clamp((t - 0.55) / (dur - 0.6), 0, 1);
-    const liftEase = liftK * liftK * (3 - 2 * liftK);
+    // Pull onto the beacon x/z, then ride the tractor beam straight up with a
+    // gentle sway: the player never leaves the beam or the camera.
+    const pull = smooth(t / 0.35);
+    // Tractor yank: rise fast in the first ~1.6s, then hover at the top so the
+    // slow yaw sweep / look-down spends the pan above the courtyard horde.
+    const liftK = clamp(t / 1.6, 0, 1);
+    const liftEase = 1 - Math.pow(1 - liftK, 2.2);
     const lift = EXTRACTION_LIFT_HEIGHT * liftEase;
     const start = ex.startPos;
-    const px = start.x + (ex.targetX - start.x) * pull;
-    const pz = start.z + (ex.targetZ - start.z) * pull;
-    const bob = Math.sin(t * 5.1) * 0.055 * liftK;
+    const bob = Math.sin(t * 5.1) * 0.05 * liftK;
+    const sway = Math.cos(t * 4.2) * 0.04 * liftK;
+    const px = start.x + (ex.targetX - start.x) * pull + bob;
+    const pz = start.z + (ex.targetZ - start.z) * pull + sway;
     const py = Math.max(start.y, ex.baseY) + 1.15 * pull + lift;
     const p = this.player;
-    p.pos.set(px + bob, py, pz + Math.cos(t * 4.2) * 0.045 * liftK);
+    p.pos.set(px, py, pz);
     p.vel.set(0, 0, 0);
     p.grounded = false;
     p.jetActive = false;
     p.slamActive = false;
     p.dead = false;
-    // Keep the player's own orientation untouched; the camera pan below owns the view.
+    p.aiming = false;
+    p.bobAmp = 0;
+    p.landOffset = 0;
+    p.sprintK = 0;
+    p.shake = 0;
+    p.shakePunch = 0;
+    p.shakeDirMag = 0;
+    p.shakeRoll = 0;
+
+    // Slow view rotation anchored on the player eye: yaw sweeps a wide arc
+    // around the courtyard while pitch tilts down over the converging horde.
+    const sweepK = smooth((t - 0.1) / (dur - 0.5));
+    const downK = smooth((t - 0.15) / 1.6);
+    const settle = smooth((t - (dur - 1.1)) / 1.0);
+    const yawSweep = EXTRACTION_YAW_SWEEP * sweepK;
+    const pitch = ex.startPitch + (-EXTRACTION_PITCH_DOWN - ex.startPitch) * downK;
+    p.yaw = ex.startYaw + yawSweep;
+    p.pitch = pitch;
+    p.lean = Math.sin(t * 1.9) * 0.022 * (1 - 0.65 * settle);
     p.syncCamera();
 
-    // Cinematic pan: rise and pull back from the beam, then sweep from the west
-    // flank across the Core avenue to an elevated east/overhead 3/4 view that
-    // keeps the beacon, beam, compound and converging horde in frame.
-    const sweep = smooth((t - 0.15) / (dur - 0.6));
-    const pullBack = smooth(t / 1.7);
-    const settle = smooth((t - (dur - 1.25)) / 1.1);
-    const az = -0.95 + 2.0 * sweep;
-    const radius = 6.0 + 21.0 * pullBack - 9.5 * settle;
-    const height = ex.baseY + 3.0 + 18.0 * smooth((t - 0.1) / 1.9) + 5.0 * settle;
-    const panX = ex.targetX + Math.sin(az) * radius;
-    const panZ = ex.targetZ + Math.cos(az) * radius;
-    const panY = height;
-    const lookK = smooth(t / (dur * 0.7));
-    const lookX = ex.targetX;
-    const lookY = ex.baseY + 2.2 + 8.3 * lookK;
-    const lookZ = ex.targetZ;
-    const camBlend = smooth(t / 0.75);
-    _vExtractCam.set(
-      ex.startCam.x + (panX - ex.startCam.x) * camBlend,
-      ex.startCam.y + (panY - ex.startCam.y) * camBlend,
-      ex.startCam.z + (panZ - ex.startCam.z) * camBlend,
-    );
-    this.camera.position.copy(_vExtractCam);
-    _vExtractLook.set(lookX, lookY, lookZ);
-    this.camera.lookAt(_vExtractLook);
-    _qExtractLook.copy(this.camera.quaternion);
-    if (camBlend < 1) {
-      this.camera.quaternion.copy(ex.startQuat).slerp(_qExtractLook, camBlend);
-    }
-    this.camera.rotateZ(Math.sin(t * 1.9) * 0.015 * (1 - 0.6 * settle));
-    ex.panAngle = az;
-    ex.panX = this.camera.position.x;
-    ex.panY = this.camera.position.y;
-    ex.panZ = this.camera.position.z;
-    ex.lookX = lookX;
-    ex.lookY = lookY;
-    ex.lookZ = lookZ;
+    const cam = this.camera;
+    ex.panAngle = yawSweep;
+    ex.yawSweep = yawSweep;
+    ex.pitchDown = -pitch;
+    ex.lookX = ex.targetX;
+    ex.lookY = ex.baseY;
+    ex.lookZ = ex.targetZ;
+    ex.beamDist = Math.hypot(px - ex.targetX, pz - ex.targetZ);
+    ex.playerInBeam =
+      ex.beamDist <= EXTRACTION_BEAM_RADIUS &&
+      py >= ex.baseY - 0.5 &&
+      py <= ex.baseY + EXTRACTION_LIFT_HEIGHT + 4.5;
+    ex.camOffsetXZ = Math.hypot(cam.position.x - p.pos.x, cam.position.z - p.pos.z);
 
-    // Aerial lens: widen to 66 degrees through the sweep, settle at 62. Set it
+    // Aerial lens: widen gently through the sweep, settle back at 62. Set it
     // directly because stepSimulation's hip-FOV pass runs before this override.
-    const fovGoal =
-      EXTRACTION_PAN_FOV - (EXTRACTION_PAN_FOV - EXTRACTION_PAN_SETTLE_FOV) * smooth((t - (dur - 0.9)) / 0.9);
+    const fovGoal = EXTRACTION_PAN_FOV - (EXTRACTION_PAN_FOV - EXTRACTION_PAN_SETTLE_FOV) * settle;
     this.fov = fovGoal;
     this.camera.fov = fovGoal;
     this.camera.updateProjectionMatrix();
@@ -5598,6 +5601,16 @@ class Game {
     this._deathCam = null;
     this._deathScreenShown = false;
     this.deathTimer = 0;
+    const ex = this._extraction;
+    if (ex) {
+      // Put the player back on the beacon pad in their pre-cinematic view so
+      // the victory debrief opens on a clean camera/FOV.
+      this.player.pos.set(ex.targetX, ex.baseY, ex.targetZ);
+      this.player.yaw = ex.startYaw;
+      this.player.pitch = ex.startPitch;
+      this.player.lean = 0;
+      this.player.vel.set(0, 0, 0);
+    }
     this._hideExtractionBeam(true);
     this._extraction = null;
     this._extractFxT = 0;
@@ -7153,12 +7166,20 @@ class Game {
         ? {
             t: +this.clearTimer.toFixed(2),
             angle: +Number(this._extraction.panAngle ?? 0).toFixed(3),
+            yaw: +this.player.yaw.toFixed(3),
+            pitch: +this.player.pitch.toFixed(3),
+            yawSweep: +Number(this._extraction.yawSweep ?? 0).toFixed(3),
+            pitchDown: +Number(this._extraction.pitchDown ?? 0).toFixed(3),
             x: +this.camera.position.x.toFixed(2),
             y: +this.camera.position.y.toFixed(2),
             z: +this.camera.position.z.toFixed(2),
-            targetX: +Number(this._extraction.lookX ?? this._extraction.targetX).toFixed(2),
-            targetY: +Number(this._extraction.lookY ?? this._extraction.baseY).toFixed(2),
-            targetZ: +Number(this._extraction.lookZ ?? this._extraction.targetZ).toFixed(2),
+            targetX: +Number(this._extraction.targetX).toFixed(2),
+            targetY: +Number(this._extraction.baseY).toFixed(2),
+            targetZ: +Number(this._extraction.targetZ).toFixed(2),
+            playerInBeam: !!this._extraction.playerInBeam,
+            beamDist: +Number(this._extraction.beamDist ?? 0).toFixed(2),
+            camOffsetXZ: +Number(this._extraction.camOffsetXZ ?? 0).toFixed(2),
+            hordeAlive: this.enemies ? this.enemies.count : 0,
             fov: +this.camera.fov.toFixed(2),
             topUpRemaining: this._extraction.topUpRemaining || 0,
             topUpQueued: this._extraction.topUpQueued || 0,
