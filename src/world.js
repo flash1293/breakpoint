@@ -38,6 +38,7 @@ import {
 import { CACHE_ROUTES, STATIC_SPOTS } from './pickups.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CarSystem } from './cars.js';
+import { RainFX } from './rain_fx.js';
 import { getBarrelMaterials } from './prop_materials.js';
 
 const keyOf = (c, iy, iz) => `${c},${iy},${iz}`;
@@ -646,6 +647,7 @@ export class World {
     this._nightGlow = { lamps: [], pools: [], halos: [] };
     this._buildWorldStatic();
     this._buildAmbienceParticles();
+    this.rainFx = new RainFX(this);
 
     this.fx.setGroundProvider((x, z) => this.groundHeightAt(x, z));
     this.cars = new CarSystem(this);
@@ -1055,6 +1057,7 @@ export class World {
     this._ambLayers = [];
     this._ambParticleCount = 0;
     this._ambSnap = true;
+    this._rainWeight = 0;
     this._updateAmbience(1 / 60);
   }
 
@@ -1371,6 +1374,10 @@ export class World {
     this._ambBlend.coreW = coreW;
 
     // Particle layers: crossfade to zero opacity at the boundary, switch mode at midpoint.
+    // Harbor (mode 0) weather is rendered by this.rainFx; the legacy weather
+    // points stay hidden there while its opacity/mode values still drive the
+    // crossfade weight and the debug snapshot fields.
+    let rainWeight = 0;
     const layers = this._ambLayers;
     if (layers && layers.length > 0) {
       const PA = this._ambP[k0];
@@ -1394,11 +1401,17 @@ export class World {
         u.uColorB.value.copy(_ambC2);
         u.uAnchor.value.set(anchorX, 0, anchorZ);
         u.uViewScale.value = viewScale;
-        layer.points.visible = u.uOpacity.value > 0.01;
-        if (layer.key === 'weather') this._ambBlend.weatherMode = mode;
-        else this._ambBlend.ambientMode = mode;
+        const harborRain = layer.key === 'weather' && mode < 0.5 && !!this.rainFx;
+        layer.points.visible = u.uOpacity.value > 0.01 && !harborRain;
+        if (layer.key === 'weather') {
+          this._ambBlend.weatherMode = mode;
+          if (harborRain) rainWeight = Math.max(0, Math.min(1, u.uOpacity.value / Math.max(0.001, a.opacity)));
+        } else {
+          this._ambBlend.ambientMode = mode;
+        }
       }
     }
+    this._rainWeight = rainWeight;
     this._ambSnap = false;
   }
 
@@ -1464,6 +1477,7 @@ export class World {
         ambient: layerInfo(1),
         snapshots: layers.length,
       },
+      rain: this.rainFx ? this.rainFx.getSnapshot() : null,
       coreWeight: +this._ambBlend.coreW.toFixed(3),
       reactorLight: this.coreReactorLight ? +this.coreReactorLight.intensity.toFixed(1) : 0,
       coreFx: this.coreFx ? {
@@ -8230,6 +8244,7 @@ export class World {
     this._hazardFallers.length = 0;
     if (this.cars) this.cars.reset();
     if (this._amb) this._ambSnap = true;
+    if (this.rainFx) this.rainFx.reset();
     this.updateChunks(spawnZ);
   }
 
@@ -9635,6 +9650,20 @@ export class World {
   /** Cheap animated night accents: crane beacons + flickering neon signs. */
   updateNightAtmosphere(dt = 1 / 60) {
     this._updateAmbience(dt);
+    if (this.rainFx) {
+      // Harbor storm cycle (if active) intensifies the rain and adds gusts.
+      const h = this.game && this.game.districts && this.game.districts.harbor;
+      let stormK = 0;
+      let gustX = 0;
+      if (h) {
+        stormK = Math.max(0, Math.min(1, h.rainK || 0));
+        if (h.gustState === 'active') gustX = h.gustDirX || 0;
+        else if (h.gustState === 'warning') {
+          gustX = (h.gustDirX || 0) * Math.max(0, Math.min(1, h.gustT / Math.max(0.01, h.gustDur || 0.01)));
+        }
+      }
+      this.rainFx.update(dt, this._rainWeight || 0, this.time, stormK, gustX);
+    }
     const A = this.assets;
     if (!A) return;
     const t = this.time;
