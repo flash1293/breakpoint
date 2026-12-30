@@ -170,6 +170,7 @@ try {
     let meshes = 0;
     let sprites = 0;
     e.root.traverse((o) => {
+      if (o.userData && o.userData.boosterFx) return; // external pooled booster FX
       if (o.isMesh) meshes++;
       if (o.isSprite) sprites++;
     });

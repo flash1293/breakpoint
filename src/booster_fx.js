@@ -268,6 +268,13 @@ export class BoosterFX {
     core.frustumCulled = false;
     d1.frustumCulled = false;
     d2.frustumCulled = false;
+    // Tag pooled booster meshes so per-enemy geometry-budget tests can exclude
+    // external FX attached to the enemy tilt group.
+    outer.userData.boosterFx = true;
+    core.userData.boosterFx = true;
+    d1.userData.boosterFx = true;
+    d2.userData.boosterFx = true;
+    glow.userData.boosterFx = true;
     group.add(outer, core, d1, d2, glow);
     return {
       group,
