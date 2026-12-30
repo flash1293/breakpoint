@@ -2094,10 +2094,16 @@ export class DistrictMechanics {
         if (this._hurtPlayer(dmg, _vSrc, 5 + 8 * fall, 0.35 + 0.5 * fall)) ot.stats.playerHits++;
         if (g.state === 'playing' && !g.player.dead) {
           const prox = clamp(1 - d / 24, 0, 1);
-          if (typeof g.player.addShake === 'function') g.player.addShake(prox * 0.55);
           g.screenFlash = Math.max(g.screenFlash || 0, 0.18 + prox * 0.3);
         }
       }
+    }
+
+    // Central blast feedback (trauma shake, directional push/roll, FOV punch and
+    // lens grime) so gas detonations read like every other explosion, even at
+    // distance or when the player is outside the damage falloff.
+    if (g.state === 'playing' && g.player && !g.player.dead && typeof g._blastFeedback === 'function') {
+      g._blastFeedback(_vSrc, { radius: OLDT.blastRadius, power: 1.15, source: 'gas' });
     }
 
     // FX: fiery yellow-green fireball, sparks, smoke and expanding ring

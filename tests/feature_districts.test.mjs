@@ -718,6 +718,33 @@ try {
     }
     out.crate = crateOut;
     for (const s of d.oldtown.pockets) if (s.active) d._expirePocket(s);
+
+    // central blast feedback: a solo gas detonation 10m away (outside the 7m
+    // player damage falloff) must still drive shake, FOV punch and lens grime.
+    T.heal();
+    T.setPlayer(px, pz, 0, 0);
+    await T.sleep(80);
+    for (const b of g.world.barrels) if (!b.dead && b.armed) { b.armed = false; b.fuse = 0; }
+    for (const c of g.world.cars.list) if (c.alive && c.armed) { c.armed = false; c.fuse = 0; }
+    await T.sleep(60);
+    const fb0 = bp.feedback();
+    d._detonateGas(px + 10, 1.2, pz);
+    const fb1 = bp.feedback();
+    out.gasFeedback = {
+      dist: 10,
+      shakeCountDelta: fb1.shake.count - fb0.shake.count,
+      trauma: fb1.shake.trauma,
+      peak: fb1.shake.peak,
+      fovKick: fb1.fovKick,
+      lensAdded: fb1.lens.splatsAdded - fb0.lens.splatsAdded,
+      rollKick: fb1.shake.rollKick,
+      punch: fb1.shake.punch,
+      health: g.player.health,
+    };
+    // defuse any props armed by the test blast so later scenarios start clean
+    for (const b of g.world.barrels) if (!b.dead && b.armed) { b.armed = false; b.fuse = 0; }
+    for (const c of g.world.cars.list) if (c.alive && c.armed) { c.armed = false; c.fuse = 0; }
+
     d.forcePhase('normal');
     return out;
   });
@@ -734,6 +761,14 @@ try {
   check('oldtown: gas ignition damages nearby crate blocks (~100 block damage)', oldtown.crate.found && oldtown.crate.blocksDestroyedDelta >= 1 && oldtown.crate.worldDestroyedDelta >= 1, oldtown.crate);
   check('oldtown: all ignited pockets unregister + clean up', oldtown.chain.pockets === 0 && oldtown.chain.registered === 0 && oldtown.chain.expTargets === 0, oldtown.chain);
   check('oldtown: laser hitscan resolves pocket expTarget and ignites it', oldtown.laser.hitscanResolvedPocket && oldtown.laser.ignitedDelta >= 1 && oldtown.laser.explosionsDelta >= 1 && oldtown.laser.pockets === 0 && oldtown.laser.expTargets === 0, oldtown.laser);
+  check('oldtown: gas detonation routes through central blast feedback (shake/FOV/lens at distance)',
+    oldtown.gasFeedback &&
+      oldtown.gasFeedback.shakeCountDelta >= 1 &&
+      oldtown.gasFeedback.trauma >= 0.35 &&
+      oldtown.gasFeedback.fovKick >= 0.8 &&
+      oldtown.gasFeedback.lensAdded >= 1 &&
+      oldtown.gasFeedback.health >= 99,
+    oldtown.gasFeedback);
 
   // =========================================================================
   // 4. CIVIC MILE — AEGIS SWEEP

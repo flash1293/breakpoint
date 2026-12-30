@@ -767,32 +767,34 @@ function makeBarrel() {
     ctx.fillRect(0, y0, w, y1 - y0);
   }
 
-  // warning diamonds around the drum (4 per turn)
+  // warning diamonds around the drum (4 per turn). Kept compact and above the
+  // lower rib/grime band so FLAMMABLE / DANGER // FUEL stay readable in
+  // close-ups (the hazard band covers canvas y ~176-276, lower rib ~459).
   const labelXs = [70, 198, 326, 454];
   for (let li = 0; li < labelXs.length; li++) {
     const cx = labelXs[li];
-    const cy = 342;
-    const s = 38;
+    const cy = 322;
+    const s = 29;
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(Math.PI / 4);
     ctx.fillStyle = '#f0c22c';
     ctx.fillRect(-s, -s, s * 2, s * 2);
     ctx.strokeStyle = '#17181a';
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 7;
     ctx.strokeRect(-s + 4, -s + 4, s * 2 - 8, s * 2 - 8);
     ctx.restore();
     // flame glyph upright over the diamond
-    drawFlameIcon(ctx, cx, cy - 2, 26);
+    drawFlameIcon(ctx, cx, cy - 1, 21);
     // text below
     ctx.fillStyle = '#f8f1e2';
-    ctx.font = '800 23px "Arial Black", Impact, sans-serif';
+    ctx.font = '800 20px "Arial Black", Impact, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('FLAMMABLE', cx, cy + 62);
-    ctx.font = '700 15px "Menlo", "Courier New", monospace';
+    ctx.fillText('FLAMMABLE', cx, cy + 52);
+    ctx.font = '700 14px "Menlo", "Courier New", monospace';
     ctx.fillStyle = '#ffd9a0';
-    ctx.fillText('DANGER // FUEL', cx, cy + 82);
+    ctx.fillText('DANGER // FUEL', cx, cy + 70);
   }
 
   // secondary safety placards on the upper visible panel

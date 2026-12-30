@@ -813,6 +813,102 @@ try {
     `matched=${airMatched} mean ${(airEarlier / Math.max(1, airMatched)).toFixed(1)}m -> ${(airLater / Math.max(1, airMatched)).toFixed(1)}m decreased=${airDecreased}/${airMatched} faceDot=${airMeanFace.toFixed(2)}`,
   );
 
+  // ======================================================================
+  // 6. Regression: finale surge bursts even when the field is prefilled near cap
+  // ======================================================================
+  await startMode(page, 'medium');
+  await isolateField(page);
+  const prefill = await page.evaluate(async () => {
+    const bp = window.__BREAKPOINT__;
+    const g = bp.game;
+    const en = g.enemies;
+    const t = g.world.target;
+    const normalCap = g._finaleHordeCap(); // 28 on MEDIUM
+    // Prefill the courtyard with alive units up to the normal finale hold cap
+    // before entering the beacon so the hold's opening wave is blocked by the cap.
+    let placed = 0;
+    for (let i = 0; i < normalCap; i++) {
+      const ang = (i / normalCap) * Math.PI * 2;
+      const r = 10 + (i % 5) * 3.2;
+      const x = Math.max(-40, Math.min(40, t.x + Math.cos(ang) * r));
+      const z = t.z + Math.sin(ang) * r;
+      const id = bp.spawnEnemy(i % 4 === 0 ? 'scout' : 'trooper', x, null, z);
+      if (id != null) placed++;
+    }
+    const prefilledTotal = en.count + en.pending.length;
+    bp.setPlayer(0, t.z, 0, 0);
+    const th = performance.now();
+    while (performance.now() - th < 1500 && !(g.hold.active && g.state === 'playing')) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const holdActive = g.hold.active && g.state === 'playing';
+    const holdQueued = en.pending.length;
+    bp.setHoldProgress(0.8); // timeLeft ~10.8s -> crosses the 10.5s finale window shortly
+    const t0 = performance.now();
+    while (performance.now() - t0 < 2200 && !g.hold.finaleTriggered) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const trigMs = Math.round(performance.now() - t0);
+    // Field size at the instant the surge opens (includes the authored 50% wave
+    // carrier boss queued by the progress jump).
+    const triggerTotal = en.count + en.pending.length;
+    const tStart = performance.now();
+    let firstAddMs = -1;
+    let maxTotal = triggerTotal;
+    let maxPending = 0;
+    let maxAlive = en.count;
+    let addedMax = 0;
+    while (performance.now() - tStart < 2000) {
+      const total = en.count + en.pending.length;
+      maxTotal = Math.max(maxTotal, total);
+      maxPending = Math.max(maxPending, en.pending.length);
+      maxAlive = Math.max(maxAlive, en.count);
+      addedMax = Math.max(addedMax, total - triggerTotal);
+      if (firstAddMs < 0 && total > triggerTotal) firstAddMs = Math.round(performance.now() - tStart);
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    return {
+      normalCap,
+      surgeCap: g._finaleSurgeCap(),
+      placed,
+      prefilledTotal,
+      triggerTotal,
+      trigMs,
+      triggered: !!g.hold.finaleTriggered,
+      surge: !!g.hold.finaleSurge,
+      holdActive,
+      holdQueued,
+      spawned: g.hold.finaleSpawned || 0,
+      firstAddMs,
+      addedMax,
+      maxTotal,
+      maxPending,
+      maxAlive,
+    };
+  });
+  check(
+    'surge at cap: field prefilled to normal finale cap still triggers the surge',
+    prefill.holdActive &&
+      prefill.holdQueued === 0 &&
+      prefill.triggered &&
+      prefill.surge &&
+      prefill.placed === prefill.normalCap &&
+      prefill.prefilledTotal === prefill.normalCap &&
+      prefill.triggerTotal >= prefill.normalCap &&
+      prefill.surgeCap === 38,
+    `placed=${prefill.placed} prefilled=${prefill.prefilledTotal} holdQueued=${prefill.holdQueued} triggerTotal=${prefill.triggerTotal}/${prefill.normalCap} surgeCap=${prefill.surgeCap} trig=${prefill.trigMs}ms`,
+  );
+  check(
+    'surge at cap: immediate kickoff batch adds extra units within ~1-2s',
+    prefill.firstAddMs >= 0 && prefill.firstAddMs <= 1200 && prefill.addedMax >= 2 && prefill.spawned >= 2,
+    `firstAdd=${prefill.firstAddMs}ms added=${prefill.addedMax} spawned=${prefill.spawned} triggerTotal=${prefill.triggerTotal} maxTotal=${prefill.maxTotal}`,
+  );
+  check(
+    'surge at cap: alive+pending stays bounded (<= 40) with pending <= 12',
+    prefill.maxTotal <= 40 && prefill.maxPending <= 12 && prefill.maxAlive <= 40,
+    `maxTotal=${prefill.maxTotal} maxAlive=${prefill.maxAlive} maxPending=${prefill.maxPending} spawned=${prefill.spawned}`,
+  );
+
   const tuning = await page.evaluate(() => {
     const bp = window.__BREAKPOINT__;
     const g = bp.game;

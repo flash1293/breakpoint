@@ -984,6 +984,8 @@ class Game {
     this.elapsed = 0;
     this.finishTime = 0;
     this.score = 0;
+    this.kills = 0;
+    this.bossKills = 0;
     this.chainCount = 0;
     this.chainTimer = 0;
     this.maxChain = 1;
@@ -1783,6 +1785,15 @@ class Game {
     return FINALE_HORDE_CAPS[this.difficulty] ?? FINALE_HORDE_CAPS.hard;
   }
 
+  /**
+   * Field cap during the finale surge: +10 over the per-mode hold cap so a
+   * saturated courtyard still gets an immediate chaotic burst, with a shared
+   * hard ceiling that keeps alive+pending bounded.
+   */
+  _finaleSurgeCap() {
+    return Math.min(FINALE_HORDE_TOTAL_CAP, this._finaleHordeCap() + 10);
+  }
+
   /** Per-type live+pending cap for horde mixers (expansion caps, bosses, support elites). */
   _hordeTypeCap(typeId) {
     const spec = ENEMIES.types[typeId];
@@ -2279,7 +2290,7 @@ class Game {
     if (!hold.finaleTriggered && hold.timeLeft <= this._finaleHordeSeconds() + 1e-6) {
       hold.finaleTriggered = true;
       hold.finaleSurge = true;
-      hold.finaleSpawnT = 0.15;
+      hold.finaleSpawnT = 0;
       hold.finaleCycle = 0;
       hold.finaleBatch = 0;
       hold.finaleSpawned = 0;
@@ -2291,7 +2302,7 @@ class Game {
     if (!inside) return;
     hold.finaleSpawnT -= dt;
     if (hold.finaleSpawnT > 0) return;
-    const totalCap = Math.min(this._finaleHordeCap(), FINALE_HORDE_TOTAL_CAP);
+    const totalCap = this._finaleSurgeCap();
     if (enemies.count + enemies.pending.length >= totalCap) {
       hold.finaleSpawnT = 0.2;
       return;
@@ -2304,15 +2315,18 @@ class Game {
     const packScale = Number.isFinite(preset.holdWaveScale) ? preset.holdWaveScale : 1;
     const maxBatch = this.difficulty === 'hard' ? 5 : this.difficulty === 'medium' ? 4 : 3;
     const batchSize = 2 + Math.floor(Math.random() * (maxBatch - 1));
+    // The trigger batch telegraphs quickly so the surge reads immediately even
+    // when the courtyard was already full at the normal hold cap.
+    const kickoff = hold.finaleBatch === 0;
     const wasSuppressed = this.suppressSpawnWarnings;
     this.suppressSpawnWarnings = true;
-    let lastDelay = 0.26;
+    let lastDelay = kickoff ? 0.16 : 0.26;
     for (let i = 0; i < batchSize; i++) {
       if (enemies.count + enemies.pending.length >= totalCap) break;
       if (enemies.pending.length >= FINALE_HORDE_MAX_PENDING) break;
       const typeId = this._nextFinaleType(hold);
       if (!typeId) break;
-      const delay = Math.min(0.44, 0.26 + i * 0.05);
+      const delay = kickoff ? Math.min(0.3, 0.16 + i * 0.04) : Math.min(0.44, 0.26 + i * 0.05);
       const before = enemies.pending.length;
       this._queueCritterWave(typeId, 1, delay, {
         scale: 1,

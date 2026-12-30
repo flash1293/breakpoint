@@ -315,6 +315,74 @@ try {
       };
     }
 
+    // shield AEGIS badge plates: both sides must sit in front of the hex faces so
+    // the label reads through the full spin instead of hiding behind the hex.
+    const shieldPickup = (pickupTypes['shield'] || []).slice(-1)[0];
+    let shieldBadge = { found: false };
+    if (shieldPickup) {
+      let hex = null;
+      const plates = [];
+      shieldPickup.iconGroup.traverse((o) => {
+        if (!o.isMesh || !o.material) return;
+        const gp = o.geometry && o.geometry.parameters ? o.geometry.parameters : null;
+        if (o.geometry && o.geometry.type === 'CylinderGeometry' && gp && gp.radialSegments === 6) {
+          hex = { radius: gp.radiusTop, halfThickness: gp.height / 2, z: o.position.z };
+        }
+        if (o.material.map === T.shield) {
+          plates.push({
+            z: +o.position.z.toFixed(3),
+            ry: +o.rotation.y.toFixed(2),
+            sx: +o.scale.x.toFixed(2),
+            mapShield: o.material.map === T.shield,
+            emissiveShield: o.material.emissiveMap === T.shield,
+          });
+        }
+      });
+      const half = hex ? hex.halfThickness : 0.08;
+      const front = plates.find((p) => p.z > half);
+      const back = plates.find((p) => p.z < -half);
+      shieldBadge = {
+        found: true,
+        hex,
+        plates,
+        frontPlate: !!front,
+        backPlate: !!back,
+        readable: !!front && !!back && front.mapShield && back.mapShield && front.emissiveShield && back.emissiveShield && front.sx >= 1.0 && back.sx >= 1.0,
+      };
+    }
+
+    // barrel warning label placement: bright FLAMMABLE / DANGER // FUEL text must
+    // sit in the readable zone above the lower rib/grime (canvas y < 430).
+    const barrelTex = T && T.barrel;
+    const bImg = barrelTex && barrelTex.image;
+    let barrelLabel = { available: false };
+    if (bImg && bImg.width && typeof bImg.getContext === 'function') {
+      const bctx = bImg.getContext('2d');
+      const bw = bImg.width;
+      const bh = bImg.height;
+      const data = bctx.getImageData(0, 0, bw, bh).data;
+      let brightMid = 0;
+      let brightLow = 0;
+      let minY = bh;
+      let maxY = 0;
+      for (let y = 0; y < bh; y++) {
+        for (let x = 0; x < bw; x++) {
+          const i = (y * bw + x) * 4;
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          // label fills: FLAMMABLE #f8f1e2 / DANGER // FUEL #ffd9a0
+          if (r >= 245 && g >= 215 && b >= 150) {
+            if (y >= 350 && y <= 430) brightMid++;
+            if (y > 430) brightLow++;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      barrelLabel = { available: true, w: bw, h: bh, brightMid, brightLow, minY, maxY };
+    }
+
     // weapon cases (6 supply templates; rocket is the default weapon, no case)
     const templates = g.weaponPickupTemplates;
     const templateAudit = {};
@@ -382,6 +450,8 @@ try {
       pickupCount: g.pickups.pickups.length,
       stagedDropCount: stagedDrops.length,
       pickupAudit,
+      shieldBadge,
+      barrelLabel,
       templateAudit,
       templateCount: Object.keys(templates).length,
     };
@@ -394,6 +464,13 @@ try {
     liveAudit.barrelMats.bandMap && liveAudit.barrelMats.lidMap && liveAudit.barrelMats.metalMap && liveAudit.barrelMats.beaconEmissive > 1,
     `barrels=${liveAudit.barrelCount} children=${liveAudit.barrelChildren} mats=${JSON.stringify(liveAudit.barrelMats)}`);
   check('barrels: hit-test + damage hp drop + fuse arming intact', liveAudit.barrelTest && liveAudit.barrelTest.hit && liveAudit.barrelTest.r1hit && liveAudit.barrelTest.armed, JSON.stringify(liveAudit.barrelTest));
+  check('barrels: FLAMMABLE / DANGER // FUEL label text sits in the readable band above the lower rib/grime',
+    liveAudit.barrelLabel &&
+      liveAudit.barrelLabel.available &&
+      liveAudit.barrelLabel.maxY <= 420 &&
+      liveAudit.barrelLabel.brightMid >= 800 &&
+      liveAudit.barrelLabel.brightLow === 0,
+    JSON.stringify(liveAudit.barrelLabel));
   check('cars: multiple models/palettes all painted with shared mapped materials',
     liveAudit.carCount >= 10 && liveAudit.carKinds.length >= 5 && liveAudit.carPalettes >= 5 && liveAudit.carPaintOk && liveAudit.carMatsOk &&
     liveAudit.carWithMerged >= 10 && liveAudit.carRimMeshes > 0 && liveAudit.carGlassMeshes > 0,
@@ -402,6 +479,15 @@ try {
   check('pickups: all 8 types carry mapped labels + detail maps + emissive maps',
     liveAudit.stagedDropCount === 8 && pickupBad.length === 0,
     `${Object.entries(liveAudit.pickupAudit).map(([k, a]) => `${k}:map=${a.expectedMap ? 1 : 0},detail=${a.detailMaps},em=${a.emissiveDetail},add=${a.additiveUntouched ? 1 : 0}`).join(' ')}`);
+  check('pickups: AEGIS shield badge plates sit in front of both hex faces (readable through the spin)',
+    liveAudit.shieldBadge &&
+      liveAudit.shieldBadge.found &&
+      liveAudit.shieldBadge.hex &&
+      liveAudit.shieldBadge.frontPlate &&
+      liveAudit.shieldBadge.backPlate &&
+      liveAudit.shieldBadge.readable &&
+      liveAudit.shieldBadge.plates.length >= 2,
+    JSON.stringify(liveAudit.shieldBadge));
   const templateBad = Object.entries(liveAudit.templateAudit).filter(([, a]) => !(a.fields && a.spinChildren > 0 && a.crate && a.crateMeshes >= 15 && a.crateMapped >= 12 && a.crateHazard >= 1 && a.crateAccent >= 1 && a.decalOk && a.labelSprite && a.additiveUntouched));
   check('weapon cases: all 6 supply templates have detailed crates + decals + additive rings/beams intact',
     liveAudit.templateCount === 6 && templateBad.length === 0,

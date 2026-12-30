@@ -1336,8 +1336,13 @@ export class PickupSystem {
       emissive: 0x8ff4ff,
       emissiveIntensity: 3.1,
     });
-    const plate = addMesh(GEO.badgePlate, badgeMatShield, 0, 0, -0.12);
-    plate.scale.set(1.6, 1.6, 1);
+    // Double-sided AEGIS badge plates sit just outside both hex faces so the
+    // label stays readable through the whole spin instead of hiding behind the
+    // pre-existing hex mesh from one hemisphere.
+    const plateFront = addMesh(GEO.badgePlate, badgeMatShield, 0, 0, 0.12);
+    plateFront.scale.set(1.3, 1.3, 1);
+    const plateBack = addMesh(GEO.badgePlate, badgeMatShield, 0, 0, -0.12, 0, Math.PI, 0);
+    plateBack.scale.set(1.3, 1.3, 1);
     addMesh(GEO.hex, hexMat);
     const core = addMesh(GEO.core, coreMat);
     core.scale.set(1, 1.25, 0.9);
