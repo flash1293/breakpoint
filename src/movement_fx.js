@@ -318,10 +318,10 @@ export class MovementFX {
           this.debrisKicks++;
         }
       }
-      this._lensDustAcc += step * (0.7 + 1.3 * Math.min(1.1, this.sprintK));
-      if (this._lensDustAcc >= 1) {
+      this._lensDustAcc += step * (0.55 + 0.55 * Math.min(1.1, this.sprintK));
+      if (this._lensDustAcc >= 0.7) {
         this._lensDustAcc = 0;
-        if (g.lensFx && g.lensFx.addSprintDust(0.5 + 0.5 * Math.min(1, this.sprintK))) this.lensSplats++;
+        if (g.lensFx && g.lensFx.addSprintDust(0.28 + 0.3 * Math.min(1, this.sprintK))) this.lensSplats++;
       }
     } else {
       if (this._dustAcc > 0.6) this._dustAcc = 0.6;
@@ -331,7 +331,7 @@ export class MovementFX {
     // ---- FOV boost + DOM overlay -----------------------------------------
     const adsScale = p && p.aiming ? 0.25 : 1;
     this.fovBoost = playing
-      ? (this.sprintK * 1.8 + this.dashKick * 2.4 + this.jetK * 4.4 + this.jetBurst * 3.6) * adsScale
+      ? (this.sprintK * 1.4 + this.dashKick * 1.8 + this.jetK * 4.4 + this.jetBurst * 3.6) * adsScale
       : 0;
     this._applyDom(playing, adsScale);
   }
@@ -352,6 +352,10 @@ export class MovementFX {
 
   _applyDom(playing, adsScale) {
     const k = Math.min(1.15, this.sprintK + this.dashKick * 0.42) * adsScale;
+    // Running feedback is intentionally subtle (~55% of the original overlay)
+    // so speed lines/vignette/chroma never overpower the view; jetpack bursts
+    // stay full-strength for their rocket-dash moment.
+    const ks = k * 0.55;
     const jet = Math.min(1.25, this.jetK + this.jetBurst * 0.78) * adsScale;
     const active = playing && (k > 0.012 || jet > 0.012);
     const a = this._applied;
@@ -387,11 +391,11 @@ export class MovementFX {
       return;
     }
 
-    const linesA = clamp(0.06 + k * 0.6 + jet * 0.34, 0, 0.86);
-    const linesB = clamp(0.03 + k * 0.34 + jet * 0.5, 0, 0.72);
-    const wind = clamp(k * 0.36 + jet * 0.16, 0, 0.6);
-    const vignette = clamp(k * 0.4 + jet * 0.34, 0, 0.66);
-    const chroma = clamp(k * 0.32 + jet * 0.26, 0, 0.5);
+    const linesA = clamp(0.04 + ks * 0.6 + jet * 0.34, 0, 0.86);
+    const linesB = clamp(0.02 + ks * 0.34 + jet * 0.5, 0, 0.72);
+    const wind = clamp(ks * 0.36 + jet * 0.16, 0, 0.6);
+    const vignette = clamp(ks * 0.4 + jet * 0.34, 0, 0.66);
+    const chroma = clamp(ks * 0.32 + jet * 0.26, 0, 0.5);
     const burst = clamp(this.jetBurst * 0.9 * adsScale, 0, 0.9);
     const ring = clamp(this.jetBurst * 0.62 * adsScale, 0, 0.62);
     this.mode = jet > 0.2 ? 'jet' : 'sprint';
@@ -420,7 +424,7 @@ export class MovementFX {
       'linesA.t',
       this.el.linesA,
       'transform',
-      `rotate(${(t * (10 + k * 34)).toFixed(1)}deg) scale(${(1.02 + 0.05 * k + 0.03 * jet).toFixed(3)})`,
+      `rotate(${(t * (9 + ks * 24)).toFixed(1)}deg) scale(${(1.015 + 0.03 * ks + 0.03 * jet).toFixed(3)})`,
     );
     this._style(
       'linesB.t',
